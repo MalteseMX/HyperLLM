@@ -12,6 +12,7 @@ public sealed interface IrStreamEvent permits
         IrStreamEvent.ContentBlockDelta,
         IrStreamEvent.ContentBlockStop,
         IrStreamEvent.ToolInputDelta,
+        IrStreamEvent.ThinkingSignatureDelta,
         IrStreamEvent.UsageEvent,
         IrStreamEvent.ResponseCompleted,
         IrStreamEvent.ErrorEvent {
@@ -43,7 +44,8 @@ public sealed interface IrStreamEvent permits
         }
     }
 
-    record ContentBlockStart(int index, IrContentType type) implements IrStreamEvent {
+    record ContentBlockStart(int index, IrContentType type, String id, String name)
+            implements IrStreamEvent {
 
         public ContentBlockStart {
             if (index < 0) {
@@ -52,6 +54,19 @@ public sealed interface IrStreamEvent permits
             if (type == null) {
                 throw new IllegalArgumentException("type must not be null");
             }
+            if (type == IrContentType.TOOL_CALL) {
+                if (id == null || id.isBlank() || name == null || name.isBlank()) {
+                    throw new IllegalArgumentException(
+                            "tool call block start requires id and name");
+                }
+            } else if (id != null || name != null) {
+                throw new IllegalArgumentException(
+                        "id and name are only valid for tool call block starts");
+            }
+        }
+
+        public ContentBlockStart(int index, IrContentType type) {
+            this(index, type, null, null);
         }
     }
 
@@ -90,6 +105,18 @@ public sealed interface IrStreamEvent permits
             }
             if (partialJson == null) {
                 throw new IllegalArgumentException("partialJson must not be null");
+            }
+        }
+    }
+
+    record ThinkingSignatureDelta(int index, String signature) implements IrStreamEvent {
+
+        public ThinkingSignatureDelta {
+            if (index < 0) {
+                throw new IllegalArgumentException("index must not be negative");
+            }
+            if (signature == null) {
+                throw new IllegalArgumentException("signature must not be null");
             }
         }
     }

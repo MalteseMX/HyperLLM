@@ -1,0 +1,1067 @@
+package app.maltese.hyperllm.protocol.adapter.anthropic;
+
+import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
+import app.maltese.hyperllm.protocol.adapter.ProtocolStreamReader;
+import app.maltese.hyperllm.protocol.adapter.ProtocolStreamWriter;
+import app.maltese.hyperllm.protocol.capability.CapabilityRegistry;
+import app.maltese.hyperllm.protocol.capability.Protocol;
+import app.maltese.hyperllm.protocol.error.ProtocolException;
+import app.maltese.hyperllm.protocol.ir.IrContentBlock;
+import app.maltese.hyperllm.protocol.ir.IrContentType;
+import app.maltese.hyperllm.protocol.ir.IrError;
+import app.maltese.hyperllm.protocol.ir.IrErrorType;
+import app.maltese.hyperllm.protocol.ir.IrFinishReason;
+import app.maltese.hyperllm.protocol.ir.IrMediaSource;
+import app.maltese.hyperllm.protocol.ir.IrMessage;
+import app.maltese.hyperllm.protocol.ir.IrRequest;
+import app.maltese.hyperllm.protocol.ir.IrResponse;
+import app.maltese.hyperllm.protocol.ir.IrRole;
+import app.maltese.hyperllm.protocol.ir.IrStreamEvent;
+import app.maltese.hyperllm.protocol.ir.IrTool;
+import app.maltese.hyperllm.protocol.ir.IrToolChoice;
+import app.maltese.hyperllm.protocol.ir.IrUsage;
+import app.maltese.hyperllm.protocol.ir.UsageSource;
+import app.maltese.hyperllm.protocol.json.JsonFields;
+import app.maltese.hyperllm.protocol.json.JsonSupport;
+import app.maltese.hyperllm.protocol.sse.SseEvent;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import static app.maltese.hyperllm.protocol.ir.IrContentType.FILE;
+import static app.maltese.hyperllm.protocol.ir.IrContentType.IMAGE;
+import static app.maltese.hyperllm.protocol.ir.IrContentType.TEXT;
+import static app.maltese.hyperllm.protocol.ir.IrContentType.THINKING;
+import static app.maltese.hyperllm.protocol.ir.IrContentType.TOOL_CALL;
+
+/**
+ * Anthropic Messages reader/writer.
+ */
+public final class AnthropicMessagesAdapter implements ProtocolAdapter {
+
+    public static final int DEFAULT_MAX_TOKENS = 4096;
+
+    private static final Set<String> REQUEST_FIELDS = Set.of(
+            "model", "messages", "system", "max_tokens", "temperature", "top_p",
+            "stop_sequences", "stream", "tools", "tool_choice");
+    private static final Set<String> MESSAGE_FIELDS = Set.of("role", "content");
+    private static final Set<String> TEXT_BLOCK_FIELDS = Set.of("type", "text");
+    private static final Set<String> IMAGE_BLOCK_FIELDS = Set.of("type", "source");
+    private static final Set<String> DOCUMENT_BLOCK_FIELDS = Set.of("type", "source", "title");
+    private static final Set<String> TOOL_USE_FIELDS = Set.of("type", "id", "name", "input");
+    private static final Set<String> TOOL_RESULT_FIELDS =
+            Set.of("type", "tool_use_id", "content", "is_error");
+    private static final Set<String> THINKING_BLOCK_FIELDS =
+            Set.of("type", "thinking", "signature");
+    private static final Set<String> IMAGE_SOURCE_BASE64_FIELDS =
+            Set.of("type", "media_type", "data");
+    private static final Set<String> IMAGE_SOURCE_URL_FIELDS = Set.of("type", "url");
+    private static final Set<String> DOCUMENT_SOURCE_BASE64_FIELDS =
+            Set.of("type", "media_type", "data");
+    private static final Set<String> DOCUMENT_SOURCE_TEXT_FIELDS =
+            Set.of("type", "media_type", "data");
+    private static final Set<String> DOCUMENT_SOURCE_URL_FIELDS = Set.of("type", "url");
+    private static final Set<String> DOCUMENT_SOURCE_FILE_FIELDS = Set.of("type", "file_id");
+    private static final Set<String> TOOL_FIELDS = Set.of("name", "description", "input_schema");
+    private static final Set<String> TOOL_CHOICE_FIELDS =
+            Set.of("type", "name", "disable_parallel_tool_use");
+    private static final Set<String> USAGE_FIELDS = Set.of(
+            "input_tokens", "output_tokens",
+            "cache_creation_input_tokens", "cache_read_input_tokens");
+    private static final Set<String> RESPONSE_FIELDS = Set.of(
+            "id", "type", "role", "model", "content",
+            "stop_reason", "stop_sequence", "usage");
+    private static final Set<String> ERROR_ENVELOPE_FIELDS = Set.of("type", "error");
+    private static final Set<String> ERROR_FIELDS = Set.of("type", "message");
+
+    private static final Set<String> MESSAGE_START_FIELDS = Set.of("type", "message");
+    private static final Set<String> CONTENT_BLOCK_START_FIELDS =
+            Set.of("type", "index", "content_block");
+    private static final Set<String> CONTENT_BLOCK_DELTA_FIELDS =
+            Set.of("type", "index", "delta");
+    private static final Set<String> CONTENT_BLOCK_STOP_FIELDS = Set.of("type", "index");
+    private static final Set<String> MESSAGE_DELTA_FIELDS = Set.of("type", "delta", "usage");
+    private static final Set<String> PING_FIELDS = Set.of("type");
+
+    private final CapabilityRegistry capabilities;
+
+    public AnthropicMessagesAdapter() {
+        this(CapabilityRegistry.defaults());
+    }
+
+    public AnthropicMessagesAdapter(CapabilityRegistry capabilities) {
+        if (capabilities == null) {
+            throw new IllegalArgumentException("capabilities must not be null");
+        }
+        this.capabilities = capabilities;
+    }
+
+    @Override
+    public Protocol protocol() {
+        return Protocol.ANTHROPIC_MESSAGES;
+    }
+
+    @Override
+    public IrRequest readRequest(JsonNode wire) {
+        JsonFields.requireOnly(wire, "anthropic request", REQUEST_FIELDS);
+        String model = JsonFields.requireString(wire, "model", "anthropic request");
+        int maxTokens = JsonFields.optionalInt(wire, "max_tokens", "anthropic request") == null
+                ? DEFAULT_MAX_TOKENS
+                : JsonFields.optionalInt(wire, "max_tokens", "anthropic request");
+        if (maxTokens <= 0) {
+            throw ProtocolException.invalidRequest("anthropic max_tokens must be positive");
+        }
+
+        List<IrMessage> messages = new ArrayList<>();
+        if (wire.has("system")) {
+            List<IrContentBlock> system = readSystem(wire.get("system"));
+            if (!system.isEmpty()) {
+                messages.add(new IrMessage(IrRole.SYSTEM, system));
+            }
+        }
+        JsonNode messageArray = JsonFields.requireArray(wire, "messages", "anthropic request");
+        if (messageArray.size() == 0) {
+            throw ProtocolException.invalidRequest("anthropic request requires messages");
+        }
+        for (int i = 0; i < messageArray.size(); i++) {
+            messages.add(readMessage(messageArray.get(i), "anthropic message[" + i + "]"));
+        }
+
+        List<IrTool> tools = readTools(wire.get("tools"));
+        ToolChoiceResult choice = readToolChoice(wire.get("tool_choice"), tools);
+        boolean stream = Boolean.TRUE.equals(
+                JsonFields.optionalBoolean(wire, "stream", "anthropic request"));
+
+        return new IrRequest(
+                model,
+                messages,
+                stream,
+                true,
+                maxTokens,
+                JsonFields.optionalDouble(wire, "temperature", "anthropic request"),
+                JsonFields.optionalDouble(wire, "top_p", "anthropic request"),
+                JsonFields.stringList(wire, "stop_sequences", "anthropic request"),
+                tools,
+                choice.choice(),
+                choice.parallel());
+    }
+
+    @Override
+    public JsonNode writeRequest(IrRequest request) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("model", request.model());
+        out.put("max_tokens", request.maxTokens() == null
+                ? DEFAULT_MAX_TOKENS
+                : request.maxTokens());
+
+        List<IrContentBlock> system = new ArrayList<>();
+        boolean sawNonSystem = false;
+        for (IrMessage message : request.messages()) {
+            if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
+                if (sawNonSystem) {
+                    throw ProtocolException.invalidRequest(
+                            "anthropic requires system/developer messages before other messages");
+                }
+                for (IrContentBlock block : message.content()) {
+                    if (!(block instanceof IrContentBlock.TextBlock)) {
+                        throw ProtocolException.invalidRequest(
+                                "anthropic system content only supports text blocks");
+                    }
+                    system.add(block);
+                }
+            } else {
+                sawNonSystem = true;
+            }
+        }
+        if (!system.isEmpty()) {
+            ArrayNode systemArray = out.putArray("system");
+            for (IrContentBlock block : system) {
+                systemArray.add(writeContentBlock(block));
+            }
+        }
+
+        ArrayNode messages = out.putArray("messages");
+        for (IrMessage message : request.messages()) {
+            if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
+                continue;
+            }
+            messages.add(writeMessage(message));
+        }
+
+        if (!request.tools().isEmpty()) {
+            ArrayNode tools = out.putArray("tools");
+            for (IrTool tool : request.tools()) {
+                tools.add(writeTool(tool));
+            }
+            if (!(request.toolChoice() instanceof IrToolChoice.Auto)
+                    || request.parallelToolCalls() != null) {
+                ObjectNode choice = writeToolChoice(request.toolChoice());
+                if (Boolean.FALSE.equals(request.parallelToolCalls())) {
+                    choice.put("disable_parallel_tool_use", true);
+                }
+                out.set("tool_choice", choice);
+            }
+        }
+
+        if (request.stream()) {
+            out.put("stream", true);
+        }
+        if (request.temperature() != null) {
+            out.put("temperature", request.temperature());
+        }
+        if (request.topP() != null) {
+            out.put("top_p", request.topP());
+        }
+        if (!request.stop().isEmpty()) {
+            ArrayNode stop = out.putArray("stop_sequences");
+            request.stop().forEach(stop::add);
+        }
+        return out;
+    }
+
+    @Override
+    public IrResponse readResponse(JsonNode wire) {
+        JsonFields.requireOnly(wire, "anthropic response", RESPONSE_FIELDS);
+        String type = JsonFields.requireString(wire, "type", "anthropic response");
+        if (!"message".equals(type)) {
+            throw ProtocolException.invalidRequest(
+                    "anthropic response type must be 'message'");
+        }
+        String role = JsonFields.requireString(wire, "role", "anthropic response");
+        if (!"assistant".equals(role)) {
+            throw ProtocolException.invalidRequest(
+                    "anthropic response role must be 'assistant'");
+        }
+        String id = JsonFields.requireString(wire, "id", "anthropic response");
+        String model = JsonFields.requireString(wire, "model", "anthropic response");
+        List<IrContentBlock> content = readContentArray(
+                JsonFields.requireArray(wire, "content", "anthropic response"),
+                "anthropic response content");
+        IrFinishReason finishReason = mapStopReason(
+                JsonFields.optionalString(wire, "stop_reason", "anthropic response"));
+        IrUsage usage = wire.has("usage")
+                ? readUsage(wire.get("usage"))
+                : IrUsage.empty(UsageSource.ESTIMATED);
+        return new IrResponse(id, model, 0, content, usage, finishReason);
+    }
+
+    @Override
+    public JsonNode writeResponse(IrResponse response) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("id", response.id());
+        out.put("type", "message");
+        out.put("role", "assistant");
+        out.put("model", response.model());
+        ArrayNode content = out.putArray("content");
+        for (IrContentBlock block : response.content()) {
+            content.add(writeContentBlock(block));
+        }
+        out.put("stop_reason", mapFinishReason(response.finishReason()));
+        out.putNull("stop_sequence");
+        out.set("usage", writeUsage(response.usage()));
+        return out;
+    }
+
+    @Override
+    public IrError readError(JsonNode wire) {
+        JsonFields.requireOnly(wire, "anthropic error", ERROR_ENVELOPE_FIELDS);
+        if (!"error".equals(JsonFields.requireString(wire, "type", "anthropic error"))) {
+            throw ProtocolException.invalidRequest(
+                    "anthropic error type must be 'error'");
+        }
+        JsonNode error = JsonFields.requireField(wire, "error", "anthropic error");
+        JsonFields.requireOnly(error, "anthropic error body", ERROR_FIELDS);
+        String type = JsonFields.requireString(error, "type", "anthropic error body");
+        String message = JsonFields.requireString(error, "message", "anthropic error body");
+        IrErrorType mapped = switch (type) {
+            case "invalid_request_error", "request_too_large" -> IrErrorType.INVALID_REQUEST;
+            case "authentication_error" -> IrErrorType.AUTHENTICATION;
+            case "permission_error" -> IrErrorType.PERMISSION;
+            case "not_found_error" -> IrErrorType.NOT_FOUND;
+            case "rate_limit_error" -> IrErrorType.RATE_LIMIT;
+            case "timeout_error" -> IrErrorType.TIMEOUT;
+            case "overloaded_error" -> IrErrorType.OVERLOADED;
+            case "api_error" -> IrErrorType.UPSTREAM_ERROR;
+            default -> IrErrorType.UPSTREAM_ERROR;
+        };
+        boolean retryable = mapped == IrErrorType.RATE_LIMIT
+                || mapped == IrErrorType.TIMEOUT
+                || mapped == IrErrorType.OVERLOADED;
+        return new IrError(mapped, type, message, retryable, null);
+    }
+
+    @Override
+    public ProtocolStreamReader streamReader() {
+        return new AnthropicStreamReader();
+    }
+
+    @Override
+    public ProtocolStreamWriter streamWriter(IrRequest request) {
+        return new AnthropicStreamWriter(request);
+    }
+
+    private static List<IrContentBlock> readSystem(JsonNode system) {
+        if (system.isString()) {
+            return List.of(new IrContentBlock.TextBlock(system.asString()));
+        }
+        if (!system.isArray()) {
+            throw ProtocolException.invalidRequest(
+                    "anthropic system must be a string or an array of text blocks");
+        }
+        List<IrContentBlock> blocks = new ArrayList<>();
+        for (int i = 0; i < system.size(); i++) {
+            JsonNode block = system.get(i);
+            String context = "anthropic system[" + i + "]";
+            JsonFields.requireOnly(block, context, TEXT_BLOCK_FIELDS);
+            if (!"text".equals(JsonFields.requireString(block, "type", context))) {
+                throw ProtocolException.invalidRequest(context + " must be a text block");
+            }
+            blocks.add(new IrContentBlock.TextBlock(
+                    JsonFields.requireString(block, "text", context)));
+        }
+        return List.copyOf(blocks);
+    }
+
+    private static IrMessage readMessage(JsonNode node, String context) {
+        JsonFields.requireOnly(node, context, MESSAGE_FIELDS);
+        String role = JsonFields.requireString(node, "role", context);
+        IrRole irRole = switch (role) {
+            case "user" -> IrRole.USER;
+            case "assistant" -> IrRole.ASSISTANT;
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported role '" + role + "'");
+        };
+        return new IrMessage(irRole, readContent(
+                JsonFields.requireField(node, "content", context), context + " content"));
+    }
+
+    private static List<IrContentBlock> readContent(JsonNode content, String context) {
+        if (content.isString()) {
+            return List.of(new IrContentBlock.TextBlock(content.asString()));
+        }
+        if (!content.isArray()) {
+            throw ProtocolException.invalidRequest(
+                    context + " must be a string or an array");
+        }
+        return readContentArray(content, context);
+    }
+
+    private static List<IrContentBlock> readContentArray(JsonNode array, String context) {
+        List<IrContentBlock> blocks = new ArrayList<>();
+        for (int i = 0; i < array.size(); i++) {
+            blocks.add(readContentBlock(array.get(i), context + "[" + i + "]"));
+        }
+        return List.copyOf(blocks);
+    }
+
+    private static IrContentBlock readContentBlock(JsonNode node, String context) {
+        JsonFields.requireObject(node, context);
+        String type = JsonFields.requireString(node, "type", context);
+        return switch (type) {
+            case "text" -> {
+                JsonFields.requireOnly(node, context, TEXT_BLOCK_FIELDS);
+                yield new IrContentBlock.TextBlock(
+                        JsonFields.requireString(node, "text", context));
+            }
+            case "image" -> {
+                JsonFields.requireOnly(node, context, IMAGE_BLOCK_FIELDS);
+                yield new IrContentBlock.ImageBlock(
+                        readImageSource(JsonFields.requireField(node, "source", context), context),
+                        null);
+            }
+            case "document" -> {
+                JsonFields.requireOnly(node, context, DOCUMENT_BLOCK_FIELDS);
+                yield new IrContentBlock.FileBlock(
+                        readDocumentSource(
+                                JsonFields.requireField(node, "source", context), context),
+                        JsonFields.optionalString(node, "title", context));
+            }
+            case "tool_use" -> {
+                JsonFields.requireOnly(node, context, TOOL_USE_FIELDS);
+                JsonNode input = JsonFields.requireField(node, "input", context);
+                if (!input.isObject()) {
+                    throw ProtocolException.invalidRequest(
+                            context + " field 'input' must be an object");
+                }
+                yield new IrContentBlock.ToolCallBlock(
+                        JsonFields.requireString(node, "id", context),
+                        JsonFields.requireString(node, "name", context),
+                        input);
+            }
+            case "tool_result" -> {
+                JsonFields.requireOnly(node, context, TOOL_RESULT_FIELDS);
+                yield new IrContentBlock.ToolResultBlock(
+                        JsonFields.requireString(node, "tool_use_id", context),
+                        readToolResultContent(node.get("content"), context + " content"),
+                        Boolean.TRUE.equals(JsonFields.optionalBoolean(
+                                node, "is_error", context)));
+            }
+            case "thinking" -> {
+                JsonFields.requireOnly(node, context, THINKING_BLOCK_FIELDS);
+                yield new IrContentBlock.ThinkingBlock(
+                        JsonFields.requireString(node, "thinking", context),
+                        JsonFields.optionalString(node, "signature", context));
+            }
+            case "redacted_thinking" -> throw ProtocolException.invalidRequest(
+                    context + " redacted_thinking is not supported by ir-v1");
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported content type '" + type + "'");
+        };
+    }
+
+    private static List<IrContentBlock> readToolResultContent(JsonNode content, String context) {
+        if (content == null || content.isNull()) {
+            return List.of();
+        }
+        if (content.isString()) {
+            return List.of(new IrContentBlock.TextBlock(content.asString()));
+        }
+        if (!content.isArray()) {
+            throw ProtocolException.invalidRequest(
+                    context + " must be a string or an array");
+        }
+        return readContentArray(content, context);
+    }
+
+    private static IrMediaSource readImageSource(JsonNode source, String context) {
+        JsonFields.requireObject(source, context + " source");
+        String type = JsonFields.requireString(source, "type", context + " source");
+        return switch (type) {
+            case "base64" -> {
+                JsonFields.requireOnly(source, context + " image source",
+                        IMAGE_SOURCE_BASE64_FIELDS);
+                yield new IrMediaSource.Base64(
+                        JsonFields.requireString(source, "media_type", context + " image source"),
+                        JsonFields.requireString(source, "data", context + " image source"));
+            }
+            case "url" -> {
+                JsonFields.requireOnly(source, context + " image source",
+                        IMAGE_SOURCE_URL_FIELDS);
+                yield new IrMediaSource.Url(
+                        null,
+                        JsonFields.requireString(source, "url", context + " image source"));
+            }
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported image source type '" + type + "'");
+        };
+    }
+
+    private static IrMediaSource readDocumentSource(JsonNode source, String context) {
+        JsonFields.requireObject(source, context + " source");
+        String type = JsonFields.requireString(source, "type", context + " source");
+        return switch (type) {
+            case "base64" -> {
+                JsonFields.requireOnly(source, context + " document source",
+                        DOCUMENT_SOURCE_BASE64_FIELDS);
+                yield new IrMediaSource.Base64(
+                        JsonFields.requireString(source, "media_type", context + " document source"),
+                        JsonFields.requireString(source, "data", context + " document source"));
+            }
+            case "text" -> {
+                JsonFields.requireOnly(source, context + " document source",
+                        DOCUMENT_SOURCE_TEXT_FIELDS);
+                yield new IrMediaSource.Base64(
+                        JsonFields.requireString(source, "media_type", context + " document source"),
+                        JsonFields.requireString(source, "data", context + " document source"));
+            }
+            case "url" -> {
+                JsonFields.requireOnly(source, context + " document source",
+                        DOCUMENT_SOURCE_URL_FIELDS);
+                yield new IrMediaSource.Url(
+                        null,
+                        JsonFields.requireString(source, "url", context + " document source"));
+            }
+            case "file" -> {
+                JsonFields.requireOnly(source, context + " document source",
+                        DOCUMENT_SOURCE_FILE_FIELDS);
+                yield new IrMediaSource.FileId(
+                        JsonFields.requireString(source, "file_id", context + " document source"));
+            }
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported document source type '" + type + "'");
+        };
+    }
+
+    private static List<IrTool> readTools(JsonNode toolsNode) {
+        if (toolsNode == null) {
+            return List.of();
+        }
+        if (!toolsNode.isArray()) {
+            throw ProtocolException.invalidRequest("anthropic tools must be an array");
+        }
+        List<IrTool> tools = new ArrayList<>();
+        for (int i = 0; i < toolsNode.size(); i++) {
+            JsonNode tool = toolsNode.get(i);
+            String context = "anthropic tool[" + i + "]";
+            JsonFields.requireOnly(tool, context, TOOL_FIELDS);
+            JsonNode schema = JsonFields.requireField(tool, "input_schema", context);
+            if (!schema.isObject()) {
+                throw ProtocolException.invalidRequest(
+                        context + " field 'input_schema' must be an object");
+            }
+            tools.add(new IrTool(
+                    JsonFields.requireString(tool, "name", context),
+                    JsonFields.optionalString(tool, "description", context),
+                    schema,
+                    null));
+        }
+        return List.copyOf(tools);
+    }
+
+    private static ToolChoiceResult readToolChoice(JsonNode node, List<IrTool> tools) {
+        if (node == null) {
+            return new ToolChoiceResult(IrToolChoice.auto(), null);
+        }
+        JsonFields.requireOnly(node, "anthropic tool_choice", TOOL_CHOICE_FIELDS);
+        String type = JsonFields.requireString(node, "type", "anthropic tool_choice");
+        Boolean disableParallel = JsonFields.optionalBoolean(
+                node, "disable_parallel_tool_use", "anthropic tool_choice");
+        IrToolChoice choice = switch (type) {
+            case "auto" -> IrToolChoice.auto();
+            case "none" -> IrToolChoice.none();
+            case "any" -> IrToolChoice.required();
+            case "tool" -> IrToolChoice.named(
+                    JsonFields.requireString(node, "name", "anthropic tool_choice"));
+            default -> throw ProtocolException.invalidRequest(
+                    "anthropic tool_choice has unsupported type '" + type + "'");
+        };
+        if (!(choice instanceof IrToolChoice.Auto) && tools.isEmpty()) {
+            throw ProtocolException.invalidRequest(
+                    "anthropic tool_choice requires at least one tool");
+        }
+        return new ToolChoiceResult(choice, disableParallel == null ? null : !disableParallel);
+    }
+
+    private static IrUsage readUsage(JsonNode node) {
+        JsonFields.requireOnly(node, "anthropic usage", USAGE_FIELDS);
+        int input = JsonFields.requireInt(node, "input_tokens", "anthropic usage");
+        int output = JsonFields.requireInt(node, "output_tokens", "anthropic usage");
+        int cacheWrite = JsonFields.optionalInt(
+                node, "cache_creation_input_tokens", "anthropic usage") == null
+                ? 0
+                : JsonFields.optionalInt(node, "cache_creation_input_tokens", "anthropic usage");
+        int cacheRead = JsonFields.optionalInt(
+                node, "cache_read_input_tokens", "anthropic usage") == null
+                ? 0
+                : JsonFields.optionalInt(node, "cache_read_input_tokens", "anthropic usage");
+        return new IrUsage(input, output, cacheRead, cacheWrite, 0, UsageSource.UPSTREAM);
+    }
+
+    private static ObjectNode writeMessage(IrMessage message) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("role", switch (message.role()) {
+            case USER -> "user";
+            case ASSISTANT -> "assistant";
+            case TOOL -> "user";
+            case SYSTEM, DEVELOPER -> throw ProtocolException.invalidRequest(
+                    "anthropic system messages must be top-level");
+        });
+        ArrayNode content = out.putArray("content");
+        for (IrContentBlock block : message.content()) {
+            content.add(writeContentBlock(block));
+        }
+        return out;
+    }
+
+    private static JsonNode writeContentBlock(IrContentBlock block) {
+        ObjectNode out = JsonSupport.objectNode();
+        switch (block) {
+            case IrContentBlock.TextBlock text -> {
+                out.put("type", "text");
+                out.put("text", text.text());
+            }
+            case IrContentBlock.ImageBlock image -> {
+                if (image.detail() != null && !"auto".equals(image.detail())) {
+                    throw ProtocolException.invalidRequest(
+                            "anthropic does not support image detail '" + image.detail() + "'");
+                }
+                out.put("type", "image");
+                out.set("source", writeImageSource(image.source()));
+            }
+            case IrContentBlock.FileBlock file -> {
+                out.put("type", "document");
+                out.set("source", writeDocumentSource(file.source()));
+                if (file.filename() != null) {
+                    out.put("title", file.filename());
+                }
+            }
+            case IrContentBlock.ToolCallBlock toolCall -> {
+                out.put("type", "tool_use");
+                out.put("id", toolCall.id());
+                out.put("name", toolCall.name());
+                out.set("input", toolCall.arguments());
+            }
+            case IrContentBlock.ToolResultBlock toolResult -> {
+                out.put("type", "tool_result");
+                out.put("tool_use_id", toolResult.toolCallId());
+                ArrayNode content = out.putArray("content");
+                for (IrContentBlock nested : toolResult.content()) {
+                    content.add(writeContentBlock(nested));
+                }
+                if (toolResult.error()) {
+                    out.put("is_error", true);
+                }
+            }
+            case IrContentBlock.ThinkingBlock thinking -> {
+                out.put("type", "thinking");
+                out.put("thinking", thinking.thinking());
+                if (thinking.signature() != null) {
+                    out.put("signature", thinking.signature());
+                }
+            }
+            case IrContentBlock.RefusalBlock ignored -> throw ProtocolException.invalidRequest(
+                    "anthropic does not support refusal content blocks");
+        }
+        return out;
+    }
+
+    private static JsonNode writeImageSource(IrMediaSource source) {
+        ObjectNode out = JsonSupport.objectNode();
+        switch (source) {
+            case IrMediaSource.Base64 base64 -> {
+                out.put("type", "base64");
+                out.put("media_type", base64.mediaType());
+                out.put("data", base64.data());
+            }
+            case IrMediaSource.Url url -> {
+                out.put("type", "url");
+                out.put("url", url.url());
+            }
+            case IrMediaSource.FileId ignored -> throw ProtocolException.invalidRequest(
+                    "anthropic image sources do not support file_id");
+        }
+        return out;
+    }
+
+    private static JsonNode writeDocumentSource(IrMediaSource source) {
+        ObjectNode out = JsonSupport.objectNode();
+        switch (source) {
+            case IrMediaSource.Base64 base64 -> {
+                out.put("type", base64.mediaType().startsWith("text/") ? "text" : "base64");
+                out.put("media_type", base64.mediaType());
+                out.put("data", base64.data());
+            }
+            case IrMediaSource.Url url -> {
+                out.put("type", "url");
+                out.put("url", url.url());
+            }
+            case IrMediaSource.FileId fileId -> {
+                out.put("type", "file");
+                out.put("file_id", fileId.fileId());
+            }
+        }
+        return out;
+    }
+
+    private static ObjectNode writeTool(IrTool tool) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("name", tool.name());
+        if (tool.description() != null) {
+            out.put("description", tool.description());
+        }
+        out.set("input_schema", tool.inputSchema());
+        return out;
+    }
+
+    private static ObjectNode writeToolChoice(IrToolChoice choice) {
+        ObjectNode out = JsonSupport.objectNode();
+        switch (choice) {
+            case IrToolChoice.Auto ignored -> out.put("type", "auto");
+            case IrToolChoice.None ignored -> out.put("type", "none");
+            case IrToolChoice.Required ignored -> out.put("type", "any");
+            case IrToolChoice.Named named -> {
+                out.put("type", "tool");
+                out.put("name", named.name());
+            }
+        }
+        return out;
+    }
+
+    private static ObjectNode writeUsage(IrUsage usage) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("input_tokens", usage == null ? 0 : usage.inputTokens());
+        out.put("output_tokens", usage == null ? 0 : usage.outputTokens());
+        out.put("cache_creation_input_tokens", usage == null ? 0 : usage.cacheWriteTokens());
+        out.put("cache_read_input_tokens", usage == null ? 0 : usage.cacheReadTokens());
+        return out;
+    }
+
+    private static IrFinishReason mapStopReason(String stopReason) {
+        if (stopReason == null) {
+            return IrFinishReason.UNKNOWN;
+        }
+        return switch (stopReason) {
+            case "end_turn", "stop_sequence", "pause_turn" -> IrFinishReason.STOP;
+            case "max_tokens" -> IrFinishReason.LENGTH;
+            case "tool_use" -> IrFinishReason.TOOL_CALLS;
+            case "refusal" -> IrFinishReason.REFUSAL;
+            default -> IrFinishReason.UNKNOWN;
+        };
+    }
+
+    private static String mapFinishReason(IrFinishReason finishReason) {
+        return switch (finishReason) {
+            case STOP -> "end_turn";
+            case LENGTH -> "max_tokens";
+            case TOOL_CALLS -> "tool_use";
+            case CONTENT_FILTER, REFUSAL -> "refusal";
+            case ERROR, UNKNOWN -> "end_turn";
+        };
+    }
+
+    private static String mapErrorType(IrErrorType type) {
+        return switch (type) {
+            case INVALID_REQUEST -> "invalid_request_error";
+            case AUTHENTICATION -> "authentication_error";
+            case PERMISSION -> "permission_error";
+            case NOT_FOUND -> "not_found_error";
+            case RATE_LIMIT -> "rate_limit_error";
+            case TIMEOUT -> "timeout_error";
+            case OVERLOADED -> "overloaded_error";
+            case UPSTREAM_ERROR, INTERNAL, CANCELLED -> "api_error";
+        };
+    }
+
+    private record ToolChoiceResult(IrToolChoice choice, Boolean parallel) {
+    }
+
+    private final class AnthropicStreamReader implements ProtocolStreamReader {
+
+        private String messageId;
+        private String model;
+        private int inputTokens;
+        private int cacheReadTokens;
+        private int cacheWriteTokens;
+        private IrFinishReason pendingFinishReason;
+        private boolean terminal;
+
+        @Override
+        public List<IrStreamEvent> read(SseEvent event) {
+            if (event == null) {
+                throw new IllegalArgumentException("event must not be null");
+            }
+            if (terminal) {
+                throw ProtocolException.invalidRequest(
+                        "anthropic stream emitted an event after terminal event");
+            }
+            if ("[DONE]".equals(event.data())) {
+                terminal = true;
+                return List.of(new IrStreamEvent.ResponseCompleted(IrFinishReason.STOP));
+            }
+            JsonNode node = JsonSupport.parse(event.data());
+            JsonFields.requireObject(node, "anthropic stream event");
+            String type = JsonFields.requireString(node, "type", "anthropic stream event");
+            return switch (type) {
+                case "ping" -> {
+                    JsonFields.requireOnly(node, "anthropic ping", PING_FIELDS);
+                    yield List.of();
+                }
+                case "message_start" -> readMessageStart(node);
+                case "content_block_start" -> readContentBlockStart(node);
+                case "content_block_delta" -> readContentBlockDelta(node);
+                case "content_block_stop" -> readContentBlockStop(node);
+                case "message_delta" -> readMessageDelta(node);
+                case "message_stop" -> readMessageStop(node);
+                case "error" -> readErrorEvent(node);
+                default -> throw ProtocolException.invalidRequest(
+                        "anthropic stream has unsupported event type '" + type + "'");
+            };
+        }
+
+        private List<IrStreamEvent> readMessageStart(JsonNode node) {
+            JsonFields.requireOnly(node, "anthropic message_start", MESSAGE_START_FIELDS);
+            JsonNode message = JsonFields.requireField(
+                    node, "message", "anthropic message_start");
+            JsonFields.requireOnly(message, "anthropic message_start message", RESPONSE_FIELDS);
+            messageId = JsonFields.requireString(
+                    message, "id", "anthropic message_start message");
+            model = JsonFields.requireString(
+                    message, "model", "anthropic message_start message");
+            JsonFields.requireArray(message, "content", "anthropic message_start message");
+            if (message.has("usage")) {
+                IrUsage usage = readUsage(message.get("usage"));
+                inputTokens = usage.inputTokens();
+                cacheReadTokens = usage.cacheReadTokens();
+                cacheWriteTokens = usage.cacheWriteTokens();
+            }
+            return List.of(
+                    new IrStreamEvent.ResponseStart(messageId, model, 0),
+                    new IrStreamEvent.MessageStart(messageId, IrRole.ASSISTANT));
+        }
+
+        private List<IrStreamEvent> readContentBlockStart(JsonNode node) {
+            JsonFields.requireOnly(node, "anthropic content_block_start",
+                    CONTENT_BLOCK_START_FIELDS);
+            int index = JsonFields.requireInt(
+                    node, "index", "anthropic content_block_start");
+            JsonNode block = JsonFields.requireField(
+                    node, "content_block", "anthropic content_block_start");
+            JsonFields.requireObject(block, "anthropic content_block_start block");
+            String blockType = JsonFields.requireString(
+                    block, "type", "anthropic content_block_start block");
+            IrStreamEvent event = switch (blockType) {
+                case "text" -> {
+                    JsonFields.requireOnly(block, "anthropic text block", TEXT_BLOCK_FIELDS);
+                    yield new IrStreamEvent.ContentBlockStart(index, TEXT);
+                }
+                case "tool_use" -> {
+                    JsonFields.requireOnly(block, "anthropic tool_use block", TOOL_USE_FIELDS);
+                    yield new IrStreamEvent.ContentBlockStart(
+                            index,
+                            TOOL_CALL,
+                            JsonFields.requireString(
+                                    block, "id", "anthropic tool_use block"),
+                            JsonFields.requireString(
+                                    block, "name", "anthropic tool_use block"));
+                }
+                case "thinking" -> {
+                    JsonFields.requireOnly(block, "anthropic thinking block",
+                            THINKING_BLOCK_FIELDS);
+                    yield new IrStreamEvent.ContentBlockStart(index, THINKING);
+                }
+                case "image" -> {
+                    JsonFields.requireOnly(block, "anthropic image block",
+                            IMAGE_BLOCK_FIELDS);
+                    yield new IrStreamEvent.ContentBlockStart(index, IMAGE);
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        "anthropic content_block_start has unsupported type '"
+                                + blockType + "'");
+            };
+            return List.of(event);
+        }
+
+        private List<IrStreamEvent> readContentBlockDelta(JsonNode node) {
+            JsonFields.requireOnly(node, "anthropic content_block_delta",
+                    CONTENT_BLOCK_DELTA_FIELDS);
+            int index = JsonFields.requireInt(
+                    node, "index", "anthropic content_block_delta");
+            JsonNode delta = JsonFields.requireField(
+                    node, "delta", "anthropic content_block_delta");
+            JsonFields.requireObject(delta, "anthropic content_block_delta delta");
+            String deltaType = JsonFields.requireString(
+                    delta, "type", "anthropic content_block_delta delta");
+            IrStreamEvent event = switch (deltaType) {
+                case "text_delta" -> {
+                    JsonFields.requireOnly(delta, "anthropic text_delta",
+                            Set.of("type", "text"));
+                    yield new IrStreamEvent.ContentBlockDelta(
+                            index, TEXT,
+                            JsonFields.requireString(
+                                    delta, "text", "anthropic text_delta"));
+                }
+                case "thinking_delta" -> {
+                    JsonFields.requireOnly(delta, "anthropic thinking_delta",
+                            Set.of("type", "thinking"));
+                    yield new IrStreamEvent.ContentBlockDelta(
+                            index, THINKING,
+                            JsonFields.requireString(
+                                    delta, "thinking", "anthropic thinking_delta"));
+                }
+                case "signature_delta" -> {
+                    JsonFields.requireOnly(delta, "anthropic signature_delta",
+                            Set.of("type", "signature"));
+                    yield new IrStreamEvent.ThinkingSignatureDelta(
+                            index,
+                            JsonFields.requireString(
+                                    delta, "signature", "anthropic signature_delta"));
+                }
+                case "input_json_delta" -> {
+                    JsonFields.requireOnly(delta, "anthropic input_json_delta",
+                            Set.of("type", "partial_json"));
+                    yield new IrStreamEvent.ToolInputDelta(
+                            index,
+                            JsonFields.requireString(
+                                    delta, "partial_json", "anthropic input_json_delta"));
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        "anthropic content_block_delta has unsupported delta type '"
+                                + deltaType + "'");
+            };
+            return List.of(event);
+        }
+
+        private List<IrStreamEvent> readContentBlockStop(JsonNode node) {
+            JsonFields.requireOnly(node, "anthropic content_block_stop",
+                    CONTENT_BLOCK_STOP_FIELDS);
+            int index = JsonFields.requireInt(
+                    node, "index", "anthropic content_block_stop");
+            return List.of(new IrStreamEvent.ContentBlockStop(index));
+        }
+
+        private List<IrStreamEvent> readMessageDelta(JsonNode node) {
+            JsonFields.requireOnly(node, "anthropic message_delta", MESSAGE_DELTA_FIELDS);
+            JsonNode delta = JsonFields.requireField(
+                    node, "delta", "anthropic message_delta");
+            JsonFields.requireOnly(delta, "anthropic message_delta delta",
+                    Set.of("stop_reason", "stop_sequence"));
+            String stopReason = JsonFields.optionalString(
+                    delta, "stop_reason", "anthropic message_delta delta");
+            int outputTokens = 0;
+            if (node.has("usage")) {
+                JsonNode usage = node.get("usage");
+                JsonFields.requireOnly(usage, "anthropic message_delta usage",
+                        Set.of("output_tokens"));
+                outputTokens = JsonFields.optionalInt(
+                        usage, "output_tokens", "anthropic message_delta usage") == null
+                        ? 0
+                        : JsonFields.optionalInt(
+                        usage, "output_tokens", "anthropic message_delta usage");
+            }
+            pendingFinishReason = mapStopReason(stopReason);
+            IrUsage usage = new IrUsage(
+                    inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, 0,
+                    UsageSource.UPSTREAM);
+            return List.of(new IrStreamEvent.UsageEvent(usage));
+        }
+
+        private List<IrStreamEvent> readMessageStop(JsonNode node) {
+            JsonFields.requireOnly(node, "anthropic message_stop", PING_FIELDS);
+            if (terminal) {
+                return List.of();
+            }
+            terminal = true;
+            return List.of(new IrStreamEvent.ResponseCompleted(
+                    pendingFinishReason == null ? IrFinishReason.STOP : pendingFinishReason));
+        }
+
+        private List<IrStreamEvent> readErrorEvent(JsonNode node) {
+            terminal = true;
+            return List.of(new IrStreamEvent.ErrorEvent(readError(node)));
+        }
+    }
+
+    private final class AnthropicStreamWriter implements ProtocolStreamWriter {
+
+        private final IrRequest request;
+        private boolean terminal;
+        private IrUsage usage;
+
+        private AnthropicStreamWriter(IrRequest request) {
+            this.request = request;
+        }
+
+        @Override
+        public List<SseEvent> write(IrStreamEvent event) {
+            if (event == null) {
+                throw new IllegalArgumentException("event must not be null");
+            }
+            if (terminal) {
+                throw ProtocolException.invalidRequest(
+                        "anthropic writer received an event after terminal event");
+            }
+            return switch (event) {
+                case IrStreamEvent.ResponseStart start -> writeMessageStart(start);
+                case IrStreamEvent.MessageStart ignored -> List.of();
+                case IrStreamEvent.ContentBlockStart start -> writeContentBlockStart(start);
+                case IrStreamEvent.ContentBlockDelta delta -> writeContentBlockDelta(delta);
+                case IrStreamEvent.ContentBlockStop stop -> List.of(sse(
+                        "content_block_stop",
+                        object("type", "content_block_stop")
+                                .put("index", stop.index())));
+                case IrStreamEvent.ToolInputDelta delta -> List.of(sse(
+                        "content_block_delta",
+                        object("type", "content_block_delta")
+                                .put("index", delta.index())
+                                .set("delta", object("type", "input_json_delta")
+                                        .put("partial_json", delta.partialJson()))));
+                case IrStreamEvent.ThinkingSignatureDelta delta -> List.of(sse(
+                        "content_block_delta",
+                        object("type", "content_block_delta")
+                                .put("index", delta.index())
+                                .set("delta", object("type", "signature_delta")
+                                        .put("signature", delta.signature()))));
+                case IrStreamEvent.UsageEvent usageEvent -> {
+                    usage = usageEvent.usage();
+                    yield List.of();
+                }
+                case IrStreamEvent.ResponseCompleted completed -> writeCompleted(completed);
+                case IrStreamEvent.ErrorEvent error -> writeError(error);
+            };
+        }
+
+        private List<SseEvent> writeMessageStart(IrStreamEvent.ResponseStart start) {
+            ObjectNode message = object("id", start.id())
+                    .put("type", "message")
+                    .put("role", "assistant")
+                    .put("model", start.model());
+            message.putArray("content");
+            message.putNull("stop_reason");
+            message.putNull("stop_sequence");
+            message.set("usage", object("input_tokens", 0).put("output_tokens", 0));
+            ObjectNode event = object("type", "message_start");
+            event.set("message", message);
+            return List.of(sse("message_start", event));
+        }
+
+        private List<SseEvent> writeContentBlockStart(IrStreamEvent.ContentBlockStart start) {
+            ObjectNode block = switch (start.type()) {
+                case TEXT -> object("type", "text").put("text", "");
+                case THINKING -> object("type", "thinking")
+                        .put("thinking", "");
+                case TOOL_CALL -> object("type", "tool_use")
+                        .put("id", start.id())
+                        .put("name", start.name())
+                        .set("input", JsonSupport.objectNode());
+                default -> throw ProtocolException.invalidRequest(
+                        "anthropic output does not support " + start.type());
+            };
+            ObjectNode event = object("type", "content_block_start")
+                    .put("index", start.index());
+            event.set("content_block", block);
+            return List.of(sse("content_block_start", event));
+        }
+
+        private List<SseEvent> writeContentBlockDelta(IrStreamEvent.ContentBlockDelta delta) {
+            ObjectNode deltaNode = switch (delta.type()) {
+                case TEXT -> object("type", "text_delta").put("text", delta.delta());
+                case THINKING -> object("type", "thinking_delta")
+                        .put("thinking", delta.delta());
+                default -> throw ProtocolException.invalidRequest(
+                        "anthropic output does not support " + delta.type() + " deltas");
+            };
+            ObjectNode event = object("type", "content_block_delta")
+                    .put("index", delta.index());
+            event.set("delta", deltaNode);
+            return List.of(sse("content_block_delta", event));
+        }
+
+        private List<SseEvent> writeCompleted(IrStreamEvent.ResponseCompleted completed) {
+            terminal = true;
+            ObjectNode delta = object("type", "message_delta");
+            ObjectNode deltaBody = object("stop_reason", mapFinishReason(completed.finishReason()));
+            deltaBody.putNull("stop_sequence");
+            delta.set("delta", deltaBody);
+            delta.set("usage", object("output_tokens",
+                    usage == null ? 0 : usage.outputTokens()));
+            return List.of(
+                    sse("message_delta", delta),
+                    sse("message_stop", object("type", "message_stop")));
+        }
+
+        private List<SseEvent> writeError(IrStreamEvent.ErrorEvent error) {
+            terminal = true;
+            ObjectNode body = object("type", mapErrorType(error.error().type()))
+                    .put("message", error.error().message());
+            ObjectNode event = object("type", "error");
+            event.set("error", body);
+            return List.of(sse("error", event));
+        }
+
+        private SseEvent sse(String type, ObjectNode payload) {
+            return SseEvent.event(type, JsonSupport.write(payload));
+        }
+
+        private ObjectNode object(String key, String value) {
+            return JsonSupport.objectNode().put(key, value);
+        }
+
+        private ObjectNode object(String key, int value) {
+            return JsonSupport.objectNode().put(key, value);
+        }
+    }
+}

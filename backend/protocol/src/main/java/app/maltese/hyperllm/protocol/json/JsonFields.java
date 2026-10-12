@@ -67,6 +67,24 @@ public final class JsonFields {
         return value.asString();
     }
 
+    public static int requireInt(JsonNode node, String field, String context) {
+        JsonNode value = requireField(node, field, context);
+        if (!value.isIntegralNumber()) {
+            throw ProtocolException.invalidRequest(
+                    context + " field '" + field + "' must be an integer");
+        }
+        return value.asInt();
+    }
+
+    public static boolean requireBoolean(JsonNode node, String field, String context) {
+        JsonNode value = requireField(node, field, context);
+        if (!value.isBoolean()) {
+            throw ProtocolException.invalidRequest(
+                    context + " field '" + field + "' must be a boolean");
+        }
+        return value.asBoolean();
+    }
+
     public static Integer optionalInt(JsonNode node, String field, String context) {
         JsonNode value = node.get(field);
         if (value == null) {
