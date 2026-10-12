@@ -154,6 +154,10 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
 
     @Override
     public JsonNode writeRequest(IrRequest request) {
+        if (!request.state().isEmpty()) {
+            throw ProtocolException.invalidRequest(
+                    "chat does not support stateful request fields");
+        }
         ObjectNode out = JsonSupport.objectNode();
         out.put("model", request.model());
 

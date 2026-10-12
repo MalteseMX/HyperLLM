@@ -1,0 +1,1557 @@
+package app.maltese.hyperllm.protocol.adapter.openai;
+
+import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
+import app.maltese.hyperllm.protocol.adapter.ProtocolStreamReader;
+import app.maltese.hyperllm.protocol.adapter.ProtocolStreamWriter;
+import app.maltese.hyperllm.protocol.capability.Capability;
+import app.maltese.hyperllm.protocol.capability.CapabilityRegistry;
+import app.maltese.hyperllm.protocol.capability.Protocol;
+import app.maltese.hyperllm.protocol.error.ProtocolException;
+import app.maltese.hyperllm.protocol.ir.IrContentBlock;
+import app.maltese.hyperllm.protocol.ir.IrContentType;
+import app.maltese.hyperllm.protocol.ir.IrError;
+import app.maltese.hyperllm.protocol.ir.IrErrorType;
+import app.maltese.hyperllm.protocol.ir.IrFinishReason;
+import app.maltese.hyperllm.protocol.ir.IrMediaSource;
+import app.maltese.hyperllm.protocol.ir.IrMessage;
+import app.maltese.hyperllm.protocol.ir.IrRequest;
+import app.maltese.hyperllm.protocol.ir.IrResponse;
+import app.maltese.hyperllm.protocol.ir.IrRole;
+import app.maltese.hyperllm.protocol.ir.IrState;
+import app.maltese.hyperllm.protocol.ir.IrStreamEvent;
+import app.maltese.hyperllm.protocol.ir.IrTool;
+import app.maltese.hyperllm.protocol.ir.IrToolChoice;
+import app.maltese.hyperllm.protocol.ir.IrUsage;
+import app.maltese.hyperllm.protocol.ir.UsageSource;
+import app.maltese.hyperllm.protocol.json.JsonFields;
+import app.maltese.hyperllm.protocol.json.JsonSupport;
+import app.maltese.hyperllm.protocol.sse.SseEvent;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static app.maltese.hyperllm.protocol.ir.IrContentType.REFUSAL;
+import static app.maltese.hyperllm.protocol.ir.IrContentType.TEXT;
+import static app.maltese.hyperllm.protocol.ir.IrContentType.THINKING;
+import static app.maltese.hyperllm.protocol.ir.IrContentType.TOOL_CALL;
+
+/**
+ * OpenAI Responses reader/writer.
+ */
+public final class OpenAiResponsesAdapter implements ProtocolAdapter {
+
+    private static final Set<String> REQUEST_FIELDS = Set.of(
+            "model", "input", "instructions", "tools", "tool_choice",
+            "max_output_tokens", "temperature", "top_p", "stream", "store",
+            "previous_response_id", "background", "parallel_tool_calls");
+    private static final Set<String> MESSAGE_ITEM_FIELDS = Set.of("type", "role", "content");
+    private static final Set<String> FUNCTION_CALL_ITEM_FIELDS =
+            Set.of("type", "id", "call_id", "name", "arguments", "status");
+    private static final Set<String> FUNCTION_CALL_OUTPUT_FIELDS =
+            Set.of("type", "id", "call_id", "output", "status");
+    private static final Set<String> REASONING_ITEM_FIELDS =
+            Set.of("type", "id", "summary", "content", "encrypted_content", "status");
+    private static final Set<String> SUMMARY_TEXT_FIELDS = Set.of("type", "text");
+    private static final Set<String> REASONING_TEXT_FIELDS = Set.of("type", "text");
+    private static final Set<String> INPUT_TEXT_FIELDS = Set.of("type", "text");
+    private static final Set<String> OUTPUT_TEXT_FIELDS = Set.of("type", "text", "annotations");
+    private static final Set<String> INPUT_IMAGE_FIELDS =
+            Set.of("type", "image_url", "file_id", "detail");
+    private static final Set<String> INPUT_FILE_FIELDS =
+            Set.of("type", "file_id", "filename");
+    private static final Set<String> REFUSAL_FIELDS = Set.of("type", "refusal");
+    private static final Set<String> TOOL_FIELDS =
+            Set.of("type", "name", "description", "parameters", "strict");
+    private static final Set<String> TOOL_CHOICE_FIELDS = Set.of("type", "name");
+    private static final Set<String> USAGE_FIELDS = Set.of(
+            "input_tokens", "output_tokens", "total_tokens",
+            "input_tokens_details", "output_tokens_details");
+    private static final Set<String> INPUT_DETAILS_FIELDS = Set.of("cached_tokens");
+    private static final Set<String> OUTPUT_DETAILS_FIELDS = Set.of("reasoning_tokens");
+    private static final Set<String> RESPONSE_FIELDS = Set.of(
+            "id", "object", "created_at", "model", "status", "output", "usage",
+            "incomplete_details", "error", "previous_response_id", "store",
+            "background", "parallel_tool_calls", "tool_choice", "tools",
+            "temperature", "top_p", "max_output_tokens", "truncation", "text",
+            "reasoning", "metadata", "instructions");
+    private static final Set<String> OUTPUT_MESSAGE_FIELDS =
+            Set.of("type", "id", "status", "role", "content");
+    private static final Set<String> OUTPUT_FUNCTION_CALL_FIELDS =
+            Set.of("type", "id", "call_id", "name", "arguments", "status");
+    private static final Set<String> OUTPUT_REASONING_FIELDS =
+            Set.of("type", "id", "summary", "content", "encrypted_content", "status");
+    private static final Set<String> INCOMPLETE_DETAILS_FIELDS = Set.of("reason");
+    private static final Set<String> RESPONSE_ERROR_FIELDS =
+            Set.of("message", "code", "param", "type");
+    private static final Set<String> ERROR_ENVELOPE_FIELDS = Set.of("error");
+    private static final Set<String> ERROR_OBJECT_FIELDS =
+            Set.of("message", "type", "param", "code");
+
+    private static final Set<String> CREATED_FIELDS = Set.of("type", "response");
+    private static final Set<String> IN_PROGRESS_FIELDS = Set.of("type", "response");
+    private static final Set<String> OUTPUT_ITEM_ADDED_FIELDS =
+            Set.of("type", "output_index", "item");
+    private static final Set<String> CONTENT_PART_ADDED_FIELDS =
+            Set.of("type", "item_id", "output_index", "content_index", "part");
+    private static final Set<String> OUTPUT_TEXT_DELTA_FIELDS =
+            Set.of("type", "item_id", "output_index", "content_index", "delta");
+    private static final Set<String> REFUSAL_DELTA_FIELDS =
+            Set.of("type", "item_id", "output_index", "content_index", "delta");
+    private static final Set<String> REASONING_DELTA_FIELDS =
+            Set.of("type", "item_id", "output_index", "summary_index", "delta");
+    private static final Set<String> FUNCTION_ARGS_DELTA_FIELDS =
+            Set.of("type", "item_id", "output_index", "delta");
+    private static final Set<String> CONTENT_PART_DONE_FIELDS =
+            Set.of("type", "item_id", "output_index", "content_index", "part");
+    private static final Set<String> OUTPUT_ITEM_DONE_FIELDS =
+            Set.of("type", "output_index", "item");
+    private static final Set<String> COMPLETED_FIELDS = Set.of("type", "response");
+    private static final Set<String> INCOMPLETE_FIELDS = Set.of("type", "response");
+    private static final Set<String> FAILED_FIELDS = Set.of("type", "response");
+    private static final Set<String> ERROR_EVENT_FIELDS =
+            Set.of("type", "code", "message", "param");
+
+    private final CapabilityRegistry capabilities;
+
+    public OpenAiResponsesAdapter() {
+        this(CapabilityRegistry.defaults());
+    }
+
+    public OpenAiResponsesAdapter(CapabilityRegistry capabilities) {
+        if (capabilities == null) {
+            throw new IllegalArgumentException("capabilities must not be null");
+        }
+        this.capabilities = capabilities;
+    }
+
+    @Override
+    public Protocol protocol() {
+        return Protocol.OPENAI_RESPONSES;
+    }
+
+    @Override
+    public IrRequest readRequest(JsonNode wire) {
+        JsonFields.requireOnly(wire, "responses request", REQUEST_FIELDS);
+        String model = JsonFields.requireString(wire, "model", "responses request");
+        List<IrMessage> messages = new ArrayList<>();
+        if (wire.has("instructions")) {
+            String instructions = JsonFields.requireString(
+                    wire, "instructions", "responses request");
+            if (!instructions.isEmpty()) {
+                messages.add(IrMessage.text(IrRole.SYSTEM, instructions));
+            }
+        }
+        JsonNode input = JsonFields.requireField(wire, "input", "responses request");
+        messages.addAll(readInput(input));
+
+        List<IrTool> tools = readTools(wire.get("tools"));
+        IrToolChoice toolChoice = readToolChoice(wire.get("tool_choice"), tools);
+        IrState state = new IrState(
+                optionalNullableString(wire, "previous_response_id", "responses request"),
+                optionalNullableBoolean(wire, "store", "responses request"),
+                optionalNullableBoolean(wire, "background", "responses request"));
+        requireStateCapabilities(state);
+
+        return new IrRequest(
+                model,
+                messages,
+                Boolean.TRUE.equals(JsonFields.optionalBoolean(
+                        wire, "stream", "responses request")),
+                true,
+                JsonFields.optionalInt(wire, "max_output_tokens", "responses request"),
+                JsonFields.optionalDouble(wire, "temperature", "responses request"),
+                JsonFields.optionalDouble(wire, "top_p", "responses request"),
+                List.of(),
+                tools,
+                toolChoice,
+                optionalNullableBoolean(wire, "parallel_tool_calls", "responses request"),
+                state);
+    }
+
+    @Override
+    public JsonNode writeRequest(IrRequest request) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("model", request.model());
+        writeState(out, request.state());
+
+        List<IrMessage> inputMessages = new ArrayList<>();
+        StringBuilder instructions = new StringBuilder();
+        boolean sawNonSystem = false;
+        for (IrMessage message : request.messages()) {
+            if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
+                if (sawNonSystem) {
+                    throw ProtocolException.invalidRequest(
+                            "responses requires system/developer messages before other messages");
+                }
+                for (IrContentBlock block : message.content()) {
+                    if (!(block instanceof IrContentBlock.TextBlock text)) {
+                        throw ProtocolException.invalidRequest(
+                                "responses instructions only support text blocks");
+                    }
+                    instructions.append(text.text());
+                }
+            } else {
+                sawNonSystem = true;
+                inputMessages.add(message);
+            }
+        }
+        if (!instructions.isEmpty()) {
+            out.put("instructions", instructions.toString());
+        }
+
+        ArrayNode input = out.putArray("input");
+        for (IrMessage message : inputMessages) {
+            writeMessage(input, message);
+        }
+
+        if (request.maxTokens() != null) {
+            out.put("max_output_tokens", request.maxTokens());
+        }
+        if (request.temperature() != null) {
+            out.put("temperature", request.temperature());
+        }
+        if (request.topP() != null) {
+            out.put("top_p", request.topP());
+        }
+        if (!request.tools().isEmpty()) {
+            ArrayNode tools = out.putArray("tools");
+            for (IrTool tool : request.tools()) {
+                tools.add(writeTool(tool));
+            }
+            out.set("tool_choice", writeToolChoice(request.toolChoice()));
+            if (request.parallelToolCalls() != null) {
+                out.put("parallel_tool_calls", request.parallelToolCalls());
+            }
+        }
+        if (request.stream()) {
+            out.put("stream", true);
+        }
+        return out;
+    }
+
+    @Override
+    public IrResponse readResponse(JsonNode wire) {
+        JsonFields.requireOnly(wire, "responses response", RESPONSE_FIELDS);
+        String object = JsonFields.requireString(wire, "object", "responses response");
+        if (!"response".equals(object)) {
+            throw ProtocolException.invalidRequest(
+                    "responses response object must be 'response'");
+        }
+        String id = JsonFields.requireString(wire, "id", "responses response");
+        String model = JsonFields.requireString(wire, "model", "responses response");
+        long createdAt = JsonFields.requireInt(wire, "created_at", "responses response");
+        String status = JsonFields.requireString(wire, "status", "responses response");
+        if (wire.has("error") && !wire.get("error").isNull()) {
+            throw new ProtocolException(readResponseError(wire.get("error")));
+        }
+        List<IrContentBlock> content = new ArrayList<>();
+        JsonNode output = JsonFields.requireArray(wire, "output", "responses response");
+        for (int i = 0; i < output.size(); i++) {
+            content.addAll(readOutputItem(output.get(i), "responses output[" + i + "]"));
+        }
+        IrUsage usage = wire.has("usage") && !wire.get("usage").isNull()
+                ? readUsage(wire.get("usage"))
+                : IrUsage.empty(UsageSource.ESTIMATED);
+        IrFinishReason finishReason = responseFinishReason(wire, status, content);
+        return new IrResponse(id, model, createdAt, content, usage, finishReason);
+    }
+
+    @Override
+    public JsonNode writeResponse(IrResponse response) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("id", response.id());
+        out.put("object", "response");
+        out.put("created_at", response.createdAt());
+        out.put("model", response.model());
+        out.put("status", responseStatus(response.finishReason()));
+
+        ArrayNode output = out.putArray("output");
+        writeResponseOutput(output, response);
+
+        if (response.finishReason() == IrFinishReason.LENGTH
+                || response.finishReason() == IrFinishReason.CONTENT_FILTER) {
+            ObjectNode incomplete = out.putObject("incomplete_details");
+            incomplete.put("reason", response.finishReason() == IrFinishReason.LENGTH
+                    ? "max_output_tokens" : "content_filter");
+        }
+        if (response.usage() != null) {
+            out.set("usage", writeUsage(response.usage()));
+        }
+        return out;
+    }
+
+    @Override
+    public IrError readError(JsonNode wire) {
+        JsonFields.requireObject(wire, "responses error");
+        if (wire.has("error")) {
+            JsonFields.requireOnly(wire, "responses error", ERROR_ENVELOPE_FIELDS);
+            return readResponseError(wire.get("error"));
+        }
+        JsonFields.requireOnly(wire, "responses error", ERROR_EVENT_FIELDS);
+        String message = JsonFields.requireString(wire, "message", "responses error");
+        String code = optionalNullableString(wire, "code", "responses error");
+        return mapError(code, message);
+    }
+
+    @Override
+    public ProtocolStreamReader streamReader() {
+        return new ResponsesStreamReader();
+    }
+
+    @Override
+    public ProtocolStreamWriter streamWriter(IrRequest request) {
+        return new ResponsesStreamWriter(request);
+    }
+
+    private static List<IrMessage> readInput(JsonNode input) {
+        if (input.isString()) {
+            return List.of(IrMessage.text(IrRole.USER, input.asString()));
+        }
+        if (!input.isArray()) {
+            throw ProtocolException.invalidRequest(
+                    "responses input must be a string or an array of items");
+        }
+        List<IrMessage> messages = new ArrayList<>();
+        for (int i = 0; i < input.size(); i++) {
+            JsonNode item = input.get(i);
+            String context = "responses input[" + i + "]";
+            JsonFields.requireObject(item, context);
+            String type = optionalNullableString(item, "type", context);
+            if (type == null || "message".equals(type)) {
+                messages.add(readMessageItem(item, context));
+            } else if ("function_call".equals(type)) {
+                messages.add(readFunctionCallItem(item, context));
+            } else if ("function_call_output".equals(type)) {
+                messages.add(readFunctionCallOutput(item, context));
+            } else if ("reasoning".equals(type)) {
+                IrMessage reasoning = readReasoningItem(item, context);
+                if (reasoning != null) {
+                    messages.add(reasoning);
+                }
+            } else {
+                throw unsupportedHostedType(type, context);
+            }
+        }
+        return List.copyOf(messages);
+    }
+
+    private static IrMessage readMessageItem(JsonNode item, String context) {
+        JsonFields.requireOnly(item, context, MESSAGE_ITEM_FIELDS);
+        String role = JsonFields.requireString(item, "role", context);
+        IrRole irRole = switch (role) {
+            case "system" -> IrRole.SYSTEM;
+            case "developer" -> IrRole.DEVELOPER;
+            case "user" -> IrRole.USER;
+            case "assistant" -> IrRole.ASSISTANT;
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported role '" + role + "'");
+        };
+        JsonNode content = JsonFields.requireField(item, "content", context);
+        return new IrMessage(irRole, readContent(content, context + " content"));
+    }
+
+    private static IrMessage readFunctionCallItem(JsonNode item, String context) {
+        JsonFields.requireOnly(item, context, FUNCTION_CALL_ITEM_FIELDS);
+        String callId = JsonFields.requireString(item, "call_id", context);
+        String name = JsonFields.requireString(item, "name", context);
+        String arguments = JsonFields.requireString(item, "arguments", context);
+        JsonNode parsed = arguments.isBlank() ? JsonSupport.objectNode()
+                : JsonSupport.parse(arguments);
+        if (!parsed.isObject()) {
+            throw ProtocolException.invalidRequest(
+                    context + " arguments must be a JSON object");
+        }
+        return new IrMessage(IrRole.ASSISTANT, List.of(
+                new IrContentBlock.ToolCallBlock(callId, name, parsed)));
+    }
+
+    private static IrMessage readFunctionCallOutput(JsonNode item, String context) {
+        JsonFields.requireOnly(item, context, FUNCTION_CALL_OUTPUT_FIELDS);
+        String callId = JsonFields.requireString(item, "call_id", context);
+        String output = JsonFields.requireString(item, "output", context);
+        return new IrMessage(IrRole.TOOL, List.of(
+                new IrContentBlock.ToolResultBlock(
+                        callId,
+                        List.of(new IrContentBlock.TextBlock(output)),
+                        false)));
+    }
+
+    private static IrMessage readReasoningItem(JsonNode item, String context) {
+        JsonFields.requireOnly(item, context, REASONING_ITEM_FIELDS);
+        StringBuilder text = new StringBuilder();
+        if (item.has("summary")) {
+            JsonNode summary = item.get("summary");
+            if (!summary.isArray()) {
+                throw ProtocolException.invalidRequest(context + " summary must be an array");
+            }
+            for (JsonNode part : summary) {
+                JsonFields.requireOnly(part, context + " summary", SUMMARY_TEXT_FIELDS);
+                if (!"summary_text".equals(
+                        JsonFields.requireString(part, "type", context + " summary"))) {
+                    throw ProtocolException.invalidRequest(
+                            context + " summary type must be 'summary_text'");
+                }
+                text.append(JsonFields.requireString(part, "text", context + " summary"));
+            }
+        }
+        if (item.has("content")) {
+            JsonNode content = item.get("content");
+            if (!content.isArray()) {
+                throw ProtocolException.invalidRequest(context + " content must be an array");
+            }
+            for (JsonNode part : content) {
+                JsonFields.requireOnly(part, context + " content", REASONING_TEXT_FIELDS);
+                if (!"reasoning_text".equals(
+                        JsonFields.requireString(part, "type", context + " content"))) {
+                    throw ProtocolException.invalidRequest(
+                            context + " content type must be 'reasoning_text'");
+                }
+                text.append(JsonFields.requireString(part, "text", context + " content"));
+            }
+        }
+        if (text.isEmpty()) {
+            return null;
+        }
+        String signature = optionalNullableString(item, "encrypted_content", context);
+        return new IrMessage(IrRole.ASSISTANT, List.of(
+                new IrContentBlock.ThinkingBlock(text.toString(), signature)));
+    }
+
+    private static List<IrContentBlock> readContent(JsonNode content, String context) {
+        if (content.isString()) {
+            return List.of(new IrContentBlock.TextBlock(content.asString()));
+        }
+        if (!content.isArray()) {
+            throw ProtocolException.invalidRequest(
+                    context + " must be a string or an array");
+        }
+        List<IrContentBlock> blocks = new ArrayList<>();
+        for (int i = 0; i < content.size(); i++) {
+            blocks.add(readContentPart(content.get(i), context + "[" + i + "]"));
+        }
+        return List.copyOf(blocks);
+    }
+
+    private static IrContentBlock readContentPart(JsonNode node, String context) {
+        JsonFields.requireObject(node, context);
+        String type = JsonFields.requireString(node, "type", context);
+        return switch (type) {
+            case "input_text", "output_text" -> {
+                JsonFields.requireOnly(node, context, type.equals("input_text")
+                        ? INPUT_TEXT_FIELDS : OUTPUT_TEXT_FIELDS);
+                yield new IrContentBlock.TextBlock(
+                        JsonFields.requireString(node, "text", context));
+            }
+            case "input_image" -> {
+                JsonFields.requireOnly(node, context, INPUT_IMAGE_FIELDS);
+                String imageUrl = optionalNullableString(node, "image_url", context);
+                String fileId = optionalNullableString(node, "file_id", context);
+                if ((imageUrl == null) == (fileId == null)) {
+                    throw ProtocolException.invalidRequest(
+                            context + " requires exactly one of image_url or file_id");
+                }
+                IrMediaSource source = imageUrl != null
+                        ? parseImageUrl(imageUrl)
+                        : new IrMediaSource.FileId(fileId);
+                yield new IrContentBlock.ImageBlock(
+                        source,
+                        optionalNullableString(node, "detail", context));
+            }
+            case "input_file" -> {
+                JsonFields.requireOnly(node, context, INPUT_FILE_FIELDS);
+                yield new IrContentBlock.FileBlock(
+                        new IrMediaSource.FileId(
+                                JsonFields.requireString(node, "file_id", context)),
+                        optionalNullableString(node, "filename", context));
+            }
+            case "refusal" -> {
+                JsonFields.requireOnly(node, context, REFUSAL_FIELDS);
+                yield new IrContentBlock.RefusalBlock(
+                        JsonFields.requireString(node, "refusal", context));
+            }
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported content part type '" + type + "'");
+        };
+    }
+
+    private static IrMediaSource parseImageUrl(String url) {
+        if (url.startsWith("data:")) {
+            int comma = url.indexOf(',');
+            if (comma < 0) {
+                throw ProtocolException.invalidRequest("responses image data URL is malformed");
+            }
+            String metadata = url.substring(5, comma);
+            String data = url.substring(comma + 1);
+            if (!metadata.endsWith(";base64")) {
+                throw ProtocolException.invalidRequest(
+                        "responses image data URL must be base64 encoded");
+            }
+            String mediaType = metadata.substring(0, metadata.length() - 7);
+            if (mediaType.isBlank()) {
+                throw ProtocolException.invalidRequest(
+                        "responses image data URL requires a media type");
+            }
+            return new IrMediaSource.Base64(mediaType, data);
+        }
+        return new IrMediaSource.Url(null, url);
+    }
+
+    private static List<IrTool> readTools(JsonNode toolsNode) {
+        if (toolsNode == null) {
+            return List.of();
+        }
+        if (!toolsNode.isArray()) {
+            throw ProtocolException.invalidRequest("responses tools must be an array");
+        }
+        List<IrTool> tools = new ArrayList<>();
+        for (int i = 0; i < toolsNode.size(); i++) {
+            JsonNode tool = toolsNode.get(i);
+            String context = "responses tool[" + i + "]";
+            JsonFields.requireObject(tool, context);
+            String type = JsonFields.requireString(tool, "type", context);
+            if (!"function".equals(type)) {
+                throw unsupportedHostedType(type, context);
+            }
+            JsonFields.requireOnly(tool, context, TOOL_FIELDS);
+            JsonNode parameters = JsonFields.requireField(tool, "parameters", context);
+            if (!parameters.isObject()) {
+                throw ProtocolException.invalidRequest(
+                        context + " parameters must be an object");
+            }
+            tools.add(new IrTool(
+                    JsonFields.requireString(tool, "name", context),
+                    optionalNullableString(tool, "description", context),
+                    parameters,
+                    optionalNullableBoolean(tool, "strict", context)));
+        }
+        return List.copyOf(tools);
+    }
+
+    private static IrToolChoice readToolChoice(JsonNode node, List<IrTool> tools) {
+        if (node == null) {
+            return IrToolChoice.auto();
+        }
+        if (node.isString()) {
+            return switch (node.asString()) {
+                case "auto" -> IrToolChoice.auto();
+                case "none" -> IrToolChoice.none();
+                case "required" -> IrToolChoice.required();
+                default -> throw ProtocolException.invalidRequest(
+                        "responses tool_choice has unsupported value '" + node.asString() + "'");
+            };
+        }
+        JsonFields.requireOnly(node, "responses tool_choice", TOOL_CHOICE_FIELDS);
+        String type = JsonFields.requireString(node, "type", "responses tool_choice");
+        if (!"function".equals(type)) {
+            throw unsupportedHostedType(type, "responses tool_choice");
+        }
+        if (tools.isEmpty()) {
+            throw ProtocolException.invalidRequest(
+                    "responses tool_choice requires at least one tool");
+        }
+        return IrToolChoice.named(
+                JsonFields.requireString(node, "name", "responses tool_choice"));
+    }
+
+    private static IrUsage readUsage(JsonNode node) {
+        JsonFields.requireOnly(node, "responses usage", USAGE_FIELDS);
+        int input = JsonFields.requireInt(node, "input_tokens", "responses usage");
+        int output = JsonFields.requireInt(node, "output_tokens", "responses usage");
+        int cached = 0;
+        if (node.has("input_tokens_details") && !node.get("input_tokens_details").isNull()) {
+            JsonNode details = node.get("input_tokens_details");
+            JsonFields.requireOnly(details, "responses input_tokens_details",
+                    INPUT_DETAILS_FIELDS);
+            cached = JsonFields.optionalInt(
+                    details, "cached_tokens", "responses input_tokens_details") == null
+                    ? 0
+                    : JsonFields.optionalInt(
+                    details, "cached_tokens", "responses input_tokens_details");
+        }
+        int reasoning = 0;
+        if (node.has("output_tokens_details") && !node.get("output_tokens_details").isNull()) {
+            JsonNode details = node.get("output_tokens_details");
+            JsonFields.requireOnly(details, "responses output_tokens_details",
+                    OUTPUT_DETAILS_FIELDS);
+            reasoning = JsonFields.optionalInt(
+                    details, "reasoning_tokens", "responses output_tokens_details") == null
+                    ? 0
+                    : JsonFields.optionalInt(
+                    details, "reasoning_tokens", "responses output_tokens_details");
+        }
+        return new IrUsage(input, output, cached, 0, reasoning, UsageSource.UPSTREAM);
+    }
+
+    private static List<IrContentBlock> readOutputItem(JsonNode item, String context) {
+        JsonFields.requireObject(item, context);
+        String type = JsonFields.requireString(item, "type", context);
+        return switch (type) {
+            case "message" -> {
+                JsonFields.requireOnly(item, context, OUTPUT_MESSAGE_FIELDS);
+                if (!"assistant".equals(JsonFields.requireString(item, "role", context))) {
+                    throw ProtocolException.invalidRequest(
+                            context + " message role must be 'assistant'");
+                }
+                yield readContent(JsonFields.requireArray(item, "content", context),
+                        context + " content");
+            }
+            case "function_call" -> {
+                JsonFields.requireOnly(item, context, OUTPUT_FUNCTION_CALL_FIELDS);
+                String arguments = JsonFields.requireString(item, "arguments", context);
+                JsonNode parsed = arguments.isBlank() ? JsonSupport.objectNode()
+                        : JsonSupport.parse(arguments);
+                if (!parsed.isObject()) {
+                    throw ProtocolException.invalidRequest(
+                            context + " arguments must be a JSON object");
+                }
+                yield List.of(new IrContentBlock.ToolCallBlock(
+                        JsonFields.requireString(item, "call_id", context),
+                        JsonFields.requireString(item, "name", context),
+                        parsed));
+            }
+            case "reasoning" -> {
+                IrMessage reasoning = readReasoningItem(item, context);
+                yield reasoning == null ? List.of() : reasoning.content();
+            }
+            default -> throw unsupportedHostedType(type, context);
+        };
+    }
+
+    private static IrFinishReason responseFinishReason(
+            JsonNode wire,
+            String status,
+            List<IrContentBlock> content
+    ) {
+        if ("failed".equals(status) || "cancelled".equals(status)) {
+            return IrFinishReason.ERROR;
+        }
+        if ("incomplete".equals(status)) {
+            if (!wire.has("incomplete_details") || wire.get("incomplete_details").isNull()) {
+                return IrFinishReason.UNKNOWN;
+            }
+            JsonNode details = wire.get("incomplete_details");
+            JsonFields.requireOnly(details, "responses incomplete_details",
+                    INCOMPLETE_DETAILS_FIELDS);
+            String reason = optionalNullableString(
+                    details, "reason", "responses incomplete_details");
+            if (reason == null) {
+                return IrFinishReason.UNKNOWN;
+            }
+            return switch (reason) {
+                case "max_output_tokens" -> IrFinishReason.LENGTH;
+                case "content_filter" -> IrFinishReason.CONTENT_FILTER;
+                default -> IrFinishReason.UNKNOWN;
+            };
+        }
+        return content.stream().anyMatch(block -> block.type() == IrContentType.TOOL_CALL)
+                ? IrFinishReason.TOOL_CALLS
+                : IrFinishReason.STOP;
+    }
+
+    private static IrError readResponseError(JsonNode error) {
+        JsonFields.requireOnly(error, "responses error body", RESPONSE_ERROR_FIELDS);
+        String message = JsonFields.requireString(error, "message", "responses error body");
+        String code = optionalNullableString(error, "code", "responses error body");
+        String type = optionalNullableString(error, "type", "responses error body");
+        return mapError(code != null ? code : type, message);
+    }
+
+    private static IrError mapError(String code, String message) {
+        IrErrorType type = switch (code == null ? "" : code) {
+            case "invalid_request_error", "invalid_request" -> IrErrorType.INVALID_REQUEST;
+            case "authentication_error" -> IrErrorType.AUTHENTICATION;
+            case "permission_error" -> IrErrorType.PERMISSION;
+            case "not_found_error" -> IrErrorType.NOT_FOUND;
+            case "rate_limit_error", "rate_limit_exceeded" -> IrErrorType.RATE_LIMIT;
+            case "timeout_error" -> IrErrorType.TIMEOUT;
+            case "overloaded_error" -> IrErrorType.OVERLOADED;
+            default -> IrErrorType.UPSTREAM_ERROR;
+        };
+        boolean retryable = type == IrErrorType.RATE_LIMIT
+                || type == IrErrorType.TIMEOUT
+                || type == IrErrorType.OVERLOADED;
+        return new IrError(type, code, message, retryable, null);
+    }
+
+    private static ProtocolException unsupportedHostedType(String type, String context) {
+        return ProtocolException.invalidRequest(
+                context + " hosted tool type '" + type + "' is not supported by ir-v1");
+    }
+
+    private void requireStateCapabilities(IrState state) {
+        if (state.previousResponseId() != null) {
+            capabilities.require(Protocol.OPENAI_RESPONSES,
+                    Capability.STATE_PREVIOUS_RESPONSE_ID, "responses request");
+        }
+        if (state.store() != null) {
+            capabilities.require(Protocol.OPENAI_RESPONSES,
+                    Capability.STATE_STORE, "responses request");
+        }
+        if (state.background() != null) {
+            capabilities.require(Protocol.OPENAI_RESPONSES,
+                    Capability.STATE_BACKGROUND, "responses request");
+        }
+    }
+
+    private void writeState(ObjectNode out, IrState state) {
+        if (state == null || state.isEmpty()) {
+            return;
+        }
+        requireStateCapabilities(state);
+        if (state.previousResponseId() != null) {
+            out.put("previous_response_id", state.previousResponseId());
+        }
+        if (state.store() != null) {
+            out.put("store", state.store());
+        }
+        if (state.background() != null) {
+            out.put("background", state.background());
+        }
+    }
+
+    private static void writeMessage(ArrayNode input, IrMessage message) {
+        switch (message.role()) {
+            case USER -> input.add(writeMessageItem("user", message.content(), false));
+            case ASSISTANT -> {
+                List<IrContentBlock> content = new ArrayList<>();
+                for (IrContentBlock block : message.content()) {
+                    switch (block) {
+                        case IrContentBlock.TextBlock ignored -> content.add(block);
+                        case IrContentBlock.RefusalBlock ignored2 -> content.add(block);
+                        case IrContentBlock.ToolCallBlock toolCall ->
+                                input.add(writeFunctionCallItem(toolCall));
+                        case IrContentBlock.ThinkingBlock thinking ->
+                                input.add(writeReasoningItem(thinking));
+                        default -> throw ProtocolException.invalidRequest(
+                                "responses does not support " + block.type()
+                                        + " in assistant input");
+                    }
+                }
+                if (!content.isEmpty()) {
+                    input.add(writeMessageItem("assistant", content, true));
+                }
+            }
+            case TOOL -> {
+                for (IrContentBlock block : message.content()) {
+                    if (!(block instanceof IrContentBlock.ToolResultBlock result)) {
+                        throw ProtocolException.invalidRequest(
+                                "responses tool messages require tool_result blocks");
+                    }
+                    StringBuilder output = new StringBuilder();
+                    for (IrContentBlock nested : result.content()) {
+                        if (nested instanceof IrContentBlock.TextBlock text) {
+                            output.append(text.text());
+                        } else {
+                            throw ProtocolException.invalidRequest(
+                                    "responses function_call_output only supports text");
+                        }
+                    }
+                    ObjectNode item = JsonSupport.objectNode();
+                    item.put("type", "function_call_output");
+                    item.put("call_id", result.toolCallId());
+                    item.put("output", output.toString());
+                    input.add(item);
+                }
+            }
+            case SYSTEM, DEVELOPER -> throw ProtocolException.invalidRequest(
+                    "responses system messages must be hoisted to instructions");
+        }
+    }
+
+    private static ObjectNode writeMessageItem(
+            String role,
+            List<IrContentBlock> blocks,
+            boolean assistant
+    ) {
+        ObjectNode item = JsonSupport.objectNode();
+        item.put("type", "message");
+        item.put("role", role);
+        ArrayNode content = item.putArray("content");
+        for (IrContentBlock block : blocks) {
+            content.add(writeContentPart(block, assistant));
+        }
+        return item;
+    }
+
+    private static ObjectNode writeContentPart(IrContentBlock block, boolean assistant) {
+        ObjectNode part = JsonSupport.objectNode();
+        switch (block) {
+            case IrContentBlock.TextBlock text -> {
+                part.put("type", assistant ? "output_text" : "input_text");
+                part.put("text", text.text());
+                if (assistant) {
+                    part.putArray("annotations");
+                }
+            }
+            case IrContentBlock.ImageBlock image -> {
+                part.put("type", "input_image");
+                switch (image.source()) {
+                    case IrMediaSource.Base64 base64 -> part.put("image_url",
+                            "data:" + base64.mediaType() + ";base64," + base64.data());
+                    case IrMediaSource.Url url -> part.put("image_url", url.url());
+                    case IrMediaSource.FileId fileId -> part.put("file_id", fileId.fileId());
+                }
+                if (image.detail() != null) {
+                    part.put("detail", image.detail());
+                }
+            }
+            case IrContentBlock.FileBlock file -> {
+                part.put("type", "input_file");
+                if (!(file.source() instanceof IrMediaSource.FileId fileId)) {
+                    throw ProtocolException.invalidRequest(
+                            "responses input_file requires a file_id source");
+                }
+                part.put("file_id", fileId.fileId());
+                if (file.filename() != null) {
+                    part.put("filename", file.filename());
+                }
+            }
+            case IrContentBlock.RefusalBlock refusal -> {
+                part.put("type", "refusal");
+                part.put("refusal", refusal.refusal());
+            }
+            default -> throw ProtocolException.invalidRequest(
+                    "responses input does not support " + block.type());
+        }
+        return part;
+    }
+
+    private static ObjectNode writeFunctionCallItem(IrContentBlock.ToolCallBlock toolCall) {
+        ObjectNode item = JsonSupport.objectNode();
+        item.put("type", "function_call");
+        item.put("call_id", toolCall.id());
+        item.put("name", toolCall.name());
+        item.put("arguments", JsonSupport.write(toolCall.arguments()));
+        return item;
+    }
+
+    private static ObjectNode writeReasoningItem(IrContentBlock.ThinkingBlock thinking) {
+        ObjectNode item = JsonSupport.objectNode();
+        item.put("type", "reasoning");
+        ArrayNode summary = item.putArray("summary");
+        ObjectNode text = summary.addObject();
+        text.put("type", "summary_text");
+        text.put("text", thinking.thinking());
+        if (thinking.signature() != null) {
+            item.put("encrypted_content", thinking.signature());
+        }
+        return item;
+    }
+
+    private static ObjectNode writeTool(IrTool tool) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("type", "function");
+        out.put("name", tool.name());
+        if (tool.description() != null) {
+            out.put("description", tool.description());
+        }
+        out.set("parameters", tool.inputSchema());
+        if (tool.strict() != null) {
+            out.put("strict", tool.strict());
+        }
+        return out;
+    }
+
+    private static JsonNode writeToolChoice(IrToolChoice choice) {
+        return switch (choice) {
+            case IrToolChoice.Auto ignored -> JsonSupport.parse("\"auto\"");
+            case IrToolChoice.None ignored -> JsonSupport.parse("\"none\"");
+            case IrToolChoice.Required ignored -> JsonSupport.parse("\"required\"");
+            case IrToolChoice.Named named -> {
+                ObjectNode node = JsonSupport.objectNode();
+                node.put("type", "function");
+                node.put("name", named.name());
+                yield node;
+            }
+        };
+    }
+
+    private static ObjectNode writeUsage(IrUsage usage) {
+        ObjectNode out = JsonSupport.objectNode();
+        out.put("input_tokens", usage.inputTokens());
+        out.put("output_tokens", usage.outputTokens());
+        out.put("total_tokens", usage.totalTokens());
+        if (usage.cacheReadTokens() > 0) {
+            out.set("input_tokens_details",
+                    JsonSupport.objectNode().put("cached_tokens", usage.cacheReadTokens()));
+        }
+        if (usage.reasoningTokens() > 0) {
+            out.set("output_tokens_details",
+                    JsonSupport.objectNode().put(
+                            "reasoning_tokens", usage.reasoningTokens()));
+        }
+        return out;
+    }
+
+    private static String responseStatus(IrFinishReason finishReason) {
+        return finishReason == IrFinishReason.LENGTH
+                || finishReason == IrFinishReason.CONTENT_FILTER
+                ? "incomplete" : "completed";
+    }
+
+    private static void writeResponseOutput(ArrayNode output, IrResponse response) {
+        List<IrContentBlock> messageContent = new ArrayList<>();
+        int toolIndex = 0;
+        int reasoningIndex = 0;
+        for (IrContentBlock block : response.content()) {
+            switch (block) {
+                case IrContentBlock.TextBlock ignored -> messageContent.add(block);
+                case IrContentBlock.RefusalBlock ignored2 -> messageContent.add(block);
+                case IrContentBlock.ToolCallBlock toolCall -> {
+                    ObjectNode item = writeFunctionCallItem(toolCall);
+                    item.put("id", "fc_" + toolIndex++);
+                    item.put("status", "completed");
+                    output.add(item);
+                }
+                case IrContentBlock.ThinkingBlock thinking -> {
+                    ObjectNode item = writeReasoningItem(thinking);
+                    item.put("id", "rs_" + reasoningIndex++);
+                    item.put("status", "completed");
+                    output.add(item);
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        "responses output does not support " + block.type());
+            }
+        }
+        if (!messageContent.isEmpty()) {
+            ObjectNode message = writeMessageItem("assistant", messageContent, true);
+            message.put("id", "msg_" + response.id());
+            message.put("status", "completed");
+            output.insert(0, message);
+        }
+    }
+
+    private static String optionalNullableString(JsonNode node, String field, String context) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!value.isString()) {
+            throw ProtocolException.invalidRequest(
+                    context + " field '" + field + "' must be a string");
+        }
+        return value.asString();
+    }
+
+    private static Boolean optionalNullableBoolean(JsonNode node, String field, String context) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!value.isBoolean()) {
+            throw ProtocolException.invalidRequest(
+                    context + " field '" + field + "' must be a boolean");
+        }
+        return value.asBoolean();
+    }
+
+    private static final class BlockKey {
+        private final int outputIndex;
+        private final int contentIndex;
+
+        private BlockKey(int outputIndex, int contentIndex) {
+            this.outputIndex = outputIndex;
+            this.contentIndex = contentIndex;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof BlockKey key
+                    && key.outputIndex == outputIndex
+                    && key.contentIndex == contentIndex;
+        }
+
+        @Override
+        public int hashCode() {
+            return outputIndex * 31 + contentIndex;
+        }
+    }
+
+    private static final class OpenBlock {
+        private final int irIndex;
+        private final int outputIndex;
+        private final int contentIndex;
+        private final IrContentType type;
+        private boolean open = true;
+
+        private OpenBlock(int irIndex, int outputIndex, int contentIndex, IrContentType type) {
+            this.irIndex = irIndex;
+            this.outputIndex = outputIndex;
+            this.contentIndex = contentIndex;
+            this.type = type;
+        }
+    }
+
+    private final class ResponsesStreamReader implements ProtocolStreamReader {
+
+        private final Map<BlockKey, OpenBlock> blocks = new LinkedHashMap<>();
+        private boolean started;
+        private boolean messageStarted;
+        private boolean terminal;
+        private int nextBlockIndex;
+
+        @Override
+        public List<IrStreamEvent> read(SseEvent event) {
+            if (event == null) {
+                throw new IllegalArgumentException("event must not be null");
+            }
+            if (terminal) {
+                throw ProtocolException.invalidRequest(
+                        "responses stream emitted an event after terminal event");
+            }
+            JsonNode node = JsonSupport.parse(event.data());
+            JsonFields.requireObject(node, "responses stream event");
+            String type = JsonFields.requireString(node, "type", "responses stream event");
+            return switch (type) {
+                case "response.created" -> readCreated(node);
+                case "response.in_progress" -> {
+                    JsonFields.requireOnly(node, "responses in_progress", IN_PROGRESS_FIELDS);
+                    yield List.of();
+                }
+                case "response.output_item.added" -> readOutputItemAdded(node);
+                case "response.content_part.added" -> readContentPartAdded(node);
+                case "response.output_text.delta" -> readTextDelta(node);
+                case "response.refusal.delta" -> readRefusalDelta(node);
+                case "response.reasoning_summary_text.delta",
+                     "response.reasoning_text.delta" -> readReasoningDelta(node);
+                case "response.function_call_arguments.delta" -> readFunctionArgsDelta(node);
+                case "response.content_part.done" -> readContentPartDone(node);
+                case "response.output_item.done" -> readOutputItemDone(node);
+                case "response.completed" -> readCompleted(node, false);
+                case "response.incomplete" -> readCompleted(node, true);
+                case "response.failed" -> readFailed(node);
+                case "error" -> readErrorEvent(node);
+                default -> throw ProtocolException.invalidRequest(
+                        "responses stream has unsupported event type '" + type + "'");
+            };
+        }
+
+        private List<IrStreamEvent> readCreated(JsonNode node) {
+            JsonFields.requireOnly(node, "responses created", CREATED_FIELDS);
+            JsonNode response = JsonFields.requireField(
+                    node, "response", "responses created");
+            JsonFields.requireOnly(response, "responses created response", RESPONSE_FIELDS);
+            String id = JsonFields.requireString(
+                    response, "id", "responses created response");
+            String model = JsonFields.requireString(
+                    response, "model", "responses created response");
+            long createdAt = JsonFields.requireInt(
+                    response, "created_at", "responses created response");
+            started = true;
+            return List.of(new IrStreamEvent.ResponseStart(id, model, createdAt));
+        }
+
+        private List<IrStreamEvent> readOutputItemAdded(JsonNode node) {
+            JsonFields.requireOnly(node, "responses output_item.added",
+                    OUTPUT_ITEM_ADDED_FIELDS);
+            int outputIndex = JsonFields.requireInt(
+                    node, "output_index", "responses output_item.added");
+            JsonNode item = JsonFields.requireField(
+                    node, "item", "responses output_item.added");
+            JsonFields.requireObject(item, "responses output item");
+            String type = JsonFields.requireString(item, "type", "responses output item");
+            return switch (type) {
+                case "message" -> {
+                    JsonFields.requireOnly(item, "responses message item",
+                            OUTPUT_MESSAGE_FIELDS);
+                    String id = JsonFields.requireString(
+                            item, "id", "responses message item");
+                    messageStarted = true;
+                    yield List.of(new IrStreamEvent.MessageStart(id, IrRole.ASSISTANT));
+                }
+                case "function_call" -> {
+                    JsonFields.requireOnly(item, "responses function_call item",
+                            OUTPUT_FUNCTION_CALL_FIELDS);
+                    OpenBlock block = open(outputIndex, 0, TOOL_CALL);
+                    yield List.of(new IrStreamEvent.ContentBlockStart(
+                            block.irIndex,
+                            TOOL_CALL,
+                            JsonFields.requireString(
+                                    item, "call_id", "responses function_call item"),
+                            JsonFields.requireString(
+                                    item, "name", "responses function_call item")));
+                }
+                case "reasoning" -> {
+                    JsonFields.requireOnly(item, "responses reasoning item",
+                            OUTPUT_REASONING_FIELDS);
+                    OpenBlock block = open(outputIndex, 0, THINKING);
+                    yield List.of(new IrStreamEvent.ContentBlockStart(
+                            block.irIndex, THINKING));
+                }
+                default -> throw unsupportedHostedType(type, "responses output item");
+            };
+        }
+
+        private List<IrStreamEvent> readContentPartAdded(JsonNode node) {
+            JsonFields.requireOnly(node, "responses content_part.added",
+                    CONTENT_PART_ADDED_FIELDS);
+            int outputIndex = JsonFields.requireInt(
+                    node, "output_index", "responses content_part.added");
+            int contentIndex = JsonFields.requireInt(
+                    node, "content_index", "responses content_part.added");
+            JsonNode part = JsonFields.requireField(
+                    node, "part", "responses content_part.added");
+            String partType = JsonFields.requireString(
+                    part, "type", "responses content part");
+            IrContentType type = switch (partType) {
+                case "output_text" -> {
+                    JsonFields.requireOnly(part, "responses output_text part",
+                            OUTPUT_TEXT_FIELDS);
+                    yield TEXT;
+                }
+                case "refusal" -> {
+                    JsonFields.requireOnly(part, "responses refusal part", REFUSAL_FIELDS);
+                    yield REFUSAL;
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        "responses content part has unsupported type '" + partType + "'");
+            };
+            OpenBlock block = open(outputIndex, contentIndex, type);
+            return List.of(new IrStreamEvent.ContentBlockStart(block.irIndex, type));
+        }
+
+        private List<IrStreamEvent> readTextDelta(JsonNode node) {
+            JsonFields.requireOnly(node, "responses output_text.delta",
+                    OUTPUT_TEXT_DELTA_FIELDS);
+            OpenBlock block = requireBlock(node, TEXT, "responses output_text.delta");
+            return List.of(new IrStreamEvent.ContentBlockDelta(
+                    block.irIndex,
+                    TEXT,
+                    JsonFields.requireString(node, "delta", "responses output_text.delta")));
+        }
+
+        private List<IrStreamEvent> readRefusalDelta(JsonNode node) {
+            JsonFields.requireOnly(node, "responses refusal.delta",
+                    REFUSAL_DELTA_FIELDS);
+            OpenBlock block = requireBlock(node, REFUSAL, "responses refusal.delta");
+            return List.of(new IrStreamEvent.ContentBlockDelta(
+                    block.irIndex,
+                    REFUSAL,
+                    JsonFields.requireString(node, "delta", "responses refusal.delta")));
+        }
+
+        private List<IrStreamEvent> readReasoningDelta(JsonNode node) {
+            JsonFields.requireOnly(node, "responses reasoning delta",
+                    REASONING_DELTA_FIELDS);
+            OpenBlock block = requireBlock(node, THINKING, "responses reasoning delta");
+            return List.of(new IrStreamEvent.ContentBlockDelta(
+                    block.irIndex,
+                    THINKING,
+                    JsonFields.requireString(node, "delta", "responses reasoning delta")));
+        }
+
+        private List<IrStreamEvent> readFunctionArgsDelta(JsonNode node) {
+            JsonFields.requireOnly(node, "responses function arguments delta",
+                    FUNCTION_ARGS_DELTA_FIELDS);
+            OpenBlock block = requireBlock(node, TOOL_CALL,
+                    "responses function arguments delta");
+            return List.of(new IrStreamEvent.ToolInputDelta(
+                    block.irIndex,
+                    JsonFields.requireString(
+                            node, "delta", "responses function arguments delta")));
+        }
+
+        private List<IrStreamEvent> readContentPartDone(JsonNode node) {
+            JsonFields.requireOnly(node, "responses content_part.done",
+                    CONTENT_PART_DONE_FIELDS);
+            int outputIndex = JsonFields.requireInt(
+                    node, "output_index", "responses content_part.done");
+            int contentIndex = JsonFields.requireInt(
+                    node, "content_index", "responses content_part.done");
+            OpenBlock block = blocks.remove(new BlockKey(outputIndex, contentIndex));
+            if (block == null || !block.open) {
+                return List.of();
+            }
+            block.open = false;
+            return List.of(new IrStreamEvent.ContentBlockStop(block.irIndex));
+        }
+
+        private List<IrStreamEvent> readOutputItemDone(JsonNode node) {
+            JsonFields.requireOnly(node, "responses output_item.done",
+                    OUTPUT_ITEM_DONE_FIELDS);
+            int outputIndex = JsonFields.requireInt(
+                    node, "output_index", "responses output_item.done");
+            return closeOutput(outputIndex);
+        }
+
+        private List<IrStreamEvent> readCompleted(JsonNode node, boolean incomplete) {
+            JsonFields.requireOnly(node, incomplete ? "responses incomplete" : "responses completed",
+                    incomplete ? INCOMPLETE_FIELDS : COMPLETED_FIELDS);
+            JsonNode response = JsonFields.requireField(
+                    node, "response", incomplete ? "responses incomplete" : "responses completed");
+            IrResponse parsed = readResponse(response);
+            List<IrStreamEvent> events = new ArrayList<>(closeAll());
+            events.add(new IrStreamEvent.UsageEvent(parsed.usage()));
+            events.add(new IrStreamEvent.ResponseCompleted(parsed.finishReason()));
+            terminal = true;
+            return events;
+        }
+
+        private List<IrStreamEvent> readFailed(JsonNode node) {
+            JsonFields.requireOnly(node, "responses failed", FAILED_FIELDS);
+            JsonNode response = JsonFields.requireField(node, "response", "responses failed");
+            JsonFields.requireOnly(response, "responses failed response", RESPONSE_FIELDS);
+            JsonNode error = JsonFields.requireField(response, "error", "responses failed response");
+            terminal = true;
+            return List.of(new IrStreamEvent.ErrorEvent(readResponseError(error)));
+        }
+
+        private List<IrStreamEvent> readErrorEvent(JsonNode node) {
+            JsonFields.requireOnly(node, "responses error event", ERROR_EVENT_FIELDS);
+            terminal = true;
+            return List.of(new IrStreamEvent.ErrorEvent(readError(node)));
+        }
+
+        private OpenBlock open(int outputIndex, int contentIndex, IrContentType type) {
+            BlockKey key = new BlockKey(outputIndex, contentIndex);
+            OpenBlock existing = blocks.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            OpenBlock block = new OpenBlock(nextBlockIndex++, outputIndex, contentIndex, type);
+            blocks.put(key, block);
+            return block;
+        }
+
+        private OpenBlock requireBlock(JsonNode node, IrContentType type, String context) {
+            int outputIndex = JsonFields.requireInt(node, "output_index", context);
+            int contentIndex = node.has("content_index")
+                    ? JsonFields.requireInt(node, "content_index", context) : 0;
+            OpenBlock block = blocks.get(new BlockKey(outputIndex, contentIndex));
+            if (block == null || !block.open || block.type != type) {
+                throw ProtocolException.invalidRequest(
+                        context + " references an unknown content block");
+            }
+            return block;
+        }
+
+        private List<IrStreamEvent> closeOutput(int outputIndex) {
+            List<IrStreamEvent> events = new ArrayList<>();
+            List<BlockKey> keys = new ArrayList<>(blocks.keySet());
+            for (BlockKey key : keys) {
+                if (key.outputIndex != outputIndex) {
+                    continue;
+                }
+                OpenBlock block = blocks.remove(key);
+                if (block != null && block.open) {
+                    block.open = false;
+                    events.add(new IrStreamEvent.ContentBlockStop(block.irIndex));
+                }
+            }
+            return events;
+        }
+
+        private List<IrStreamEvent> closeAll() {
+            List<IrStreamEvent> events = new ArrayList<>();
+            List<OpenBlock> open = new ArrayList<>(blocks.values());
+            open.sort((a, b) -> Integer.compare(a.irIndex, b.irIndex));
+            for (OpenBlock block : open) {
+                if (block.open) {
+                    block.open = false;
+                    events.add(new IrStreamEvent.ContentBlockStop(block.irIndex));
+                }
+            }
+            blocks.clear();
+            return events;
+        }
+    }
+
+    private final class ResponsesStreamWriter implements ProtocolStreamWriter {
+
+        private final IrRequest request;
+        private String id;
+        private String model;
+        private long createdAt;
+        private boolean started;
+        private boolean terminal;
+        private int nextOutputIndex = 1;
+        private int nextContentIndex;
+        private int nextToolIndex;
+        private int nextReasoningIndex;
+        private IrUsage usage;
+        private final StringBuilder text = new StringBuilder();
+        private final StringBuilder refusal = new StringBuilder();
+        private final StringBuilder thinking = new StringBuilder();
+        private final Map<Integer, OutputBlock> outputBlocks = new LinkedHashMap<>();
+
+        private ResponsesStreamWriter(IrRequest request) {
+            this.request = request;
+        }
+
+        @Override
+        public List<SseEvent> write(IrStreamEvent event) {
+            if (event == null) {
+                throw new IllegalArgumentException("event must not be null");
+            }
+            if (terminal) {
+                throw ProtocolException.invalidRequest(
+                        "responses writer received an event after terminal event");
+            }
+            return switch (event) {
+                case IrStreamEvent.ResponseStart start -> start(start);
+                case IrStreamEvent.MessageStart ignored -> List.of();
+                case IrStreamEvent.ContentBlockStart start -> contentBlockStart(start);
+                case IrStreamEvent.ContentBlockDelta delta -> contentBlockDelta(delta);
+                case IrStreamEvent.ContentBlockStop ignored -> List.of();
+                case IrStreamEvent.ToolInputDelta delta -> toolInputDelta(delta);
+                case IrStreamEvent.ThinkingSignatureDelta ignored -> List.of();
+                case IrStreamEvent.UsageEvent usageEvent -> {
+                    usage = usageEvent.usage();
+                    yield List.of();
+                }
+                case IrStreamEvent.ResponseCompleted completed -> complete(completed);
+                case IrStreamEvent.ErrorEvent error -> failed(error);
+            };
+        }
+
+        private List<SseEvent> start(IrStreamEvent.ResponseStart start) {
+            id = start.id();
+            model = start.model();
+            createdAt = start.createdAt();
+            started = true;
+            ObjectNode response = baseResponse("in_progress");
+            response.putArray("output");
+            return List.of(sse("response.created", event("response.created", response)));
+        }
+
+        private List<SseEvent> contentBlockStart(IrStreamEvent.ContentBlockStart start) {
+            requireStarted();
+            return switch (start.type()) {
+                case TEXT, REFUSAL -> {
+                    int contentIndex = nextContentIndex++;
+                    outputBlocks.put(start.index(), new OutputBlock(
+                            start.type(), 0, contentIndex, start.id(), start.name()));
+                    ObjectNode part = JsonSupport.objectNode();
+                    part.put("type", start.type() == TEXT ? "output_text" : "refusal");
+                    part.put("text", "");
+                    ObjectNode added = event("response.content_part.added", null);
+                    added.put("item_id", "msg_" + id);
+                    added.put("output_index", 0);
+                    added.put("content_index", contentIndex);
+                    added.set("part", part);
+                    yield List.of(sse("response.content_part.added", added));
+                }
+                case TOOL_CALL -> {
+                    int outputIndex = nextOutputIndex++;
+                    outputBlocks.put(start.index(), new OutputBlock(
+                            TOOL_CALL, outputIndex, 0, start.id(), start.name()));
+                    ObjectNode item = JsonSupport.objectNode();
+                    item.put("type", "function_call");
+                    item.put("id", "fc_" + nextToolIndex++);
+                    item.put("call_id", start.id());
+                    item.put("name", start.name());
+                    item.put("arguments", "");
+                    item.put("status", "in_progress");
+                    ObjectNode added = event("response.output_item.added", null);
+                    added.put("output_index", outputIndex);
+                    added.set("item", item);
+                    yield List.of(sse("response.output_item.added", added));
+                }
+                case THINKING -> {
+                    int outputIndex = nextOutputIndex++;
+                    outputBlocks.put(start.index(), new OutputBlock(
+                            THINKING, outputIndex, 0, null, null));
+                    ObjectNode item = JsonSupport.objectNode();
+                    item.put("type", "reasoning");
+                    item.put("id", "rs_" + nextReasoningIndex++);
+                    item.put("status", "in_progress");
+                    item.putArray("summary");
+                    ObjectNode added = event("response.output_item.added", null);
+                    added.put("output_index", outputIndex);
+                    added.set("item", item);
+                    yield List.of(sse("response.output_item.added", added));
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        "responses does not support " + start.type() + " output blocks");
+            };
+        }
+
+        private List<SseEvent> contentBlockDelta(IrStreamEvent.ContentBlockDelta delta) {
+            requireStarted();
+            OutputBlock block = requireBlock(delta.index());
+            return switch (delta.type()) {
+                case TEXT -> {
+                    text.append(delta.delta());
+                    ObjectNode event = event("response.output_text.delta", null);
+                    event.put("item_id", "msg_" + id);
+                    event.put("output_index", block.outputIndex);
+                    event.put("content_index", block.contentIndex);
+                    event.put("delta", delta.delta());
+                    yield List.of(sse("response.output_text.delta", event));
+                }
+                case REFUSAL -> {
+                    refusal.append(delta.delta());
+                    ObjectNode event = event("response.refusal.delta", null);
+                    event.put("item_id", "msg_" + id);
+                    event.put("output_index", block.outputIndex);
+                    event.put("content_index", block.contentIndex);
+                    event.put("delta", delta.delta());
+                    yield List.of(sse("response.refusal.delta", event));
+                }
+                case THINKING -> {
+                    thinking.append(delta.delta());
+                    ObjectNode event = event("response.reasoning_summary_text.delta", null);
+                    event.put("item_id", "rs_" + block.outputIndex);
+                    event.put("output_index", block.outputIndex);
+                    event.put("summary_index", 0);
+                    event.put("delta", delta.delta());
+                    yield List.of(sse("response.reasoning_summary_text.delta", event));
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        "responses does not support " + delta.type() + " deltas");
+            };
+        }
+
+        private List<SseEvent> toolInputDelta(IrStreamEvent.ToolInputDelta delta) {
+            requireStarted();
+            OutputBlock block = requireBlock(delta.index());
+            if (block.type != TOOL_CALL) {
+                throw ProtocolException.invalidRequest(
+                        "responses tool input delta references a non-tool block");
+            }
+            block.arguments.append(delta.partialJson());
+            ObjectNode event = event("response.function_call_arguments.delta", null);
+            event.put("item_id", "fc_" + block.outputIndex);
+            event.put("output_index", block.outputIndex);
+            event.put("delta", delta.partialJson());
+            return List.of(sse("response.function_call_arguments.delta", event));
+        }
+
+        private List<SseEvent> complete(IrStreamEvent.ResponseCompleted completed) {
+            requireStarted();
+            terminal = true;
+            ObjectNode response = baseResponse(responseStatus(completed.finishReason()));
+            ArrayNode output = response.putArray("output");
+            writeStreamOutput(output);
+            if (usage != null) {
+                response.set("usage", writeUsage(usage));
+            }
+            if (completed.finishReason() == IrFinishReason.LENGTH) {
+                response.putObject("incomplete_details").put("reason", "max_output_tokens");
+            } else if (completed.finishReason() == IrFinishReason.CONTENT_FILTER) {
+                response.putObject("incomplete_details").put("reason", "content_filter");
+            }
+            String eventName = completed.finishReason() == IrFinishReason.LENGTH
+                    || completed.finishReason() == IrFinishReason.CONTENT_FILTER
+                    ? "response.incomplete" : "response.completed";
+            return List.of(sse(eventName, event(eventName, response)));
+        }
+
+        private List<SseEvent> failed(IrStreamEvent.ErrorEvent error) {
+            terminal = true;
+            ObjectNode response = baseResponse("failed");
+            ObjectNode errorNode = response.putObject("error");
+            errorNode.put("code", error.error().code() == null
+                    ? error.error().type().name().toLowerCase() : error.error().code());
+            errorNode.put("message", error.error().message());
+            return List.of(sse("response.failed", event("response.failed", response)));
+        }
+
+        private void writeStreamOutput(ArrayNode output) {
+            if (!text.isEmpty() || !refusal.isEmpty()) {
+                ObjectNode message = JsonSupport.objectNode();
+                message.put("type", "message");
+                message.put("id", "msg_" + id);
+                message.put("status", "completed");
+                message.put("role", "assistant");
+                ArrayNode content = message.putArray("content");
+                if (!text.isEmpty()) {
+                    ObjectNode part = content.addObject();
+                    part.put("type", "output_text");
+                    part.put("text", text.toString());
+                    part.putArray("annotations");
+                }
+                if (!refusal.isEmpty()) {
+                    ObjectNode part = content.addObject();
+                    part.put("type", "refusal");
+                    part.put("refusal", refusal.toString());
+                }
+                output.add(message);
+            }
+            for (OutputBlock block : outputBlocks.values()) {
+                if (block.type == TOOL_CALL) {
+                    ObjectNode item = JsonSupport.objectNode();
+                    item.put("type", "function_call");
+                    item.put("id", "fc_" + block.outputIndex);
+                    item.put("call_id", block.callId);
+                    item.put("name", block.name);
+                    item.put("arguments", block.arguments.toString());
+                    item.put("status", "completed");
+                    output.add(item);
+                } else if (block.type == THINKING) {
+                    ObjectNode item = JsonSupport.objectNode();
+                    item.put("type", "reasoning");
+                    item.put("id", "rs_" + block.outputIndex);
+                    item.put("status", "completed");
+                    ObjectNode summary = item.putArray("summary").addObject();
+                    summary.put("type", "summary_text");
+                    summary.put("text", thinking.toString());
+                    output.add(item);
+                }
+            }
+        }
+
+        private ObjectNode baseResponse(String status) {
+            ObjectNode response = JsonSupport.objectNode();
+            response.put("id", id);
+            response.put("object", "response");
+            response.put("created_at", createdAt);
+            response.put("model", model == null ? request.model() : model);
+            response.put("status", status);
+            return response;
+        }
+
+        private ObjectNode event(String type, ObjectNode payload) {
+            return payload == null ? JsonSupport.objectNode().put("type", type) : payload;
+        }
+
+        private SseEvent sse(String type, ObjectNode payload) {
+            return SseEvent.event(type, JsonSupport.write(payload));
+        }
+
+        private void requireStarted() {
+            if (!started) {
+                throw ProtocolException.invalidRequest(
+                        "responses stream writer requires ResponseStart first");
+            }
+        }
+
+        private OutputBlock requireBlock(int irIndex) {
+            OutputBlock block = outputBlocks.get(irIndex);
+            if (block == null) {
+                throw ProtocolException.invalidRequest(
+                        "responses stream writer references unknown block " + irIndex);
+            }
+            return block;
+        }
+    }
+
+    private static final class OutputBlock {
+        private final IrContentType type;
+        private final int outputIndex;
+        private final int contentIndex;
+        private final String callId;
+        private final String name;
+        private final StringBuilder arguments = new StringBuilder();
+
+        private OutputBlock(
+                IrContentType type,
+                int outputIndex,
+                int contentIndex,
+                String callId,
+                String name
+        ) {
+            this.type = type;
+            this.outputIndex = outputIndex;
+            this.contentIndex = contentIndex;
+            this.callId = callId;
+            this.name = name;
+        }
+    }
+}

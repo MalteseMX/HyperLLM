@@ -60,11 +60,7 @@ public final class CapabilityRegistry {
                 Capability.DEVELOPER_ROLE,
                 Capability.STATE_PREVIOUS_RESPONSE_ID,
                 Capability.STATE_STORE,
-                Capability.STATE_BACKGROUND,
-                Capability.HOSTED_WEB_SEARCH,
-                Capability.HOSTED_FILE_SEARCH,
-                Capability.HOSTED_COMPUTER_USE,
-                Capability.HOSTED_CODE_INTERPRETER));
+                Capability.STATE_BACKGROUND));
 
         defaults.put(Protocol.ANTHROPIC_MESSAGES, EnumSet.of(
                 Capability.TEXT,

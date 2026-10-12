@@ -20,7 +20,8 @@ public record IrRequest(
         List<String> stop,
         List<IrTool> tools,
         IrToolChoice toolChoice,
-        Boolean parallelToolCalls
+        Boolean parallelToolCalls,
+        IrState state
 ) {
 
     public IrRequest {
@@ -34,6 +35,7 @@ public record IrRequest(
         stop = stop == null ? List.of() : List.copyOf(stop);
         tools = tools == null ? List.of() : List.copyOf(tools);
         toolChoice = toolChoice == null ? IrToolChoice.auto() : toolChoice;
+        state = state == null ? IrState.none() : state;
         if (maxTokens != null && maxTokens <= 0) {
             throw new IllegalArgumentException("maxTokens must be positive");
         }
@@ -56,9 +58,26 @@ public record IrRequest(
             Integer maxTokens,
             Double temperature,
             Double topP,
+            List<String> stop,
+            List<IrTool> tools,
+            IrToolChoice toolChoice,
+            Boolean parallelToolCalls
+    ) {
+        this(model, messages, stream, includeUsage, maxTokens, temperature, topP, stop,
+                tools, toolChoice, parallelToolCalls, IrState.none());
+    }
+
+    public IrRequest(
+            String model,
+            List<IrMessage> messages,
+            boolean stream,
+            boolean includeUsage,
+            Integer maxTokens,
+            Double temperature,
+            Double topP,
             List<String> stop
     ) {
         this(model, messages, stream, includeUsage, maxTokens, temperature, topP, stop,
-                List.of(), IrToolChoice.auto(), null);
+                List.of(), IrToolChoice.auto(), null, IrState.none());
     }
 }

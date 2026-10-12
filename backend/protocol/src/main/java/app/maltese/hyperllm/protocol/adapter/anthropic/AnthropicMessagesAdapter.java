@@ -152,6 +152,10 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
 
     @Override
     public JsonNode writeRequest(IrRequest request) {
+        if (!request.state().isEmpty()) {
+            throw ProtocolException.invalidRequest(
+                    "anthropic does not support stateful request fields");
+        }
         ObjectNode out = JsonSupport.objectNode();
         out.put("model", request.model());
         out.put("max_tokens", request.maxTokens() == null
