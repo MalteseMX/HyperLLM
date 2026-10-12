@@ -1,0 +1,123 @@
+package app.maltese.hyperllm.protocol.ir;
+
+import java.util.Set;
+
+/**
+ * A canonical IR streaming event.
+ */
+public sealed interface IrStreamEvent permits
+        IrStreamEvent.ResponseStart,
+        IrStreamEvent.MessageStart,
+        IrStreamEvent.ContentBlockStart,
+        IrStreamEvent.ContentBlockDelta,
+        IrStreamEvent.ContentBlockStop,
+        IrStreamEvent.ToolInputDelta,
+        IrStreamEvent.UsageEvent,
+        IrStreamEvent.ResponseCompleted,
+        IrStreamEvent.ErrorEvent {
+
+    record ResponseStart(String id, String model, long createdAt) implements IrStreamEvent {
+
+        public ResponseStart {
+            if (id == null || id.isBlank()) {
+                throw new IllegalArgumentException("id must not be blank");
+            }
+            if (model == null || model.isBlank()) {
+                throw new IllegalArgumentException("model must not be blank");
+            }
+            if (createdAt < 0) {
+                throw new IllegalArgumentException("createdAt must not be negative");
+            }
+        }
+    }
+
+    record MessageStart(String messageId, IrRole role) implements IrStreamEvent {
+
+        public MessageStart {
+            if (messageId == null || messageId.isBlank()) {
+                throw new IllegalArgumentException("messageId must not be blank");
+            }
+            if (role == null) {
+                throw new IllegalArgumentException("role must not be null");
+            }
+        }
+    }
+
+    record ContentBlockStart(int index, IrContentType type) implements IrStreamEvent {
+
+        public ContentBlockStart {
+            if (index < 0) {
+                throw new IllegalArgumentException("index must not be negative");
+            }
+            if (type == null) {
+                throw new IllegalArgumentException("type must not be null");
+            }
+        }
+    }
+
+    record ContentBlockDelta(int index, IrContentType type, String delta) implements IrStreamEvent {
+
+        private static final Set<IrContentType> ALLOWED_TYPES =
+                Set.of(IrContentType.TEXT, IrContentType.THINKING, IrContentType.REFUSAL);
+
+        public ContentBlockDelta {
+            if (index < 0) {
+                throw new IllegalArgumentException("index must not be negative");
+            }
+            if (type == null || !ALLOWED_TYPES.contains(type)) {
+                throw new IllegalArgumentException("unsupported delta content type: " + type);
+            }
+            if (delta == null) {
+                throw new IllegalArgumentException("delta must not be null");
+            }
+        }
+    }
+
+    record ContentBlockStop(int index) implements IrStreamEvent {
+
+        public ContentBlockStop {
+            if (index < 0) {
+                throw new IllegalArgumentException("index must not be negative");
+            }
+        }
+    }
+
+    record ToolInputDelta(int index, String partialJson) implements IrStreamEvent {
+
+        public ToolInputDelta {
+            if (index < 0) {
+                throw new IllegalArgumentException("index must not be negative");
+            }
+            if (partialJson == null) {
+                throw new IllegalArgumentException("partialJson must not be null");
+            }
+        }
+    }
+
+    record UsageEvent(IrUsage usage) implements IrStreamEvent {
+
+        public UsageEvent {
+            if (usage == null) {
+                throw new IllegalArgumentException("usage must not be null");
+            }
+        }
+    }
+
+    record ResponseCompleted(IrFinishReason finishReason) implements IrStreamEvent {
+
+        public ResponseCompleted {
+            if (finishReason == null) {
+                throw new IllegalArgumentException("finishReason must not be null");
+            }
+        }
+    }
+
+    record ErrorEvent(IrError error) implements IrStreamEvent {
+
+        public ErrorEvent {
+            if (error == null) {
+                throw new IllegalArgumentException("error must not be null");
+            }
+        }
+    }
+}
