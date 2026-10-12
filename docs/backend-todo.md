@@ -31,13 +31,13 @@
 
 ## A. 工程基线
 
-- [ ] 固定 JDK、Spring Boot 4.1、Reactor Netty、Jackson、Lettuce、Kafka Client 版本
-- [ ] 网关模块引入 Spring WebFlux + Reactor Netty + Jackson + Lettuce + Kafka Client；不手写 Netty 层
-- [ ] 确认 Spring Boot 版本：统一固定 4.1.x；网关使用 WebFlux
-- [ ] 明确模块依赖方向：`common ← domain ← protocol ← gateway`；admin/console/worker 依赖 domain
-- [ ] 建立 CI：编译、单测、集成测试、迁移校验
-- [ ] 明确 gateway 不直接访问 PostgreSQL：配置走内存快照，Redis/Kafka 走异步客户端
-- [ ] 建立 `docs/adr/` 并记录关键决策（IR-first、WebFlux-on-Reactor-Netty、事件链路、透支策略）
+- [x] 固定 JDK、Spring Boot 4.1、Reactor Netty、Jackson、Lettuce、Kafka Client 版本
+- [x] 网关模块引入 Spring WebFlux + Reactor Netty + Jackson + Lettuce + Kafka Client；不手写 Netty 层
+- [x] 确认 Spring Boot 版本：统一固定 4.1.x；网关使用 WebFlux
+- [x] 明确模块依赖方向：`common ← domain ← protocol ← gateway`；admin/console/worker 依赖 domain
+- [x] 建立 CI：编译、单测、集成测试、迁移校验
+- [x] 明确 gateway 不直接访问 PostgreSQL：配置走内存快照，Redis/Kafka 走异步客户端
+- [x] 建立 `docs/adr/` 并记录关键决策（IR-first、WebFlux-on-Reactor-Netty、事件链路、透支策略）
 
 ## B. IR 与协议转换
 
