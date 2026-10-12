@@ -1,0 +1,54 @@
+# 0007. Redis key、Lua 原子操作与限流
+
+- Status: Accepted
+- Date: 2026-10-12
+
+## Context
+
+gateway 不能直接访问 PostgreSQL，但需要在请求关键路径上完成 API Key 校验缓存、限流、钱包冻结和配置快照读取。多个 Redis 操作如果拆成多次往返，会产生竞态和额外延迟。
+
+Redis 同时承载缓存、计数器和计费 reservation，必须区分哪些数据可以从 PostgreSQL 恢复，哪些不能。
+
+## Decision
+
+1. Redis key 使用统一命名空间：
+   - `hl:{env}:auth:key:{keyHash}`
+   - `hl:{env}:rate:{scope}:{id}:{window}`
+   - `hl:{env}:wallet:{workspaceId}:available`
+   - `hl:{env}:hold:{requestId}`
+   - `hl:{env}:config:snapshot:current`
+   - `hl:{env}:config:snapshot:{version}`
+2. 所有写操作通过版本化 Lua 脚本完成，脚本按操作命名并返回可判定的错误码：
+   - `hold_reserve`：校验余额、创建 hold、扣减 available；
+   - `hold_settle`：按 request_id 幂等结算；
+   - `hold_release`：释放未使用金额；
+   - 限流与并发计数器使用独立脚本。
+3. 限流采用 token bucket 处理 RPM/TPM，并发使用整数计数器；作用域至少覆盖 API Key、Project、Workspace、ModelGroup、Provider。
+4. API Key 缓存保存 key hash 到 Project/Workspace/状态的最小投影；撤销通过版本号或短 TTL 传播，不缓存明文 key。
+5. 配置快照使用独立 key；当前指针只指向完整快照，不把配置拆成多个可独立变更的 key。
+6. 所有缓存 key 设置 TTL；计费和 hold key 不依赖 TTL 作为正确性机制，过期由 worker 对账释放。
+7. 失败语义：
+   - 钱包 reserve 失败时拒绝新请求，不做无冻结转发；
+   - 限流 Redis 失败时优先使用本地应急限流器；本地也无法判定时拒绝请求；
+   - 配置快照不可用时 gateway 不就绪，不使用空配置继续服务。
+
+## Consequences
+
+- Lua 脚本需要版本管理和单测，脚本变更必须保持参数与返回码兼容。
+- 单 Redis 实例下，所有租户共享内存；需要监控 key 数量、内存和热点。
+- 限流计数器在 Redis 重启后可能重置；这是有意的精度取舍，需在文档中声明。
+- 计费 hold 不能只存在 Redis，必须能从 PostgreSQL 重建。
+
+## Alternatives
+
+- **每次请求多次 Redis 往返**：竞态和延迟不可接受，拒绝。
+- **用 Redis 做唯一账本**：持久性和审计不满足，拒绝。
+- **所有限流都 fail-open**：会放大上游压力，拒绝。
+- **把配置拆成多个 key 增量更新**：gateway 可能读到不一致快照，拒绝。
+
+## References
+
+- `docs/backend-todo.md` C 部分
+- `docs/adr/0006-prepaid-wallet-holds-ledger.md`
+- `docs/adr/0010-config-snapshot-atomic-switch.md`
+- `docs/adr/0012-redis-aof-recovery-hold-rebuild.md`
