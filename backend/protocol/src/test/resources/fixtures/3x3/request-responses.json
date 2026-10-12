@@ -1,0 +1,18 @@
+{
+  "model": "source-model",
+  "instructions": "be concise",
+  "input": [
+    {"role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+    {"type": "function_call", "call_id": "call_1", "name": "lookup",
+     "arguments": "{\"q\":\"x\"}"},
+    {"type": "function_call_output", "call_id": "call_1", "output": "ok"}
+  ],
+  "max_output_tokens": 128,
+  "temperature": 0.2,
+  "top_p": 0.9,
+  "tools": [
+    {"type": "function", "name": "lookup", "description": "look up",
+     "parameters": {"type": "object"}}
+  ],
+  "tool_choice": "auto"
+}

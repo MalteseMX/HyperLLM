@@ -290,6 +290,24 @@ class OpenAiChatAdapterTest {
     }
 
     @Test
+    void omitsUsageWhenDownstreamDidNotRequestIt() {
+        IrRequest request = new IrRequest(
+                "gpt-test", List.of(IrMessage.text(IrRole.USER, "hi")),
+                true, false, 100, null, null, List.of());
+        var writer = adapter.streamWriter(request);
+
+        writer.write(new IrStreamEvent.ResponseStart("chatcmpl-1", "gpt-test", 1));
+        writer.write(new IrStreamEvent.UsageEvent(
+                new IrUsage(10, 5, 0, 0, 0, UsageSource.UPSTREAM)));
+        var events = writer.write(
+                new IrStreamEvent.ResponseCompleted(IrFinishReason.STOP));
+
+        assertThat(events).hasSize(2);
+        assertThat(events).noneMatch(event -> event.data().contains("\"usage\""));
+        assertThat(events.get(1).data()).isEqualTo("[DONE]");
+    }
+
+    @Test
     void rejectsUnknownRequestFields() {
         assertThatThrownBy(() -> adapter.readRequest(JsonSupport.parse("""
                 {"model":"gpt-test","messages":[{"role":"user","content":"hi"}],"n":2}

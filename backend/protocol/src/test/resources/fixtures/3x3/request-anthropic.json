@@ -1,0 +1,22 @@
+{
+  "model": "source-model",
+  "max_tokens": 128,
+  "system": [
+    {"type": "text", "text": "be concise"}
+  ],
+  "messages": [
+    {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+    {"role": "assistant", "content": [
+      {"type": "tool_use", "id": "call_1", "name": "lookup", "input": {"q": "x"}}
+    ]},
+    {"role": "user", "content": [
+      {"type": "tool_result", "tool_use_id": "call_1", "content": "ok"}
+    ]}
+  ],
+  "tools": [
+    {"name": "lookup", "description": "look up", "input_schema": {"type": "object"}}
+  ],
+  "tool_choice": {"type": "auto"},
+  "temperature": 0.2,
+  "top_p": 0.9
+}

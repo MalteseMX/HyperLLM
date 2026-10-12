@@ -1,0 +1,13 @@
+{
+  "id": "msg_fixture",
+  "type": "message",
+  "role": "assistant",
+  "model": "source-model",
+  "content": [
+    {"type": "text", "text": "hello"},
+    {"type": "tool_use", "id": "call_1", "name": "lookup", "input": {"q": "x"}}
+  ],
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": {"input_tokens": 10, "output_tokens": 5}
+}

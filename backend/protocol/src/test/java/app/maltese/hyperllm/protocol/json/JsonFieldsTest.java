@@ -75,4 +75,36 @@ class JsonFieldsTest {
         assertThat(JsonFields.optionalInt(node, "a", "test")).isEqualTo(1);
         assertThat(JsonSupport.write(node)).isEqualTo("{\"a\":1}");
     }
+
+    @Test
+    void acceptsOnlyExplicitVendorExtensions() {
+        JsonNode node = JsonSupport.parse("""
+                {"model":"m","vendor_extensions":{"acme.trace":"x"}}
+                """);
+
+        JsonFields.requireOnly(node, "request", Set.of("model"), Set.of("acme.trace"));
+    }
+
+    @Test
+    void rejectsUnlistedVendorExtensions() {
+        JsonNode node = JsonSupport.parse("""
+                {"model":"m","vendor_extensions":{"acme.trace":"x"}}
+                """);
+
+        assertThatThrownBy(() -> JsonFields.requireOnly(
+                node, "request", Set.of("model"), Set.of("other.extension")))
+                .isInstanceOf(ProtocolException.class)
+                .hasMessageContaining("unknown vendor extension 'acme.trace'");
+    }
+
+    @Test
+    void rejectsVendorExtensionsByDefault() {
+        JsonNode node = JsonSupport.parse("""
+                {"model":"m","vendor_extensions":{"acme.trace":"x"}}
+                """);
+
+        assertThatThrownBy(() -> JsonFields.requireOnly(node, "request", Set.of("model")))
+                .isInstanceOf(ProtocolException.class)
+                .hasMessageContaining("unknown field 'vendor_extensions'");
+    }
 }

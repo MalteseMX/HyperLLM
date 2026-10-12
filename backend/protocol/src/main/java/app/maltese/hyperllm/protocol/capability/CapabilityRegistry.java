@@ -17,9 +17,17 @@ import java.util.Set;
 public final class CapabilityRegistry {
 
     private final Map<Protocol, Set<Capability>> capabilities;
+    private final Map<String, Set<Capability>> modelCapabilities;
 
     public CapabilityRegistry(Map<Protocol, Set<Capability>> capabilities) {
-        if (capabilities == null) {
+        this(capabilities, Map.of());
+    }
+
+    public CapabilityRegistry(
+            Map<Protocol, Set<Capability>> capabilities,
+            Map<String, Set<Capability>> modelCapabilities
+    ) {
+        if (capabilities == null || modelCapabilities == null) {
             throw new IllegalArgumentException("capabilities must not be null");
         }
         EnumMap<Protocol, Set<Capability>> copy = new EnumMap<>(Protocol.class);
@@ -28,6 +36,7 @@ public final class CapabilityRegistry {
             copy.put(protocol, Set.copyOf(supported));
         }
         this.capabilities = Map.copyOf(copy);
+        this.modelCapabilities = Map.copyOf(modelCapabilities);
     }
 
     public static CapabilityRegistry defaults() {
@@ -81,8 +90,27 @@ public final class CapabilityRegistry {
         return capabilities.getOrDefault(protocol, Set.of()).contains(capability);
     }
 
+    public boolean supports(Protocol protocol, String model, Capability capability) {
+        if (!supports(protocol, capability)) {
+            return false;
+        }
+        Set<Capability> modelSupported = modelCapabilities.get(model);
+        return modelSupported == null || modelSupported.contains(capability);
+    }
+
     public Set<Capability> capabilities(Protocol protocol) {
         return capabilities.getOrDefault(protocol, Set.of());
+    }
+
+    public Set<Capability> capabilities(Protocol protocol, String model) {
+        Set<Capability> protocolSupported = capabilities.getOrDefault(protocol, Set.of());
+        Set<Capability> modelSupported = modelCapabilities.get(model);
+        if (modelSupported == null) {
+            return protocolSupported;
+        }
+        return protocolSupported.stream()
+                .filter(modelSupported::contains)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     public void require(Protocol protocol, Capability capability, String context) {
@@ -90,6 +118,19 @@ public final class CapabilityRegistry {
             throw ProtocolException.invalidRequest(
                     "protocol " + protocol + " does not support " + capability
                             + " for " + context);
+        }
+    }
+
+    public void require(
+            Protocol protocol,
+            String model,
+            Capability capability,
+            String context
+    ) {
+        if (!supports(protocol, model, capability)) {
+            throw ProtocolException.invalidRequest(
+                    "protocol " + protocol + " model " + model
+                            + " does not support " + capability + " for " + context);
         }
     }
 }

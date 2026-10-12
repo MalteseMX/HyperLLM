@@ -17,6 +17,8 @@ import java.util.Set;
  */
 public final class JsonFields {
 
+    public static final String VENDOR_EXTENSIONS = "vendor_extensions";
+
     private JsonFields() {
     }
 
@@ -33,6 +35,43 @@ public final class JsonFields {
             if (!allowedFields.contains(field)) {
                 throw ProtocolException.invalidRequest(
                         context + " contains unknown field '" + field + "'");
+            }
+        }
+    }
+
+    /**
+     * Strict field whitelist with an explicit vendor-extension allowlist.
+     *
+     * <p>Extensions are only accepted under {@code vendor_extensions} and only
+     * for namespaced keys listed by the caller. An empty allowlist rejects the
+     * container entirely.</p>
+     */
+    public static void requireOnly(
+            JsonNode node,
+            String context,
+            Set<String> allowedFields,
+            Set<String> allowedExtensions
+    ) {
+        requireObject(node, context);
+        for (String field : node.propertyNames()) {
+            if (allowedFields.contains(field)) {
+                continue;
+            }
+            if (!VENDOR_EXTENSIONS.equals(field)) {
+                throw ProtocolException.invalidRequest(
+                        context + " contains unknown field '" + field + "'");
+            }
+            JsonNode extensions = node.get(field);
+            if (extensions == null || !extensions.isObject()) {
+                throw ProtocolException.invalidRequest(
+                        context + " field 'vendor_extensions' must be an object");
+            }
+            for (String extension : extensions.propertyNames()) {
+                if (!allowedExtensions.contains(extension)) {
+                    throw ProtocolException.invalidRequest(
+                            context + " contains unknown vendor extension '"
+                                    + extension + "'");
+                }
             }
         }
     }

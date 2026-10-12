@@ -48,7 +48,9 @@ public final class CrossProtocolConverter {
             String downstreamModel
     ) {
         IrResponse response = readResponse(wire, source);
-        IrResponse normalized = ResponseNormalizer.normalize(response, request, downstreamModel);
+        String generatedId = source == target ? null : ProtocolIds.generate(target);
+        IrResponse normalized = ResponseNormalizer.normalize(
+                response, request, downstreamModel, generatedId);
         return registry.get(target).writeResponse(normalized);
     }
 

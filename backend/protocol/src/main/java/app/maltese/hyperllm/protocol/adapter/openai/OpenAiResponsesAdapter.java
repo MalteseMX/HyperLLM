@@ -728,14 +728,15 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             case USER -> input.add(writeMessageItem("user", message.content(), false));
             case ASSISTANT -> {
                 List<IrContentBlock> content = new ArrayList<>();
+                List<ObjectNode> extraItems = new ArrayList<>();
                 for (IrContentBlock block : message.content()) {
                     switch (block) {
                         case IrContentBlock.TextBlock ignored -> content.add(block);
                         case IrContentBlock.RefusalBlock ignored2 -> content.add(block);
                         case IrContentBlock.ToolCallBlock toolCall ->
-                                input.add(writeFunctionCallItem(toolCall));
+                                extraItems.add(writeFunctionCallItem(toolCall));
                         case IrContentBlock.ThinkingBlock thinking ->
-                                input.add(writeReasoningItem(thinking));
+                                extraItems.add(writeReasoningItem(thinking));
                         default -> throw ProtocolException.invalidRequest(
                                 "responses does not support " + block.type()
                                         + " in assistant input");
@@ -744,6 +745,7 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                 if (!content.isEmpty()) {
                     input.add(writeMessageItem("assistant", content, true));
                 }
+                extraItems.forEach(input::add);
             }
             case TOOL -> {
                 for (IrContentBlock block : message.content()) {

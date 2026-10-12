@@ -41,28 +41,28 @@
 
 ## B. IR 与协议转换
 
-- [ ] 定义 `ir-v1`：请求、消息、内容块、工具、流事件、usage、错误、结束原因
-- [ ] 定义 IR v1 支持的字段与内容类型：text、image、file、tool_call、tool_result、thinking、refusal
-- [ ] 实现严格字段白名单：未知字段默认拒绝；vendor extension 走显式白名单
-- [ ] 建立能力注册表：协议 × 上游模型 × 支持字段/特性
-- [ ] 实现 Anthropic Messages reader / writer
-- [ ] 实现 OpenAI Chat reader / writer
-- [ ] 实现 OpenAI Responses reader / writer
-- [ ] 实现 SSE codec：
-  - [ ] `event:` / `data:` 分帧
-  - [ ] `[DONE]` / `message_stop` / `response.completed` 结束语义
-  - [ ] 心跳与注释帧
-  - [ ] UTF-8 跨包解码
-- [ ] 实现工具调用、工具结果、工具参数增量 JSON 的跨协议映射
-- [ ] 实现 usage 归一化；上游无 usage 时估算并标记 `source=estimated`
-- [ ] 实现 finish reason / error 映射
-- [ ] 实现响应中的 message/response/item ID 生成与 `model` 回写
-- [ ] 明确 Anthropic `max_tokens` 缺失时的默认补全规则
-- [ ] 明确各模型对 `temperature` / `top_p` / `tool_choice` 等参数的差异，按能力裁剪或拒绝
-- [ ] 明确 Responses 有状态字段的支持范围：`previous_response_id`、`store`、`background`
-- [ ] 明确 Responses 托管工具的支持范围：web search、file search、computer use、code interpreter 等
-- [ ] Chat 上游强制 `stream_options.include_usage=true`；下游未请求 usage 时剥离 usage 事件
-- [ ] 建立 3×3 协议转换矩阵的 golden fixtures
+- [x] 定义 `ir-v1`：请求、消息、内容块、工具、流事件、usage、错误、结束原因
+- [x] 定义 IR v1 支持的字段与内容类型：text、image、file、tool_call、tool_result、thinking、refusal
+- [x] 实现严格字段白名单：未知字段默认拒绝；vendor extension 走显式白名单
+- [x] 建立能力注册表：协议 × 上游模型 × 支持字段/特性
+- [x] 实现 Anthropic Messages reader / writer
+- [x] 实现 OpenAI Chat reader / writer
+- [x] 实现 OpenAI Responses reader / writer
+- [x] 实现 SSE codec：
+  - [x] `event:` / `data:` 分帧
+  - [x] `[DONE]` / `message_stop` / `response.completed` 结束语义
+  - [x] 心跳与注释帧
+  - [x] UTF-8 跨包解码
+- [x] 实现工具调用、工具结果、工具参数增量 JSON 的跨协议映射
+- [x] 实现 usage 归一化；上游无 usage 时估算并标记 `source=estimated`
+- [x] 实现 finish reason / error 映射
+- [x] 实现响应中的 message/response/item ID 生成与 `model` 回写
+- [x] 明确 Anthropic `max_tokens` 缺失时的默认补全规则
+- [x] 明确各模型对 `temperature` / `top_p` / `tool_choice` 等参数的差异，按能力裁剪或拒绝
+- [x] 明确 Responses 有状态字段的支持范围：`previous_response_id`、`store`、`background`
+- [x] 明确 Responses 托管工具的支持范围：web search、file search、computer use、code interpreter 等
+- [x] Chat 上游强制 `stream_options.include_usage=true`；下游未请求 usage 时剥离 usage 事件
+- [x] 建立 3×3 协议转换矩阵的 golden fixtures
 - [ ] 后续（不在本期）：同协议字节透传快路径
 
 ## C. 数据与事件

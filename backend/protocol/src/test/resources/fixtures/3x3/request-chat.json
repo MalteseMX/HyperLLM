@@ -1,0 +1,21 @@
+{
+  "model": "source-model",
+  "messages": [
+    {"role": "system", "content": "be concise"},
+    {"role": "user", "content": "hi"},
+    {"role": "assistant", "content": null, "tool_calls": [
+      {"id": "call_1", "type": "function",
+       "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"}}
+    ]},
+    {"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+  ],
+  "max_completion_tokens": 128,
+  "temperature": 0.2,
+  "top_p": 0.9,
+  "tools": [
+    {"type": "function",
+     "function": {"name": "lookup", "description": "look up",
+                  "parameters": {"type": "object"}}}
+  ],
+  "tool_choice": "auto"
+}
