@@ -128,7 +128,7 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
             throw ProtocolException.invalidRequest("anthropic request requires messages");
         }
         for (int i = 0; i < messageArray.size(); i++) {
-            messages.add(readMessage(messageArray.get(i), "anthropic message[" + i + "]"));
+            messages.addAll(readMessages(messageArray.get(i), "anthropic message[" + i + "]"));
         }
 
         List<IrTool> tools = readTools(wire.get("tools"));
@@ -155,6 +155,10 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         if (!request.state().isEmpty()) {
             throw ProtocolException.invalidRequest(
                     "anthropic does not support stateful request fields");
+        }
+        if (request.temperature() != null && request.temperature() > 1) {
+            throw ProtocolException.invalidRequest(
+                    "anthropic temperature must be between 0 and 1");
         }
         ObjectNode out = JsonSupport.objectNode();
         out.put("model", request.model());
@@ -330,17 +334,37 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         return List.copyOf(blocks);
     }
 
-    private static IrMessage readMessage(JsonNode node, String context) {
+    private static List<IrMessage> readMessages(JsonNode node, String context) {
         JsonFields.requireOnly(node, context, MESSAGE_FIELDS);
         String role = JsonFields.requireString(node, "role", context);
-        IrRole irRole = switch (role) {
-            case "user" -> IrRole.USER;
-            case "assistant" -> IrRole.ASSISTANT;
-            default -> throw ProtocolException.invalidRequest(
+        List<IrContentBlock> content = readContent(
+                JsonFields.requireField(node, "content", context), context + " content");
+        if ("assistant".equals(role)) {
+            return List.of(new IrMessage(IrRole.ASSISTANT, content));
+        }
+        if (!"user".equals(role)) {
+            throw ProtocolException.invalidRequest(
                     context + " has unsupported role '" + role + "'");
-        };
-        return new IrMessage(irRole, readContent(
-                JsonFields.requireField(node, "content", context), context + " content"));
+        }
+
+        List<IrContentBlock> toolResults = new ArrayList<>();
+        List<IrContentBlock> userContent = new ArrayList<>();
+        for (IrContentBlock block : content) {
+            if (block instanceof IrContentBlock.ToolResultBlock) {
+                toolResults.add(block);
+            } else {
+                userContent.add(block);
+            }
+        }
+        if (toolResults.isEmpty()) {
+            return List.of(new IrMessage(IrRole.USER, content));
+        }
+        List<IrMessage> messages = new ArrayList<>();
+        if (!userContent.isEmpty()) {
+            messages.add(new IrMessage(IrRole.USER, userContent));
+        }
+        messages.add(new IrMessage(IrRole.TOOL, toolResults));
+        return List.copyOf(messages);
     }
 
     private static List<IrContentBlock> readContent(JsonNode content, String context) {

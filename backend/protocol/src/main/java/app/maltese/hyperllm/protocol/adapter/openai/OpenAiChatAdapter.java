@@ -158,6 +158,10 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             throw ProtocolException.invalidRequest(
                     "chat does not support stateful request fields");
         }
+        if (request.temperature() != null && request.temperature() > 2) {
+            throw ProtocolException.invalidRequest(
+                    "chat temperature must be between 0 and 2");
+        }
         ObjectNode out = JsonSupport.objectNode();
         out.put("model", request.model());
 

@@ -29,4 +29,16 @@ public record IrResponse(
             throw new IllegalArgumentException("finishReason must not be null");
         }
     }
+
+    public IrResponse withId(String newId) {
+        return new IrResponse(newId, model, createdAt, content, usage, finishReason);
+    }
+
+    public IrResponse withModel(String newModel) {
+        return new IrResponse(id, newModel, createdAt, content, usage, finishReason);
+    }
+
+    public IrResponse withUsage(IrUsage newUsage) {
+        return new IrResponse(id, model, createdAt, content, newUsage, finishReason);
+    }
 }

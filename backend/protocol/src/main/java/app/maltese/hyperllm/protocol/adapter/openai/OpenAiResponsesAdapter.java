@@ -176,6 +176,14 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
 
     @Override
     public JsonNode writeRequest(IrRequest request) {
+        if (request.temperature() != null && request.temperature() > 2) {
+            throw ProtocolException.invalidRequest(
+                    "responses temperature must be between 0 and 2");
+        }
+        if (!request.stop().isEmpty()) {
+            throw ProtocolException.invalidRequest(
+                    "responses does not support stop sequences");
+        }
         ObjectNode out = JsonSupport.objectNode();
         out.put("model", request.model());
         writeState(out, request.state());
