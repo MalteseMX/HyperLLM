@@ -17,7 +17,10 @@ public record IrRequest(
         Integer maxTokens,
         Double temperature,
         Double topP,
-        List<String> stop
+        List<String> stop,
+        List<IrTool> tools,
+        IrToolChoice toolChoice,
+        Boolean parallelToolCalls
 ) {
 
     public IrRequest {
@@ -29,6 +32,8 @@ public record IrRequest(
         }
         messages = List.copyOf(messages);
         stop = stop == null ? List.of() : List.copyOf(stop);
+        tools = tools == null ? List.of() : List.copyOf(tools);
+        toolChoice = toolChoice == null ? IrToolChoice.auto() : toolChoice;
         if (maxTokens != null && maxTokens <= 0) {
             throw new IllegalArgumentException("maxTokens must be positive");
         }
@@ -38,5 +43,22 @@ public record IrRequest(
         if (topP != null && (topP < 0 || topP > 1)) {
             throw new IllegalArgumentException("topP must be between 0 and 1");
         }
+        if (tools.isEmpty() && !(toolChoice instanceof IrToolChoice.Auto)) {
+            throw new IllegalArgumentException("toolChoice requires at least one tool");
+        }
+    }
+
+    public IrRequest(
+            String model,
+            List<IrMessage> messages,
+            boolean stream,
+            boolean includeUsage,
+            Integer maxTokens,
+            Double temperature,
+            Double topP,
+            List<String> stop
+    ) {
+        this(model, messages, stream, includeUsage, maxTokens, temperature, topP, stop,
+                List.of(), IrToolChoice.auto(), null);
     }
 }
