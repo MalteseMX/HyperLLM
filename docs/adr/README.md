@@ -1,0 +1,56 @@
+# Architecture Decision Records
+
+本目录记录已接受的架构决策。ADR 只记录决策与后果，不维护实现进度；实现状态以 `docs/backend-todo.md` 和代码为准。
+
+## 状态
+
+- `Proposed`
+- `Accepted`
+- `Superseded`
+- `Deprecated`
+
+## 索引
+
+| 编号 | 标题 | 状态 | 日期 |
+|---|---|---|---|
+| [0001](0001-canonical-ir.md) | 所有协议统一走 Canonical IR | Accepted | 2026-10-12 |
+| [0002](0002-ir-content-and-field-policy.md) | IR 内容块与严格字段策略 | Accepted | 2026-10-12 |
+| [0003](0003-ir-streaming-and-sse.md) | IR 流事件与 SSE codec 边界 | Accepted | 2026-10-12 |
+| [0004](0004-adapter-capability-versioning.md) | Protocol adapter 边界、能力注册表与 IR 版本 | Accepted | 2026-10-12 |
+
+## 模板
+
+```markdown
+# NNNN. 标题
+
+- Status: Accepted
+- Date: YYYY-MM-DD
+
+## Context
+
+为什么需要这个决策。
+
+## Decision
+
+决定了什么。
+
+## Consequences
+
+带来的约束、成本和后续影响。
+
+## Alternatives
+
+考虑过但未采用的方案及原因。
+
+## References
+
+相关文档和 ADR。
+```
+
+## 约定
+
+- 文件名使用 `NNNN-kebab-case.md`。
+- 编号递增，不复用。
+- 决策变更时新增 ADR，并把旧 ADR 标记为 `Superseded`。
+- 日期使用 `YYYY-MM-DD`。
+- ADR 不复制完整协议字段表；字段定义以 IR 模型和代码为准。
