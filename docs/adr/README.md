@@ -25,6 +25,7 @@
 | [0010](0010-config-snapshot-atomic-switch.md) | 配置快照、版本与原子切换 | Accepted | 2026-10-14 |
 | [0011](0011-single-ledger-table-indexes.md) | 早期单一账本表与索引 | Accepted | 2026-10-14 |
 | [0012](0012-redis-aof-recovery-hold-rebuild.md) | Redis AOF、恢复与 hold 处理 | Accepted | 2026-10-14 |
+| [0013](0013-domain-model-and-jooq-persistence.md) | Domain 模型与 jOOQ 持久化边界 | Accepted | 2026-10-14 |
 
 ## 模板
 
