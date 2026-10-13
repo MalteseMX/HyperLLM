@@ -14,7 +14,7 @@
   - 使用 Spring Boot 4.1；
   - 不在 event loop 上执行阻塞调用。
 - 后端技术栈：**PostgreSQL + Redis + Debezium + Kafka**。
-- 计费允许 Workspace 配置的**小额透支**；超过透支上限后拒绝新请求。
+- 计费使用**系统级准入额度**；预占与实际结算的差额允许产生小额负余额，余额为负后拒绝新预占。
 - 网关只识别 IR 定义的字段和能力；未知字段、不支持的特性必须明确报错，不静默丢弃。
 - 数据面按 10,000 并发 SSE 的目标设计；压测器开发和验收不在本 TODO 范围。
 
@@ -35,9 +35,9 @@
 - [x] 网关模块引入 Spring WebFlux + Reactor Netty + Jackson + Lettuce + Kafka Client；不手写 Netty 层
 - [x] 确认 Spring Boot 版本：统一固定 4.1.x；网关使用 WebFlux
 - [x] 明确模块依赖方向：`common ← domain ← protocol ← gateway`；admin/console/worker 依赖 domain
-- [x] 建立 CI：编译、单测、集成测试、迁移校验
-- [x] 明确 gateway 不直接访问 PostgreSQL：配置走内存快照，Redis/Kafka 走异步客户端
-- [x] 建立 `docs/adr/` 并记录关键决策（IR-first、WebFlux-on-Reactor-Netty、事件链路、透支策略）
+- [x] 不建立 CI；以本地 `./mvnw verify` 作为编译、单测、集成测试和迁移校验入口
+- [x] 明确 gateway 只通过 persistence 的 `LedgerRepository` 追加账本；配置走内存快照，Redis/Kafka 走异步客户端
+- [x] 建立 `docs/adr/` 并记录关键决策（IR-first、WebFlux-on-Reactor-Netty、事件链路、系统准入策略）
 
 ## B. IR 与协议转换
 
@@ -67,10 +67,10 @@
 
 ## C. 数据与事件
 
-- [ ] Flyway 迁移：账户、Workspace、成员、Project、API Key
-- [ ] Flyway 迁移：Provider、ProviderModel、ModelGroup、DownstreamModel、Route、PriceVersion
-- [ ] Flyway 迁移：Wallet、CreditHold、LedgerTransaction、LedgerEntry、UsageRecord、AuditLog、Outbox
-- [ ] 设计 usage / ledger 的分区与索引
+- [x] Flyway 迁移：账户、Workspace、成员、Project、API Key
+- [x] Flyway 迁移：Provider、ProviderModel、ModelGroup、DownstreamModel、Route、PriceVersion
+- [x] Flyway 迁移：Wallet、WalletBalance、LedgerEntry（单一 `ledger` 表）、AuditLog
+- [x] 早期不分区；`ledger(wallet_id, seq)`、`ledger(created_at)` 索引
 - [ ] 设计 Redis key 与 Lua 脚本：
   - [ ] API Key 缓存
   - [ ] 多级限流
@@ -78,7 +78,7 @@
   - [ ] 配置快照
 - [ ] 定义 Kafka topics：usage、billing、config、audit、health
 - [ ] 定义事件 schema 与版本兼容策略
-- [ ] 配置 Debezium outbox connector：PostgreSQL outbox → Kafka
+- [ ] 配置 Debezium PostgreSQL connector：捕获 `ledger` 插入并发布到 Kafka `hyperllm.billing.v1`
 - [ ] 确认 Debezium 只服务控制面/异步链路，不进入请求关键路径
 - [ ] 设计配置快照结构、版本号与原子切换
 - [ ] 制定 Redis AOF / 恢复策略与 hold 重建方案
@@ -126,15 +126,15 @@
 - [ ] 价格版本：成本价（ProviderModel）、售价（DownstreamModel）
 - [ ] 冻结 / 结算 / 释放状态机
 - [ ] Redis Lua 原子 reserve；`request_id` 幂等
-- [ ] 小额透支：
-  - [ ] Workspace 配置透支上限
+- [ ] 系统级准入额度：
+  - [ ] `available + system_limit >= estimated_cost`；普通用户 `system_limit = 0`
   - [ ] 负余额告警
-  - [ ] 超过上限拒绝新请求，已有流继续
-- [ ] PostgreSQL 复式账本；worker 幂等落库
-- [ ] usage 记录：实际/估算标记、成本、售价、毛利
+  - [ ] 超过额度拒绝新请求，已有流继续
+- [ ] 单一 append-only `ledger` 表；worker 幂等批量扣费
+- [ ] `ledger` 记录 `usage_source`、`held_amount`、`amount`
 - [ ] 管理员手工充值 / 调整 + 审计
 - [ ] hold 过期、崩溃恢复、日对账
-- [ ] 负余额 / 透支报表
+- [ ] 负余额 / 准入拒绝报表
 - [ ] billing 事件写 Kafka
 
 ## G. 控制面后端
@@ -150,12 +150,12 @@
 ## H. Worker / CDC
 
 - [ ] Kafka consumer：usage 聚合、billing 结算、config 快照、health、audit
-- [ ] Debezium outbox 消费
+- [ ] Debezium `ledger` 变更消费
 - [ ] 所有消费者幂等（at-least-once + 去重）
 - [ ] 配置快照 builder → Redis
 - [ ] Provider 主动健康探测
 - [ ] 定时任务：hold 过期、对账、用量聚合、负余额扫描
-- [ ] usage 聚合落 PostgreSQL 分区表
+- [ ] worker 批量扣费与对账；早期不建 `usage_rollup` 分区表
 
 ## I. 观测与安全
 
@@ -179,6 +179,6 @@
 - [ ] M1：IR + OpenAI Chat 端到端（同协议也走 IR）
 - [ ] M2：Anthropic + Responses reader/writer，打通 3×3 转换
 - [ ] M3：路由、健康、限流、重试
-- [ ] M4：计费、透支、账本、对账
+- [ ] M4：计费、系统准入、账本、对账
 - [ ] M5：Admin/Console 后端 + Worker/Debezium/Kafka
 - [ ] M6：观测、安全、优雅停机、运维文档
