@@ -19,7 +19,7 @@
    - Debezium/Kafka 延迟不阻塞 SSE；
    - `ledger` 表保留记录，worker 可以追赶。
 5. 控制面配置不使用 `ledger` 表；配置通过快照版本传播，和记账链路分开。
-6. 早期由 `ledger.request_id` 唯一约束和 worker 的 `last_applied_ledger_id` 保证幂等；重复 Kafka 事件不会重复扣费。
+6. 早期由 `ledger.request_id` 唯一约束和 worker 的 `last_applied_ledger_seq` 保证幂等；重复 Kafka 事件不会重复扣费。
 7. 后续如果出现吞吐或 schema 演进问题，再引入独立 outbox、分区或聚合；本期不做。
 
 ## Consequences

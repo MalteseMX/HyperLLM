@@ -19,10 +19,11 @@ Redis 同时承载缓存、计数器和计费 reservation，必须区分哪些�
    - `hyperllm:{env}:config:snapshot:current`
    - `hyperllm:{env}:config:snapshot:{version}`
 2. 所有写操作通过版本化 Lua 脚本完成，脚本按操作命名并返回可判定的错误码：
-   - `hold_reserve`：校验余额、创建 hold、扣减 available；
-   - `hold_settle`：按 request_id 幂等结算；
+   - `hold_reserve`：校验 `available + system_limit >= estimated_cost`、创建 hold、扣减 available；
+   - `hold_settle`：按 request_id 幂等结算，允许实际费用大于预占，结算后余额可为负；
    - `hold_release`：释放未使用金额；
    - 限流与并发计数器使用独立脚本。
+   `system_limit` 来自配置快照的系统级准入额度，不允许用户或 Workspace 自行设置。
 3. 限流采用 token bucket 处理 RPM/TPM，并发使用整数计数器；作用域至少覆盖 API Key、Project、Workspace、ModelGroup、Provider。
 4. API Key 缓存保存 key hash 到 Project/Workspace/状态的最小投影；撤销通过版本号或短 TTL 传播，不缓存明文 key。
 5. 配置快照使用独立 key；当前指针只指向完整快照，不把配置拆成多个可独立变更的 key。
@@ -40,6 +41,7 @@ Redis 同时承载缓存、计数器和计费 reservation，必须区分哪些�
 - 单 Redis 实例下，所有租户共享内存；需要监控 key 数量、内存和热点。
 - 限流计数器在 Redis 重启后可能重置；这是有意的精度取舍，需在文档中声明。
 - 早期计费 hold 只存在于 Redis；Redis 丢失时进行中的 hold 无法重建，这是接受的限制（见 `0012`）。
+- 系统准入额度只限制新预占；实际扣费超出预占时，余额可以短暂为负，之后所有新预占失败。
 
 ## Alternatives
 

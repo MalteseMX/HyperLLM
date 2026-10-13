@@ -21,11 +21,11 @@ Redis 重启或数据丢失时，不能继续用不可信的 available 做无依
    - 重复调用幂等。
 6. Redis 重启/丢失后的早期恢复：
    - gateway 对新计费请求 fail closed；
-   - worker 先处理 ledger 中 `id > last_applied_ledger_id` 的记录；
+   - worker 先处理 ledger 中 `seq > last_applied_ledger_seq` 的记录；
    - 用 `wallet_balance` 重建 available；
    - 重建完成后恢复新请求；
    - 已建立的流继续。
-7. 早期 hold 不落 PostgreSQL，因此 Redis 丢失时进行中的 hold 无法重建；这是接受的限制，靠小额透支和快速 fail closed 控制风险。
+7. 早期 hold 不落 PostgreSQL，因此 Redis 丢失时进行中的 hold 无法重建；这是接受的限制。系统准入额度只限制新预占，结算差额可能让余额短暂为负，之后所有新预占失败。
 8. 限流计数器不重建，Redis 重启后从零开始；这是可接受的精度损失。
 9. v1 使用单 Redis 实例 + AOF；Redis 高可用/哨兵/集群不在本期范围。
 
@@ -33,7 +33,7 @@ Redis 重启或数据丢失时，不能继续用不可信的 available 做无依
 
 - Redis 故障会导致新计费请求短暂不可用，这是正确的失败方向。
 - `noeviction` 下内存耗尽会写失败，需要监控和容量规划。
-- 进行中的 hold 在 Redis 丢失后无法恢复，可能产生有限透支。
+- 进行中的 hold 在 Redis 丢失后无法恢复，可能产生小幅负余额；之后新预占会被拒绝。
 - worker 扣费成功但 Redis 释放失败时，hold 到期后需要人工/定时对账。
 
 ## Alternatives

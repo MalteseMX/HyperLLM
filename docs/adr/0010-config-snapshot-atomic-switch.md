@@ -13,7 +13,7 @@ gateway 的配置读取不直接访问 PostgreSQL，但需要 Provider、Provide
 
 1. 配置以不可变快照为单位：
    - 快照包含 `version`、`generated_at`、`checksum` 和完整配置段；
-   - 配置段至少包含 Provider、ProviderModel、ModelGroup、DownstreamModel、Route、价格版本、协议能力和限流配置。
+   - 配置段至少包含 Provider、ProviderModel、ModelGroup、DownstreamModel、Route、价格版本、协议能力、限流配置，以及系统级记账准入额度。
 2. worker 从 PostgreSQL 的一致性读事务构建快照，先写 `hyperllm:{env}:config:snapshot:{version}`，成功后再原子更新 `hyperllm:{env}:config:snapshot:current` 指针。
 3. gateway 只通过 current 指针加载完整快照；校验版本、checksum 和必填段后才切换到新的内存引用。切换是单次引用替换，不允许逐段热更新。
 4. 新版本加载失败时保留最后一个可用快照并告警；启动时没有可用快照则 gateway 不就绪。
