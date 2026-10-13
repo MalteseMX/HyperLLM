@@ -17,14 +17,14 @@
 | [0002](0002-ir-content-and-field-policy.md) | IR 内容块与严格字段策略 | Accepted | 2026-10-12 |
 | [0003](0003-ir-streaming-and-sse.md) | IR 流事件与 SSE codec 边界 | Accepted | 2026-10-12 |
 | [0004](0004-adapter-capability-versioning.md) | Protocol adapter 边界、能力注册表与 IR 版本 | Accepted | 2026-10-12 |
-| [0005](0005-tenancy-id-and-migrations.md) | 租户边界、ID 与迁移归属 | Accepted | 2026-10-12 |
-| [0006](0006-prepaid-wallet-holds-ledger.md) | 预付费钱包、冻结与复式账本 | Accepted | 2026-10-12 |
-| [0007](0007-redis-keys-lua-rate-limits.md) | Redis key、Lua 原子操作与限流 | Accepted | 2026-10-12 |
-| [0008](0008-kafka-topics-event-schema.md) | Kafka topic、事件 envelope 与版本兼容 | Accepted | 2026-10-12 |
-| [0009](0009-outbox-debezium-boundary.md) | Outbox + Debezium 边界 | Accepted | 2026-10-12 |
-| [0010](0010-config-snapshot-atomic-switch.md) | 配置快照、版本与原子切换 | Accepted | 2026-10-12 |
-| [0011](0011-usage-ledger-partitioning.md) | usage/ledger 分区、索引与保留 | Accepted | 2026-10-12 |
-| [0012](0012-redis-aof-recovery-hold-rebuild.md) | Redis AOF、恢复与 hold 重建 | Accepted | 2026-10-12 |
+| [0005](0005-tenancy-id-and-migrations.md) | 租户边界、ID 与迁移归属 | Accepted | 2026-10-14 |
+| [0006](0006-prepaid-wallet-holds-ledger.md) | 预付费钱包、Redis 预占与单一账本表 | Accepted | 2026-10-14 |
+| [0007](0007-redis-keys-lua-rate-limits.md) | Redis key、Lua 原子操作与限流 | Accepted | 2026-10-14 |
+| [0008](0008-kafka-topics-event-schema.md) | Kafka topic、事件 envelope 与版本兼容 | Accepted | 2026-10-14 |
+| [0009](0009-ledger-debezium-boundary.md) | 单一账本表与 Debezium 边界 | Accepted | 2026-10-14 |
+| [0010](0010-config-snapshot-atomic-switch.md) | 配置快照、版本与原子切换 | Accepted | 2026-10-14 |
+| [0011](0011-single-ledger-table-indexes.md) | 早期单一账本表与索引 | Accepted | 2026-10-14 |
+| [0012](0012-redis-aof-recovery-hold-rebuild.md) | Redis AOF、恢复与 hold 处理 | Accepted | 2026-10-14 |
 
 ## 模板
 

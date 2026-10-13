@@ -1,40 +1,46 @@
-# 0012. Redis AOF、恢复与 hold 重建
+# 0012. Redis AOF、恢复与 hold 处理
 
 - Status: Accepted
-- Date: 2026-10-12
+- Date: 2026-10-14
 
 ## Context
 
-Redis 承载 API Key 缓存、限流计数器、钱包 available 和 hold。它不是账本事实来源，但 gateway 在 Redis 不可用或数据丢失时不能继续做无依据的计费转发。
+Redis 承载 API Key 缓存、限流计数器、钱包 available 和 hold。早期 hold 只保存在 Redis，不落 PostgreSQL；账本和 `wallet_balance` 才是持久事实。
 
-Redis 重启后，hold 和 available 必须与 PostgreSQL 中未结算记录一致；限流计数器可以接受精度损失。
+Redis 重启或数据丢失时，不能继续用不可信的 available 做无依据的计费转发。
 
 ## Decision
 
-1. PostgreSQL 是账本、hold 和 usage 的最终事实来源；Redis 中的计费状态必须可以从 PostgreSQL 重建。
-2. Redis 启用 AOF，`appendfsync everysec`；RDB 可作为辅助快照。允许丢失最后一秒的缓存/计数，不允许把 Redis 当作账本。
-3. 使用 `maxmemory-policy noeviction`，避免 hold、配置快照等关键 key 被静默驱逐；通过监控和容量规划处理内存压力。
-4. 启动/恢复流程：
-   - worker 从 PostgreSQL 读取未结算和未过期 hold；
-   - 按 Workspace 重建 available 和 hold key，使用 Lua 原子写入；
-   - 重建完成后写入 billing ready 标记；
-   - gateway 在 ready 之前拒绝新的计费请求（返回 503），已有流继续；
-   - 配置快照重新加载，API Key 缓存按需回填。
-5. hold 重建按 `request_id` 幂等；已结算、已释放、已过期的 hold 不重建为 OPEN。
-6. 限流计数器不重建，Redis 重启后从零开始；这是可接受的短时精度损失，但需要监控异常流量。
-7. v1 使用单 Redis 实例 + AOF；Redis 高可用/哨兵/集群不在本期范围。
+1. PostgreSQL 的 `ledger` 和 `wallet_balance` 是持久事实来源；Redis hold 是准入预占，不是账本。
+2. Redis 启用 AOF，`appendfsync everysec`；RDB 可选。允许丢失最后一秒的缓存/计数。
+3. 使用 `maxmemory-policy noeviction`，避免 hold、钱包 available、配置快照等关键 key 被静默驱逐。
+4. 所有 Redis key 必须有 TTL，不允许永久 key；hold 的 TTL 覆盖最大流时长和 worker 处理延迟。
+5. 请求结束时 worker 扣费成功后释放 hold：
+   - 调用 Lua `hold_settle(request_id, actual_amount)`；
+   - 释放预占差额；
+   - 重复调用幂等。
+6. Redis 重启/丢失后的早期恢复：
+   - gateway 对新计费请求 fail closed；
+   - worker 先处理 ledger 中 `id > last_applied_ledger_id` 的记录；
+   - 用 `wallet_balance` 重建 available；
+   - 重建完成后恢复新请求；
+   - 已建立的流继续。
+7. 早期 hold 不落 PostgreSQL，因此 Redis 丢失时进行中的 hold 无法重建；这是接受的限制，靠小额透支和快速 fail closed 控制风险。
+8. 限流计数器不重建，Redis 重启后从零开始；这是可接受的精度损失。
+9. v1 使用单 Redis 实例 + AOF；Redis 高可用/哨兵/集群不在本期范围。
 
 ## Consequences
 
 - Redis 故障会导致新计费请求短暂不可用，这是正确的失败方向。
-- `noeviction` 下内存耗尽会写失败，需要提前告警和扩容。
-- worker 的重建逻辑必须与 reserve/settle/release 脚本保持同一语义。
-- 限流精度在重启后短时下降，不能用于强一致的配额承诺。
+- `noeviction` 下内存耗尽会写失败，需要监控和容量规划。
+- 进行中的 hold 在 Redis 丢失后无法恢复，可能产生有限透支。
+- worker 扣费成功但 Redis 释放失败时，hold 到期后需要人工/定时对账。
 
 ## Alternatives
 
+- **hold 落 PostgreSQL**：更可靠，但增加写路径和表，早期不做，暂缓。
 - **Redis 作为账本事实来源**：持久性和审计不满足，拒绝。
-- **不启用 AOF，完全冷启动**：恢复窗口过长，拒绝。
+- **不启用 AOF**：恢复窗口过长，拒绝。
 - **允许 LRU 驱逐关键 key**：会破坏计费和配置一致性，拒绝。
 - **Redis 不可用时 fail-open**：会无冻结转发，拒绝。
 

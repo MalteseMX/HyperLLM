@@ -1,7 +1,7 @@
 # 0008. Kafka topic、事件 envelope 与版本兼容
 
 - Status: Accepted
-- Date: 2026-10-12
+- Date: 2026-10-14
 
 ## Context
 
@@ -17,6 +17,7 @@ usage、billing、config、audit、health 五类事件需要进入 Kafka。生�
    - `hyperllm.config.v1`
    - `hyperllm.audit.v1`
    - `hyperllm.health.v1`
+   早期记账只使用 `billing`：Debezium 捕获 `ledger` 插入并发布到该 topic；`usage` 预留给后续直接上报 usage 的场景。
 2. 所有事件使用统一 envelope：
    - `event_id`（UUID，消费者去重）
    - `event_type`
@@ -32,9 +33,10 @@ usage、billing、config、audit、health 五类事件需要进入 Kafka。生�
    - 删除字段、改类型、改语义必须升级 `schema_version` 或新建 topic 后缀；
    - 破坏性变更使用 `.v2` topic，不原地改 `.v1`。
 5. 分区键：
-   - usage、billing、audit 按 `workspace_id`，保证同 Workspace 顺序；
-   - health 按 provider ID；
-   - config 使用固定 key，保证快照事件顺序。
+   - `billing` 按 `wallet_id`，保证同钱包扣费顺序；
+   - `usage`、`audit` 按 `workspace_id`；
+   - `health` 按 provider ID；
+   - `config` 使用固定 key，保证快照事件顺序。
 6. 投递语义为 at-least-once；消费者必须按 `event_id` 或业务幂等键去重，不依赖 Kafka 事务。
 7. 保留策略：
    - `config` 使用 compacted topic，保留最新快照；
@@ -59,4 +61,4 @@ usage、billing、config、audit、health 五类事件需要进入 Kafka。生�
 ## References
 
 - `docs/backend-todo.md` C 部分
-- `docs/adr/0009-outbox-debezium-boundary.md`
+- `docs/adr/0009-ledger-debezium-boundary.md`

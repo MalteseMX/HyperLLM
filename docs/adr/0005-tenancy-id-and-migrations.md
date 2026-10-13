@@ -1,13 +1,13 @@
 # 0005. 租户边界、ID 与迁移归属
 
 - Status: Accepted
-- Date: 2026-10-12
+- Date: 2026-10-14
 
 ## Context
 
 系统需要同时支持：一个账户属于多个 Workspace，一个 Workspace 有多个账户（成员），一个 Workspace 有多个 Project。API Key、用量、钱包、账本和审计都必须落在明确的租户边界内。
 
-数据面不能直接访问 PostgreSQL，但控制面和 worker 需要共享同一套 schema 与迁移历史。多模块同时启动时，迁移必须只有一个事实来源。
+数据面默认不访问 PostgreSQL；记账早期的唯一例外是 gateway 向 `ledger` 表追加记录（见 `0006`、`0009`）。控制面和 worker 需要共享同一套 schema 与迁移历史，多模块同时启动时，迁移必须只有一个事实来源。
 
 ## Decision
 
