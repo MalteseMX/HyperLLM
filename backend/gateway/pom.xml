@@ -22,6 +22,10 @@
         </dependency>
         <dependency>
             <groupId>app.maltese.hyperllm</groupId>
+            <artifactId>hyperllm-persistence</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>app.maltese.hyperllm</groupId>
             <artifactId>hyperllm-protocol</artifactId>
         </dependency>
 
