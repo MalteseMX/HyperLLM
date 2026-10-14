@@ -19,12 +19,13 @@
     <modules>
         <module>common</module>
         <module>migrations</module>
+        <module>domain</module>
+        <module>persistence</module>
+        <module>protocol</module>
         <module>admin</module>
         <module>console</module>
         <module>gateway</module>
         <module>worker</module>
-        <module>domain</module>
-        <module>protocol</module>
     </modules>
 
     <properties>
@@ -39,6 +40,7 @@
         <jackson-bom.version>3.1.8</jackson-bom.version>
         <jackson-2-bom.version>2.21.8</jackson-2-bom.version>
         <postgresql.version>42.7.14</postgresql.version>
+        <jooq.version>3.21.5</jooq.version>
     </properties>
 
     <dependencyManagement>
@@ -61,6 +63,11 @@
             <dependency>
                 <groupId>app.maltese.hyperllm</groupId>
                 <artifactId>hyperllm-migrations</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>app.maltese.hyperllm</groupId>
+                <artifactId>hyperllm-persistence</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>
