@@ -36,7 +36,10 @@ class ApiExceptionTest {
     @Test
     void resolvesErrorCodeByWireValue() {
         assertThat(ErrorCode.fromCode("rate_limited")).isEqualTo(ErrorCode.RATE_LIMITED);
+        assertThat(ErrorCode.fromCode("insufficient_balance"))
+                .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE);
         assertThat(ErrorCode.RATE_LIMITED.retryable()).isTrue();
+        assertThat(ErrorCode.UPSTREAM_TIMEOUT.retryable()).isTrue();
         assertThat(ErrorCode.VALIDATION_FAILED.retryable()).isFalse();
     }
 }

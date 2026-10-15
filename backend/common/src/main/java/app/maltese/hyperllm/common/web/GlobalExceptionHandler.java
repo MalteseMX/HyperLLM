@@ -20,10 +20,11 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import java.util.List;
 
 /**
- * Shared control-plane exception mapping.
+ * Shared API exception mapping for control-plane and data-plane endpoints.
  *
- * <p>Only web applications should scan this package. The module keeps Spring
- * Web optional so worker and protocol do not inherit the web stack.
+ * <p>Both planes may register this advice. A data-plane protocol adapter can
+ * still translate the resulting error into the downstream wire format when
+ * the client requires OpenAI or Anthropic error JSON.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -125,7 +126,7 @@ public class GlobalExceptionHandler {
         log.atError()
                 .addKeyValue(LogFields.REQUEST_ID, requestId)
                 .setCause(exception)
-                .log("unhandled control-plane exception");
+                .log("unhandled API exception");
         return response(
                 ErrorCode.INTERNAL_ERROR,
                 ErrorCode.INTERNAL_ERROR.title(),

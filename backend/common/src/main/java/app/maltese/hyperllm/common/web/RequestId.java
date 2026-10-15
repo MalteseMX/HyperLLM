@@ -4,7 +4,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Control-plane request correlation ID.
+ * API request correlation ID.
  */
 public record RequestId(String value) {
 

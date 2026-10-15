@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.common.logging;
 
 /**
- * MDC and structured log field names for control-plane requests.
+ * MDC and structured log field names for API requests.
  */
 public final class LogFields {
 

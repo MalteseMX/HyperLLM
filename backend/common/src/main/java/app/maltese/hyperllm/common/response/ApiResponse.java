@@ -6,10 +6,11 @@ import app.maltese.hyperllm.common.error.FieldError;
 import java.util.List;
 
 /**
- * Unified control-plane response body.
+ * Unified API response body.
  *
- * <p>HTTP status still carries the failure category; {@code code} is the
- * stable machine-readable code. Success uses {@link #OK_CODE}.
+ * <p>Control-plane endpoints use it for success and failure. Data-plane
+ * handlers may reuse it for transport-level failures, then map to the
+ * downstream protocol error shape where required.
  */
 public record ApiResponse<T>(
         String code,

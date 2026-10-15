@@ -3,7 +3,7 @@ package app.maltese.hyperllm.common.error;
 import java.util.List;
 
 /**
- * Expected control-plane failure carrying a canonical error code.
+ * Expected API failure carrying a canonical error code.
  */
 public class ApiException extends RuntimeException {
 
