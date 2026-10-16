@@ -20,6 +20,8 @@ public interface WorkspaceRepository {
 
     WorkspaceMember addMember(NewWorkspaceMember member);
 
+    WorkspaceMember updateMemberRole(UUID workspaceId, UUID userAccountId, WorkspaceRole role);
+
     Optional<WorkspaceMember> findMember(UUID workspaceId, UUID userAccountId);
 
     List<WorkspaceMember> listMembers(UUID workspaceId);

@@ -17,7 +17,7 @@ import java.util.UUID;
 import static app.maltese.hyperllm.persistence.jooq.Tables.PROJECT;
 
 @Repository
-public final class JooqProjectRepository implements ProjectRepository {
+public class JooqProjectRepository implements ProjectRepository {
 
     private final DSLContext dsl;
 

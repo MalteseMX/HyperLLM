@@ -16,7 +16,7 @@ import java.util.UUID;
 import static app.maltese.hyperllm.persistence.jooq.Tables.AUDIT_LOG;
 
 @Repository
-public final class JooqAuditLogRepository implements AuditLogRepository {
+public class JooqAuditLogRepository implements AuditLogRepository {
 
     private final DSLContext dsl;
     private final ObjectMapper objectMapper;
@@ -59,6 +59,16 @@ public final class JooqAuditLogRepository implements AuditLogRepository {
         return dsl.selectFrom(AUDIT_LOG)
                 .where(AUDIT_LOG.ID.eq(id))
                 .fetchOptional(this::map);
+    }
+
+    @Override
+    public List<AuditLog> findAll(int limit, int offset) {
+        JooqSupport.requirePage(limit, offset);
+        return dsl.selectFrom(AUDIT_LOG)
+                .orderBy(AUDIT_LOG.CREATED_AT.desc(), AUDIT_LOG.ID.desc())
+                .limit(limit)
+                .offset(offset)
+                .fetch(this::map);
     }
 
     @Override

@@ -16,7 +16,7 @@ import java.util.UUID;
 import static app.maltese.hyperllm.persistence.jooq.Tables.API_KEY;
 
 @Repository
-public final class JooqApiKeyRepository implements ApiKeyRepository {
+public class JooqApiKeyRepository implements ApiKeyRepository {
 
     private final DSLContext dsl;
 

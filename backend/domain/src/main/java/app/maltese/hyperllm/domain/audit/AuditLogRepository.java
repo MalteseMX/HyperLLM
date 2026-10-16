@@ -10,6 +10,8 @@ public interface AuditLogRepository {
 
     Optional<AuditLog> findById(UUID id);
 
+    List<AuditLog> findAll(int limit, int offset);
+
     List<AuditLog> listByWorkspace(UUID workspaceId, int limit, int offset);
 
     List<AuditLog> listByAdmin(UUID adminAccountId, int limit, int offset);

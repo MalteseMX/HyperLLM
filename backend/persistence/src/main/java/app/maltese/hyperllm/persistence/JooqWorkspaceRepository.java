@@ -22,7 +22,7 @@ import static app.maltese.hyperllm.persistence.jooq.Tables.WORKSPACE;
 import static app.maltese.hyperllm.persistence.jooq.Tables.WORKSPACE_MEMBER;
 
 @Repository
-public final class JooqWorkspaceRepository implements WorkspaceRepository {
+public class JooqWorkspaceRepository implements WorkspaceRepository {
 
     private final DSLContext dsl;
 
@@ -104,6 +104,21 @@ public final class JooqWorkspaceRepository implements WorkspaceRepository {
                 .fetchOne();
         if (record == null) {
             throw new IllegalStateException("workspace_member insert returned no row");
+        }
+        return map(record);
+    }
+
+    @Override
+    public WorkspaceMember updateMemberRole(
+            UUID workspaceId, UUID userAccountId, WorkspaceRole role) {
+        WorkspaceMemberRecord record = dsl.update(WORKSPACE_MEMBER)
+                .set(WORKSPACE_MEMBER.ROLE, JooqSupport.wire(role))
+                .where(WORKSPACE_MEMBER.WORKSPACE_ID.eq(workspaceId))
+                .and(WORKSPACE_MEMBER.USER_ACCOUNT_ID.eq(userAccountId))
+                .returning()
+                .fetchOne();
+        if (record == null) {
+            throw new NoSuchElementException("workspace member not found");
         }
         return map(record);
     }

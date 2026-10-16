@@ -19,7 +19,7 @@ import java.util.UUID;
 import static app.maltese.hyperllm.persistence.jooq.Tables.PRICE_VERSION;
 
 @Repository
-public final class JooqPriceVersionRepository implements PriceVersionRepository {
+public class JooqPriceVersionRepository implements PriceVersionRepository {
 
     private final DSLContext dsl;
 

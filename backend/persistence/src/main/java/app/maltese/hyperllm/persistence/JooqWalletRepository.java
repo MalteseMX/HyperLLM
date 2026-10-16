@@ -21,7 +21,7 @@ import static app.maltese.hyperllm.persistence.jooq.Tables.WALLET;
 import static app.maltese.hyperllm.persistence.jooq.Tables.WALLET_BALANCE;
 
 @Repository
-public final class JooqWalletRepository implements WalletRepository {
+public class JooqWalletRepository implements WalletRepository {
 
     private final DSLContext dsl;
 

@@ -17,7 +17,7 @@ import java.util.UUID;
 import static app.maltese.hyperllm.persistence.jooq.Tables.USER_ACCOUNT;
 
 @Repository
-public final class JooqUserAccountRepository implements UserAccountRepository {
+public class JooqUserAccountRepository implements UserAccountRepository {
 
     private final DSLContext dsl;
 

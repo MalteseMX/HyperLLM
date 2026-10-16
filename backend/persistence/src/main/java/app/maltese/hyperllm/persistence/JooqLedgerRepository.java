@@ -16,7 +16,7 @@ import java.util.UUID;
 import static app.maltese.hyperllm.persistence.jooq.Tables.LEDGER;
 
 @Repository
-public final class JooqLedgerRepository implements LedgerRepository {
+public class JooqLedgerRepository implements LedgerRepository {
 
     private final DSLContext dsl;
 

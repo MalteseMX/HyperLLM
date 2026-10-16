@@ -27,7 +27,7 @@ import static app.maltese.hyperllm.persistence.jooq.Tables.PROVIDER;
 import static app.maltese.hyperllm.persistence.jooq.Tables.PROVIDER_MODEL;
 
 @Repository
-public final class JooqProviderRepository implements ProviderRepository {
+public class JooqProviderRepository implements ProviderRepository {
 
     private final DSLContext dsl;
     private final ObjectMapper objectMapper;

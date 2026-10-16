@@ -29,7 +29,7 @@ import static app.maltese.hyperllm.persistence.jooq.Tables.MODEL_GROUP;
 import static app.maltese.hyperllm.persistence.jooq.Tables.ROUTE;
 
 @Repository
-public final class JooqModelCatalogRepository implements ModelCatalogRepository {
+public class JooqModelCatalogRepository implements ModelCatalogRepository {
 
     private final DSLContext dsl;
     private final ObjectMapper objectMapper;
