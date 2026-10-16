@@ -52,7 +52,6 @@ Redis 同时承载缓存、计数器和计费 reservation，必须区分哪些�
 
 ## References
 
-- `docs/backend-todo.md` C 部分
 - `docs/adr/0006-prepaid-wallet-holds-ledger.md`
 - `docs/adr/0010-config-snapshot-atomic-switch.md`
 - `docs/adr/0012-redis-aof-recovery-hold-rebuild.md`

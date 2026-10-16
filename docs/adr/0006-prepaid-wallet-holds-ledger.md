@@ -69,7 +69,6 @@
 
 ## References
 
-- `docs/backend-todo.md` C 部分
 - `docs/adr/0007-redis-keys-lua-rate-limits.md`
 - `docs/adr/0009-ledger-debezium-boundary.md`
 - `docs/adr/0011-single-ledger-table-indexes.md`

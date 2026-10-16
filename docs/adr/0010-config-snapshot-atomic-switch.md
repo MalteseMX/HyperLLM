@@ -37,6 +37,5 @@ gateway 的配置读取不直接访问 PostgreSQL，但需要 Provider、Provide
 
 ## References
 
-- `docs/backend-todo.md` C 部分
 - `docs/adr/0007-redis-keys-lua-rate-limits.md`
 - `docs/adr/0009-ledger-debezium-boundary.md`

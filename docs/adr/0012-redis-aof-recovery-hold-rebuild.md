@@ -46,7 +46,6 @@ Redis 重启或数据丢失时，不能继续用不可信的 available 做无依
 
 ## References
 
-- `docs/backend-todo.md` C 部分
 - `docs/adr/0006-prepaid-wallet-holds-ledger.md`
 - `docs/adr/0007-redis-keys-lua-rate-limits.md`
 - `docs/adr/0010-config-snapshot-atomic-switch.md`

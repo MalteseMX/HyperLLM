@@ -57,4 +57,3 @@ V1 迁移包含 16 张表，覆盖用户、管理员、Workspace、Project、API
 - `docs/adr/0005-tenancy-id-and-migrations.md`
 - `docs/adr/0006-prepaid-wallet-holds-ledger.md`
 - `docs/adr/0011-single-ledger-table-indexes.md`
-- `docs/backend-todo.md` C/F/H 部分

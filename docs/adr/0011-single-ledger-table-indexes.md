@@ -48,6 +48,5 @@
 
 ## References
 
-- `docs/backend-todo.md` C 部分
 - `docs/adr/0006-prepaid-wallet-holds-ledger.md`
 - `docs/adr/0009-ledger-debezium-boundary.md`

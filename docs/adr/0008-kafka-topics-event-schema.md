@@ -60,5 +60,4 @@ usage、billing、config、audit、health 五类事件需要进入 Kafka。生�
 
 ## References
 
-- `docs/backend-todo.md` C 部分
 - `docs/adr/0009-ledger-debezium-boundary.md`

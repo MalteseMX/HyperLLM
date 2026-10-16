@@ -46,5 +46,4 @@
 
 ## References
 
-- `docs/backend-todo.md` B 部分
 - `docs/adr/0001-canonical-ir.md`

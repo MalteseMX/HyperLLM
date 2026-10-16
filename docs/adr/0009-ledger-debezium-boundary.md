@@ -38,7 +38,6 @@
 
 ## References
 
-- `docs/backend-todo.md` C 部分
 - `docs/adr/0006-prepaid-wallet-holds-ledger.md`
 - `docs/adr/0008-kafka-topics-event-schema.md`
 - `docs/adr/0011-single-ledger-table-indexes.md`

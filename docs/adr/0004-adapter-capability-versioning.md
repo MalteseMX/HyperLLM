@@ -55,7 +55,6 @@
 
 ## References
 
-- `docs/backend-todo.md` B 部分
 - `docs/adr/0001-canonical-ir.md`
 - `docs/adr/0002-ir-content-and-field-policy.md`
 - `docs/adr/0003-ir-streaming-and-sse.md`

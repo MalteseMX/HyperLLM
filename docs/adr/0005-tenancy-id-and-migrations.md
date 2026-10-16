@@ -43,5 +43,4 @@
 
 ## References
 
-- `docs/backend-todo.md` C 部分
 - `docs/adr/0004-adapter-capability-versioning.md`

@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-本目录记录已接受的架构决策。ADR 只记录决策与后果，不维护实现进度；实现状态以 `docs/backend-todo.md` 和代码为准。
+本目录记录已接受的架构决策。ADR 只记录决策与后果，不维护实现进度；实现状态以代码为准。
 
 ## 状态
 

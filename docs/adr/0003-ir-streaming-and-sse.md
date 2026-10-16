@@ -52,5 +52,4 @@ SSE 本身还存在多行 `data:`、注释或心跳帧、CRLF、UTF-8 多字节�
 
 ## References
 
-- `docs/backend-todo.md` B 部分
 - `docs/adr/0001-canonical-ir.md`
