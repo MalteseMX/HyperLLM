@@ -1,0 +1,214 @@
+package app.maltese.hyperllm.admin;
+
+import app.maltese.hyperllm.admin.security.AdminPrincipal;
+import app.maltese.hyperllm.common.web.RequestIdFilter;
+import app.maltese.hyperllm.domain.account.AdminAccountRepository;
+import app.maltese.hyperllm.domain.account.NewAdminAccount;
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.util.Base64;
+import java.util.UUID;
+
+import static org.hamcrest.Matchers.hasItem;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = AdminApplication.class)
+@ActiveProfiles("local")
+@Testcontainers
+class AdminApiTest {
+
+    private static final byte[] CREDENTIAL_KEY = new byte[32];
+
+    static {
+        java.util.Arrays.fill(CREDENTIAL_KEY, (byte) 9);
+    }
+
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18");
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("hyperllm.credentials.key",
+                () -> Base64.getEncoder().encodeToString(CREDENTIAL_KEY));
+    }
+
+    @Autowired
+    private WebApplicationContext webContext;
+
+    @Autowired
+    private AdminAccountRepository adminAccounts;
+
+    private MockMvc mvc;
+    private UUID adminId;
+
+    @BeforeEach
+    void setUp() {
+        mvc = MockMvcBuilders.webAppContextSetup(webContext)
+                .addFilters(new RequestIdFilter())
+                .build();
+        adminId = adminAccounts.insert(new NewAdminAccount(
+                "admin-" + UUID.randomUUID() + "@example.com",
+                "Admin",
+                "admin")).id();
+    }
+
+    @Test
+    void createsUserWorkspaceProjectAndWritesAudit() throws Exception {
+        String userId = createUser("user-" + UUID.randomUUID() + "@example.com");
+        String workspaceId = createWorkspace(userId, "acme-" + UUID.randomUUID());
+        String projectId = createProject(workspaceId, "project-" + UUID.randomUUID());
+
+        mvc.perform(get("/v1/admin/projects/{id}", projectId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("ok"))
+                .andExpect(jsonPath("$.data.id").value(projectId));
+
+        mvc.perform(get("/v1/admin/audit-logs")
+                        .param("workspace_id", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[*].objectType", hasItem("workspace")))
+                .andExpect(jsonPath("$.data.items[*].objectType", hasItem("workspace_member")))
+                .andExpect(jsonPath("$.data.items[*].objectType", hasItem("project")));
+    }
+
+    @Test
+    void rejectsDuplicateEmail() throws Exception {
+        String email = "duplicate-" + UUID.randomUUID() + "@example.com";
+        createUser(email);
+
+        mvc.perform(post("/v1/admin/users")
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","displayName":"Duplicate"}
+                                """.formatted(email)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("conflict"))
+                .andExpect(jsonPath("$.requestId").isNotEmpty());
+    }
+
+    @Test
+    void requiresAdminHeader() throws Exception {
+        mvc.perform(get("/v1/admin/users"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("unauthenticated"));
+    }
+
+    @Test
+    void returnsValidationProblem() throws Exception {
+        mvc.perform(post("/v1/admin/users")
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"not-an-email"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("validation_failed"))
+                .andExpect(jsonPath("$.errors[0].field").value("email"));
+    }
+
+    @Test
+    void encryptsProviderCredentialAndNeverReturnsIt() throws Exception {
+        MvcResult result = mvc.perform(post("/v1/admin/providers")
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"openai","baseUrl":"https://api.openai.com",
+                                 "credential":"provider-secret"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.hasCredential").value(true))
+                .andExpect(header().exists("X-Request-Id"))
+                .andReturn();
+
+        String body = result.getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(body).doesNotContain("provider-secret");
+
+        String providerId = JsonPath.read(body, "$.data.id");
+        mvc.perform(get("/v1/admin/providers/{id}", providerId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hasCredential").value(true));
+    }
+
+    @Test
+    void createsWalletWithZeroBalance() throws Exception {
+        String userId = createUser("wallet-" + UUID.randomUUID() + "@example.com");
+        String workspaceId = createWorkspace(userId, "wallet-" + UUID.randomUUID());
+
+        mvc.perform(post("/v1/admin/workspaces/{id}/wallet", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currency":"USD"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.currency").value("USD"));
+
+        mvc.perform(get("/v1/admin/workspaces/{id}/wallet", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.balance").value("0.00000000"));
+    }
+
+    private String createUser(String email) throws Exception {
+        MvcResult result = mvc.perform(post("/v1/admin/users")
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","displayName":"User"}
+                                """.formatted(email)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return JsonPath.read(result.getResponse().getContentAsString(), "$.data.id");
+    }
+
+    private String createWorkspace(String ownerId, String slug) throws Exception {
+        MvcResult result = mvc.perform(post("/v1/admin/workspaces")
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Acme","slug":"%s","ownerUserId":"%s"}
+                                """.formatted(slug, ownerId)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return JsonPath.read(result.getResponse().getContentAsString(), "$.data.id");
+    }
+
+    private String createProject(String workspaceId, String slug) throws Exception {
+        MvcResult result = mvc.perform(post("/v1/admin/workspaces/{id}/projects", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Default","slug":"%s"}
+                                """.formatted(slug)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return JsonPath.read(result.getResponse().getContentAsString(), "$.data.id");
+    }
+}
