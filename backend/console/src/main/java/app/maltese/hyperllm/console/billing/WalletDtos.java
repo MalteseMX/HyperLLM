@@ -1,0 +1,53 @@
+package app.maltese.hyperllm.console.billing;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+public final class WalletDtos {
+
+    private WalletDtos() {
+    }
+
+    public record WalletResponse(
+            UUID id,
+            UUID workspaceId,
+            String currency,
+            String status,
+            String balance,
+            long version,
+            long lastAppliedLedgerSeq,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+    }
+
+    public record UsageResponse(
+            long inputTokens,
+            long outputTokens,
+            long cacheReadTokens,
+            long cacheWriteTokens
+    ) {
+    }
+
+    public record LedgerEntryResponse(
+            UUID id,
+            long seq,
+            UUID requestId,
+            UUID walletId,
+            UUID workspaceId,
+            UUID priceVersionId,
+            UsageResponse usage,
+            String usageSource,
+            String heldAmount,
+            String amount,
+            Instant createdAt
+    ) {
+    }
+
+    public record LedgerSliceResponse(
+            List<LedgerEntryResponse> items,
+            Long nextAfterSeq
+    ) {
+    }
+}

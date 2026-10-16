@@ -124,6 +124,20 @@ public class GlobalExceptionHandler {
                 requestId());
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(
+            IllegalArgumentException exception
+    ) {
+        String message = exception.getMessage() == null || exception.getMessage().isBlank()
+                ? "Invalid request"
+                : exception.getMessage();
+        return error(
+                ErrorCode.VALIDATION_FAILED,
+                message,
+                List.of(),
+                requestId());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exception) {
         String requestId = requestId();
