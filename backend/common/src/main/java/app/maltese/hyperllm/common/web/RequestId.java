@@ -1,5 +1,9 @@
 package app.maltese.hyperllm.common.web;
 
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -9,6 +13,7 @@ import java.util.regex.Pattern;
 public record RequestId(String value) {
 
     public static final String HEADER = "X-Request-Id";
+    public static final String ATTRIBUTE = "hyperllm.requestId";
 
     private static final int MAX_LENGTH = 128;
     private static final Pattern PATTERN = Pattern.compile("^[A-Za-z0-9._:-]+$");
@@ -43,6 +48,18 @@ public record RequestId(String value) {
         } catch (IllegalArgumentException ignored) {
             return generate().value();
         }
+    }
+
+    public static String currentOrGenerate() {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes instanceof ServletRequestAttributes servlet) {
+            Object value = servlet.getRequest().getAttribute(ATTRIBUTE);
+            if (value instanceof String requestId && !requestId.isBlank()) {
+                return requestId;
+            }
+            return resolveOrGenerate(servlet.getRequest().getHeader(HEADER));
+        }
+        return generate().value();
     }
 
     @Override

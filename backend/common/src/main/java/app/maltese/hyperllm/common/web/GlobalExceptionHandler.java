@@ -8,12 +8,12 @@ import app.maltese.hyperllm.common.response.ApiResponse;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
@@ -32,21 +32,17 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ApiException.class)
-    public ResponseEntity<ApiResponse<Void>> handleApiException(
-            ApiException exception,
-            @RequestHeader(name = RequestId.HEADER, required = false) String rawRequestId
-    ) {
+    public ResponseEntity<ApiResponse<Void>> handleApiException(ApiException exception) {
         return error(
                 exception.errorCode(),
                 exception.getMessage(),
                 exception.errors(),
-                rawRequestId);
+                requestId());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodArgumentNotValid(
-            MethodArgumentNotValidException exception,
-            @RequestHeader(name = RequestId.HEADER, required = false) String rawRequestId
+            MethodArgumentNotValidException exception
     ) {
         List<FieldError> errors = exception.getBindingResult().getFieldErrors().stream()
                 .map(field -> new FieldError(
@@ -60,13 +56,12 @@ public class GlobalExceptionHandler {
                 ErrorCode.VALIDATION_FAILED,
                 "Request validation failed",
                 errors,
-                rawRequestId);
+                requestId());
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(
-            ConstraintViolationException exception,
-            @RequestHeader(name = RequestId.HEADER, required = false) String rawRequestId
+            ConstraintViolationException exception
     ) {
         List<FieldError> errors = exception.getConstraintViolations().stream()
                 .map(violation -> new FieldError(
@@ -78,56 +73,65 @@ public class GlobalExceptionHandler {
                 ErrorCode.VALIDATION_FAILED,
                 "Request validation failed",
                 errors,
-                rawRequestId);
+                requestId());
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<Void>> handleUnreadableBody(
-            HttpMessageNotReadableException exception,
-            @RequestHeader(name = RequestId.HEADER, required = false) String rawRequestId
+            HttpMessageNotReadableException exception
     ) {
         return error(
                 ErrorCode.VALIDATION_FAILED,
                 "Malformed request body",
                 List.of(),
-                rawRequestId);
+                requestId());
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<ApiResponse<Void>> handleMissingParameter(
-            MissingServletRequestParameterException exception,
-            @RequestHeader(name = RequestId.HEADER, required = false) String rawRequestId
+            MissingServletRequestParameterException exception
     ) {
         return error(
                 ErrorCode.VALIDATION_FAILED,
                 "Required parameter is missing",
                 List.of(new FieldError(exception.getParameterName(), "required", "required")),
-                rawRequestId);
+                requestId());
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(
-            MethodArgumentTypeMismatchException exception,
-            @RequestHeader(name = RequestId.HEADER, required = false) String rawRequestId
+            MethodArgumentTypeMismatchException exception
     ) {
         return error(
                 ErrorCode.VALIDATION_FAILED,
                 "Request parameter has an invalid type",
                 List.of(new FieldError(exception.getName(), "invalid_type", "invalid value")),
-                rawRequestId);
+                requestId());
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDataIntegrity(
+            DataIntegrityViolationException exception
+    ) {
+        log.atWarn()
+                .addKeyValue(LogFields.REQUEST_ID, requestId())
+                .setCause(exception)
+                .log("database constraint violation");
+        return error(
+                ErrorCode.CONFLICT,
+                "Data conflicts with an existing resource",
+                List.of(),
+                requestId());
     }
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiResponse<Void>> handleUnexpected(
-            Exception exception,
-            @RequestHeader(name = RequestId.HEADER, required = false) String rawRequestId
-    ) {
-        String requestId = RequestId.resolveOrGenerate(rawRequestId);
+    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exception) {
+        String requestId = requestId();
         log.atError()
                 .addKeyValue(LogFields.REQUEST_ID, requestId)
                 .setCause(exception)
                 .log("unhandled API exception");
-        return response(
+        return error(
                 ErrorCode.INTERNAL_ERROR,
                 ErrorCode.INTERNAL_ERROR.title(),
                 List.of(),
@@ -138,24 +142,15 @@ public class GlobalExceptionHandler {
             ErrorCode errorCode,
             String message,
             List<FieldError> errors,
-            String rawRequestId
-    ) {
-        return response(
-                errorCode,
-                message,
-                errors,
-                RequestId.resolveOrGenerate(rawRequestId));
-    }
-
-    private ResponseEntity<ApiResponse<Void>> response(
-            ErrorCode errorCode,
-            String message,
-            List<FieldError> errors,
             String requestId
     ) {
         return ResponseEntity.status(errorCode.httpStatus())
                 .header(RequestId.HEADER, requestId)
                 .body(ApiResponse.error(errorCode, message, errors, requestId));
+    }
+
+    private static String requestId() {
+        return RequestId.currentOrGenerate();
     }
 
     private static String fieldName(String propertyPath) {
