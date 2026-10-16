@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.console.tenancy;
 
 import app.maltese.hyperllm.console.web.ConsoleResponses;
-import app.maltese.hyperllm.common.response.ApiResponse;
+import app.maltese.hyperllm.console.response.ApiResponse;
 import app.maltese.hyperllm.console.security.UserPrincipal;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;

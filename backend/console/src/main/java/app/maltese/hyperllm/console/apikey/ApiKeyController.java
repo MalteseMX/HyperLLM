@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.console.apikey;
 
 import app.maltese.hyperllm.console.web.ConsoleResponses;
-import app.maltese.hyperllm.common.response.ApiResponse;
+import app.maltese.hyperllm.console.response.ApiResponse;
 import app.maltese.hyperllm.console.security.UserPrincipal;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;

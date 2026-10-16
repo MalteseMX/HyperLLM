@@ -1,4 +1,4 @@
-package app.maltese.hyperllm.common.error;
+package app.maltese.hyperllm.admin.error;
 
 /**
  * Canonical API error codes shared by control-plane and data-plane handlers.

@@ -1,7 +1,7 @@
-package app.maltese.hyperllm.common.response;
+package app.maltese.hyperllm.console.response;
 
-import app.maltese.hyperllm.common.error.ErrorCode;
-import app.maltese.hyperllm.common.error.FieldError;
+import app.maltese.hyperllm.console.error.ErrorCode;
+import app.maltese.hyperllm.console.error.FieldError;
 
 import java.util.List;
 

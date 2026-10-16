@@ -1,4 +1,4 @@
-package app.maltese.hyperllm.common.error;
+package app.maltese.hyperllm.admin.error;
 
 import java.util.List;
 

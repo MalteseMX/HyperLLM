@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.admin.web;
 
-import app.maltese.hyperllm.common.response.ApiResponse;
-import app.maltese.hyperllm.common.web.RequestId;
+import app.maltese.hyperllm.admin.response.ApiResponse;
+import app.maltese.hyperllm.admin.web.RequestId;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 

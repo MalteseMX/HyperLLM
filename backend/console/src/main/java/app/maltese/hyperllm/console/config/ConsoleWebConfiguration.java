@@ -1,6 +1,6 @@
 package app.maltese.hyperllm.console.config;
 
-import app.maltese.hyperllm.common.web.RequestIdFilter;
+import app.maltese.hyperllm.console.web.RequestIdFilter;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

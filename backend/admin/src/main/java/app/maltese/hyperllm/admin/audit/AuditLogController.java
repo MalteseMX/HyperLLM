@@ -3,7 +3,7 @@ package app.maltese.hyperllm.admin.audit;
 import app.maltese.hyperllm.admin.web.AdminResponses;
 import app.maltese.hyperllm.common.pagination.PageRequest;
 import app.maltese.hyperllm.common.pagination.PageResult;
-import app.maltese.hyperllm.common.response.ApiResponse;
+import app.maltese.hyperllm.admin.response.ApiResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;

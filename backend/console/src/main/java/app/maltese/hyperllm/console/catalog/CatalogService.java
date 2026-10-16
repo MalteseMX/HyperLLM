@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.console.catalog;
 
-import app.maltese.hyperllm.common.error.ApiException;
-import app.maltese.hyperllm.common.error.ErrorCode;
+import app.maltese.hyperllm.console.error.ApiException;
+import app.maltese.hyperllm.console.error.ErrorCode;
 import app.maltese.hyperllm.domain.catalog.CatalogStatus;
 import app.maltese.hyperllm.domain.catalog.DownstreamModel;
 import app.maltese.hyperllm.domain.catalog.ModelCatalogRepository;

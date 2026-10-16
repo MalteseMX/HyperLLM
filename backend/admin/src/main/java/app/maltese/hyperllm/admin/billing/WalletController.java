@@ -2,7 +2,7 @@ package app.maltese.hyperllm.admin.billing;
 
 import app.maltese.hyperllm.admin.web.AdminResponses;
 import app.maltese.hyperllm.admin.security.AdminPrincipal;
-import app.maltese.hyperllm.common.response.ApiResponse;
+import app.maltese.hyperllm.admin.response.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;

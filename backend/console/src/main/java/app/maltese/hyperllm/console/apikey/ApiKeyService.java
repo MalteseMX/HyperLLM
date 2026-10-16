@@ -2,8 +2,8 @@ package app.maltese.hyperllm.console.apikey;
 
 import app.maltese.hyperllm.console.audit.AuditService;
 import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
-import app.maltese.hyperllm.common.error.ApiException;
-import app.maltese.hyperllm.common.error.ErrorCode;
+import app.maltese.hyperllm.console.error.ApiException;
+import app.maltese.hyperllm.console.error.ErrorCode;
 import app.maltese.hyperllm.console.security.UserPrincipal;
 import app.maltese.hyperllm.domain.apikey.ApiKey;
 import app.maltese.hyperllm.domain.apikey.ApiKeyRepository;

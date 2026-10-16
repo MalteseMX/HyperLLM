@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.console;
 
 import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
-import app.maltese.hyperllm.common.web.RequestIdFilter;
+import app.maltese.hyperllm.console.web.RequestIdFilter;
 import app.maltese.hyperllm.console.security.UserPrincipal;
 import app.maltese.hyperllm.domain.account.NewUserAccount;
 import app.maltese.hyperllm.domain.account.UserAccount;

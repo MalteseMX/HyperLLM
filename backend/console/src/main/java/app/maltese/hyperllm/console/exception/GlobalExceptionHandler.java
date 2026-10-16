@@ -1,10 +1,11 @@
-package app.maltese.hyperllm.common.web;
+package app.maltese.hyperllm.console.exception;
 
-import app.maltese.hyperllm.common.error.ApiException;
-import app.maltese.hyperllm.common.error.ErrorCode;
-import app.maltese.hyperllm.common.error.FieldError;
+import app.maltese.hyperllm.console.web.RequestId;
+import app.maltese.hyperllm.console.error.ApiException;
+import app.maltese.hyperllm.console.error.ErrorCode;
+import app.maltese.hyperllm.console.error.FieldError;
 import app.maltese.hyperllm.common.logging.LogFields;
-import app.maltese.hyperllm.common.response.ApiResponse;
+import app.maltese.hyperllm.console.response.ApiResponse;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

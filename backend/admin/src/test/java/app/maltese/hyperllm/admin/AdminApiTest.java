@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.admin;
 
 import app.maltese.hyperllm.admin.security.AdminPrincipal;
-import app.maltese.hyperllm.common.web.RequestIdFilter;
+import app.maltese.hyperllm.admin.web.RequestIdFilter;
 import app.maltese.hyperllm.domain.account.AdminAccountRepository;
 import app.maltese.hyperllm.domain.account.NewAdminAccount;
 import com.jayway.jsonpath.JsonPath;

@@ -1,4 +1,4 @@
-package app.maltese.hyperllm.common.web;
+package app.maltese.hyperllm.console.web;
 
 import app.maltese.hyperllm.common.logging.LogContext;
 import app.maltese.hyperllm.common.logging.LogFields;

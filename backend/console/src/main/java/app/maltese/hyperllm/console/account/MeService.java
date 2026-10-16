@@ -1,8 +1,8 @@
 package app.maltese.hyperllm.console.account;
 
 import app.maltese.hyperllm.console.audit.AuditService;
-import app.maltese.hyperllm.common.error.ApiException;
-import app.maltese.hyperllm.common.error.ErrorCode;
+import app.maltese.hyperllm.console.error.ApiException;
+import app.maltese.hyperllm.console.error.ErrorCode;
 import app.maltese.hyperllm.console.security.UserPrincipal;
 import app.maltese.hyperllm.domain.account.UserAccount;
 import app.maltese.hyperllm.domain.account.UserAccountRepository;

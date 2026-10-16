@@ -1,4 +1,4 @@
-package app.maltese.hyperllm.common.web;
+package app.maltese.hyperllm.admin.web;
 
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;

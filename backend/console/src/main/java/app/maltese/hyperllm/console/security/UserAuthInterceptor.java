@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.console.security;
 
-import app.maltese.hyperllm.common.error.ApiException;
-import app.maltese.hyperllm.common.error.ErrorCode;
+import app.maltese.hyperllm.console.error.ApiException;
+import app.maltese.hyperllm.console.error.ErrorCode;
 import app.maltese.hyperllm.domain.account.UserAccount;
 import app.maltese.hyperllm.domain.account.UserAccountRepository;
 import app.maltese.hyperllm.domain.account.UserAccountStatus;

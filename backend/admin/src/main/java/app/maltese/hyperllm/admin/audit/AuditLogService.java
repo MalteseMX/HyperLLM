@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.admin.audit;
 
-import app.maltese.hyperllm.common.error.ApiException;
-import app.maltese.hyperllm.common.error.ErrorCode;
+import app.maltese.hyperllm.admin.error.ApiException;
+import app.maltese.hyperllm.admin.error.ErrorCode;
 import app.maltese.hyperllm.common.pagination.PageRequest;
 import app.maltese.hyperllm.common.pagination.PageResult;
 import app.maltese.hyperllm.domain.audit.AuditActor;
