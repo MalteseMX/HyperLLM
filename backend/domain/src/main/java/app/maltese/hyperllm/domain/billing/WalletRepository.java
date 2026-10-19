@@ -22,4 +22,9 @@ public interface WalletRepository {
      * @return true if the row was updated, false if the seq was already applied
      */
     boolean applyLedger(UUID walletId, long ledgerSeq, BigDecimal amount);
+
+    /**
+     * Applies a signed delta (negative for debit, positive for credit).
+     */
+    boolean applyLedgerDelta(UUID walletId, long ledgerSeq, BigDecimal delta);
 }

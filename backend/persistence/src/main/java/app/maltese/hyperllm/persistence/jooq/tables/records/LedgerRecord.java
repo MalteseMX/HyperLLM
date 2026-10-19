@@ -218,6 +218,34 @@ public class LedgerRecord extends UpdatableRecordImpl<LedgerRecord> {
         return (OffsetDateTime) get(13);
     }
 
+    /**
+     * Setter for <code>public.ledger.kind</code>.
+     */
+    public void setKind(String value) {
+        set(14, value);
+    }
+
+    /**
+     * Getter for <code>public.ledger.kind</code>.
+     */
+    public String getKind() {
+        return (String) get(14);
+    }
+
+    /**
+     * Setter for <code>public.ledger.direction</code>.
+     */
+    public void setDirection(String value) {
+        set(15, value);
+    }
+
+    /**
+     * Getter for <code>public.ledger.direction</code>.
+     */
+    public String getDirection() {
+        return (String) get(15);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -241,7 +269,7 @@ public class LedgerRecord extends UpdatableRecordImpl<LedgerRecord> {
     /**
      * Create a detached, initialised LedgerRecord
      */
-    public LedgerRecord(UUID id, Long seq, UUID requestId, UUID walletId, UUID workspaceId, UUID priceVersionId, Long inputTokens, Long outputTokens, Long cacheReadTokens, Long cacheWriteTokens, String usageSource, BigDecimal heldAmount, BigDecimal amount, OffsetDateTime createdAt) {
+    public LedgerRecord(UUID id, Long seq, UUID requestId, UUID walletId, UUID workspaceId, UUID priceVersionId, Long inputTokens, Long outputTokens, Long cacheReadTokens, Long cacheWriteTokens, String usageSource, BigDecimal heldAmount, BigDecimal amount, OffsetDateTime createdAt, String kind, String direction) {
         super(Ledger.LEDGER);
 
         setId(id);
@@ -258,6 +286,8 @@ public class LedgerRecord extends UpdatableRecordImpl<LedgerRecord> {
         setHeldAmount(heldAmount);
         setAmount(amount);
         setCreatedAt(createdAt);
+        setKind(kind);
+        setDirection(direction);
         resetTouchedOnNotNull();
     }
 }

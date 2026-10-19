@@ -12,6 +12,8 @@ public record NewLedgerEntry(
         UUID walletId,
         UUID workspaceId,
         UUID priceVersionId,
+        LedgerKind kind,
+        LedgerDirection direction,
         TokenUsage usage,
         UsageSource usageSource,
         BigDecimal heldAmount,
@@ -22,10 +24,16 @@ public record NewLedgerEntry(
         requestId = DomainPreconditions.requireNonNull(requestId, "requestId");
         walletId = DomainPreconditions.requireNonNull(walletId, "walletId");
         workspaceId = DomainPreconditions.requireNonNull(workspaceId, "workspaceId");
-        priceVersionId = DomainPreconditions.requireNonNull(priceVersionId, "priceVersionId");
+        kind = DomainPreconditions.requireNonNull(kind, "kind");
+        direction = DomainPreconditions.requireNonNull(direction, "direction");
         usage = DomainPreconditions.requireNonNull(usage, "usage");
         usageSource = DomainPreconditions.requireNonNull(usageSource, "usageSource");
         heldAmount = Money.normalizeNonNegativeAmount(heldAmount);
         amount = Money.normalizeNonNegativeAmount(amount);
+        LedgerEntry.validateShape(kind, direction, priceVersionId);
+    }
+
+    public BigDecimal signedAmount() {
+        return LedgerEntry.signedAmount(kind, direction, amount);
     }
 }

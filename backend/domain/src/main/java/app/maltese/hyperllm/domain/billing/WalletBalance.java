@@ -40,7 +40,7 @@ public record WalletBalance(
         }
         return new WalletBalance(
                 walletId,
-                balance.subtract(entry.amount()),
+                balance.add(entry.signedAmount()),
                 version + 1,
                 entry.seq(),
                 appliedAt);

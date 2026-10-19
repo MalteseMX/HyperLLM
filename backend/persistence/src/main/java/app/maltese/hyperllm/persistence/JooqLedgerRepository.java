@@ -1,6 +1,8 @@
 package app.maltese.hyperllm.persistence;
 
+import app.maltese.hyperllm.domain.billing.LedgerDirection;
 import app.maltese.hyperllm.domain.billing.LedgerEntry;
+import app.maltese.hyperllm.domain.billing.LedgerKind;
 import app.maltese.hyperllm.domain.billing.LedgerRepository;
 import app.maltese.hyperllm.domain.billing.NewLedgerEntry;
 import app.maltese.hyperllm.domain.billing.UsageSource;
@@ -31,6 +33,8 @@ public class JooqLedgerRepository implements LedgerRepository {
                 .set(LEDGER.WALLET_ID, entry.walletId())
                 .set(LEDGER.WORKSPACE_ID, entry.workspaceId())
                 .set(LEDGER.PRICE_VERSION_ID, entry.priceVersionId())
+                .set(LEDGER.KIND, JooqSupport.wire(entry.kind()))
+                .set(LEDGER.DIRECTION, JooqSupport.wire(entry.direction()))
                 .set(LEDGER.INPUT_TOKENS, entry.usage().inputTokens())
                 .set(LEDGER.OUTPUT_TOKENS, entry.usage().outputTokens())
                 .set(LEDGER.CACHE_READ_TOKENS, entry.usage().cacheReadTokens())
@@ -77,7 +81,9 @@ public class JooqLedgerRepository implements LedgerRepository {
     private boolean sameBusinessFields(LedgerEntry existing, NewLedgerEntry entry) {
         return existing.walletId().equals(entry.walletId())
                 && existing.workspaceId().equals(entry.workspaceId())
-                && existing.priceVersionId().equals(entry.priceVersionId())
+                && java.util.Objects.equals(existing.priceVersionId(), entry.priceVersionId())
+                && existing.kind() == entry.kind()
+                && existing.direction() == entry.direction()
                 && existing.usage().equals(entry.usage())
                 && existing.usageSource() == entry.usageSource()
                 && existing.heldAmount().compareTo(entry.heldAmount()) == 0
@@ -92,6 +98,8 @@ public class JooqLedgerRepository implements LedgerRepository {
                 record.getWalletId(),
                 record.getWorkspaceId(),
                 record.getPriceVersionId(),
+                JooqSupport.wire(LedgerKind.class, record.getKind()),
+                JooqSupport.wire(LedgerDirection.class, record.getDirection()),
                 new TokenUsage(
                         record.getInputTokens(),
                         record.getOutputTokens(),

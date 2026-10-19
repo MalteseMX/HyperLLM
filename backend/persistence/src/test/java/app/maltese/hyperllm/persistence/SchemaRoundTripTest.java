@@ -10,7 +10,9 @@ import app.maltese.hyperllm.domain.apikey.NewApiKey;
 import app.maltese.hyperllm.domain.audit.AuditActor;
 import app.maltese.hyperllm.domain.audit.AuditLog;
 import app.maltese.hyperllm.domain.audit.NewAuditLog;
+import app.maltese.hyperllm.domain.billing.LedgerDirection;
 import app.maltese.hyperllm.domain.billing.LedgerEntry;
+import app.maltese.hyperllm.domain.billing.LedgerKind;
 import app.maltese.hyperllm.domain.billing.NewLedgerEntry;
 import app.maltese.hyperllm.domain.billing.NewPriceVersion;
 import app.maltese.hyperllm.domain.billing.NewWallet;
@@ -178,6 +180,8 @@ class SchemaRoundTripTest {
                 wallet.id(),
                 workspace.id(),
                 price.id(),
+                LedgerKind.REQUEST,
+                LedgerDirection.DEBIT,
                 new TokenUsage(1_000, 500, 100, 50),
                 UsageSource.UPSTREAM,
                 new BigDecimal("0.001"),

@@ -93,8 +93,13 @@ public class JooqWalletRepository implements WalletRepository {
 
     @Override
     public boolean applyLedger(UUID walletId, long ledgerSeq, BigDecimal amount) {
+        return applyLedgerDelta(walletId, ledgerSeq, amount.negate());
+    }
+
+    @Override
+    public boolean applyLedgerDelta(UUID walletId, long ledgerSeq, BigDecimal delta) {
         return dsl.update(WALLET_BALANCE)
-                .set(WALLET_BALANCE.BALANCE, WALLET_BALANCE.BALANCE.minus(amount))
+                .set(WALLET_BALANCE.BALANCE, WALLET_BALANCE.BALANCE.plus(delta))
                 .set(WALLET_BALANCE.VERSION, WALLET_BALANCE.VERSION.plus(1))
                 .set(WALLET_BALANCE.LAST_APPLIED_LEDGER_SEQ, ledgerSeq)
                 .set(WALLET_BALANCE.UPDATED_AT, DSL.currentOffsetDateTime())

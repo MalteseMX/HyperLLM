@@ -93,7 +93,7 @@ public class Ledger extends TableImpl<LedgerRecord> {
     /**
      * The column <code>public.ledger.price_version_id</code>.
      */
-    public final TableField<LedgerRecord, UUID> PRICE_VERSION_ID = createField(DSL.name("price_version_id"), SQLDataType.UUID.nullable(false), this, "");
+    public final TableField<LedgerRecord, UUID> PRICE_VERSION_ID = createField(DSL.name("price_version_id"), SQLDataType.UUID, this, "");
 
     /**
      * The column <code>public.ledger.input_tokens</code>.
@@ -134,6 +134,16 @@ public class Ledger extends TableImpl<LedgerRecord> {
      * The column <code>public.ledger.created_at</code>.
      */
     public final TableField<LedgerRecord, OffsetDateTime> CREATED_AT = createField(DSL.name("created_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
+
+    /**
+     * The column <code>public.ledger.kind</code>.
+     */
+    public final TableField<LedgerRecord, String> KIND = createField(DSL.name("kind"), SQLDataType.CLOB.nullable(false).defaultValue(DSL.field(DSL.raw("'request'::text"), SQLDataType.CLOB)), this, "");
+
+    /**
+     * The column <code>public.ledger.direction</code>.
+     */
+    public final TableField<LedgerRecord, String> DIRECTION = createField(DSL.name("direction"), SQLDataType.CLOB.nullable(false).defaultValue(DSL.field(DSL.raw("'debit'::text"), SQLDataType.CLOB)), this, "");
 
     private Ledger(Name alias, Table<LedgerRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -265,9 +275,12 @@ public class Ledger extends TableImpl<LedgerRecord> {
             Internal.createCheck(this, DSL.name("ledger_amount_check"), "((amount >= (0)::numeric))", true),
             Internal.createCheck(this, DSL.name("ledger_cache_read_tokens_check"), "((cache_read_tokens >= 0))", true),
             Internal.createCheck(this, DSL.name("ledger_cache_write_tokens_check"), "((cache_write_tokens >= 0))", true),
+            Internal.createCheck(this, DSL.name("ledger_direction_check"), "((direction = ANY (ARRAY['credit'::text, 'debit'::text])))", true),
             Internal.createCheck(this, DSL.name("ledger_held_amount_check"), "((held_amount >= (0)::numeric))", true),
             Internal.createCheck(this, DSL.name("ledger_input_tokens_check"), "((input_tokens >= 0))", true),
+            Internal.createCheck(this, DSL.name("ledger_kind_check"), "((kind = ANY (ARRAY['request'::text, 'adjustment'::text])))", true),
             Internal.createCheck(this, DSL.name("ledger_output_tokens_check"), "((output_tokens >= 0))", true),
+            Internal.createCheck(this, DSL.name("ledger_shape_check"), "((((kind = 'request'::text) AND (direction = 'debit'::text) AND (price_version_id IS NOT NULL)) OR ((kind = 'adjustment'::text) AND (price_version_id IS NULL))))", true),
             Internal.createCheck(this, DSL.name("ledger_usage_source_check"), "((usage_source = ANY (ARRAY['upstream'::text, 'estimated'::text])))", true)
         );
     }

@@ -67,6 +67,8 @@ class WalletBalanceTest {
                 walletId,
                 UUID.randomUUID(),
                 UUID.randomUUID(),
+                LedgerKind.REQUEST,
+                LedgerDirection.DEBIT,
                 TokenUsage.empty(),
                 UsageSource.UPSTREAM,
                 BigDecimal.ZERO,

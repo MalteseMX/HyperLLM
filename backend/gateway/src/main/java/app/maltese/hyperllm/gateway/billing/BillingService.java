@@ -102,6 +102,8 @@ public class BillingService {
                 principal.walletId(),
                 principal.workspaceId(),
                 price.id(),
+                app.maltese.hyperllm.domain.billing.LedgerKind.REQUEST,
+                app.maltese.hyperllm.domain.billing.LedgerDirection.DEBIT,
                 usage,
                 source,
                 heldAmount,
