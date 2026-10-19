@@ -308,6 +308,32 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public JsonNode writeError(IrError error) {
+        ObjectNode body = JsonSupport.objectNode();
+        body.put("message", error.message());
+        body.put("type", mapErrorType(error.type()));
+        if (error.code() != null) {
+            body.put("code", error.code());
+        }
+        ObjectNode envelope = JsonSupport.objectNode();
+        envelope.set("error", body);
+        return envelope;
+    }
+
+    private static String mapErrorType(IrErrorType type) {
+        return switch (type) {
+            case INVALID_REQUEST -> "invalid_request_error";
+            case AUTHENTICATION -> "authentication_error";
+            case PERMISSION -> "permission_error";
+            case NOT_FOUND -> "not_found_error";
+            case RATE_LIMIT -> "rate_limit_error";
+            case TIMEOUT -> "timeout_error";
+            case OVERLOADED -> "overloaded_error";
+            case UPSTREAM_ERROR, INTERNAL, CANCELLED -> "server_error";
+        };
+    }
+
+    @Override
     public ProtocolStreamReader streamReader() {
         return new ResponsesStreamReader();
     }

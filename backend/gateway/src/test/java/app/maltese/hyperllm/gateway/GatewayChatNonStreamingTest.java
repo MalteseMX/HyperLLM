@@ -1,0 +1,203 @@
+package app.maltese.hyperllm.gateway;
+
+import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
+import app.maltese.hyperllm.domain.apikey.ApiKeyRepository;
+import app.maltese.hyperllm.domain.apikey.NewApiKey;
+import app.maltese.hyperllm.domain.billing.NewWallet;
+import app.maltese.hyperllm.domain.billing.PriceScope;
+import app.maltese.hyperllm.domain.billing.PriceVersion;
+import app.maltese.hyperllm.domain.billing.WalletRepository;
+import app.maltese.hyperllm.domain.catalog.CatalogStatus;
+import app.maltese.hyperllm.domain.catalog.DownstreamModel;
+import app.maltese.hyperllm.domain.catalog.ModelGroup;
+import app.maltese.hyperllm.domain.catalog.Provider;
+import app.maltese.hyperllm.domain.catalog.ProviderModel;
+import app.maltese.hyperllm.domain.catalog.Route;
+import app.maltese.hyperllm.domain.catalog.RoutingStrategy;
+import app.maltese.hyperllm.domain.catalog.UpstreamProtocol;
+import app.maltese.hyperllm.domain.shared.CurrencyCode;
+import app.maltese.hyperllm.domain.shared.ModelCapabilities;
+import app.maltese.hyperllm.domain.shared.Money;
+import app.maltese.hyperllm.domain.tenancy.NewProject;
+import app.maltese.hyperllm.domain.tenancy.NewWorkspace;
+import app.maltese.hyperllm.domain.tenancy.ProjectRepository;
+import app.maltese.hyperllm.domain.tenancy.WorkspaceRepository;
+import app.maltese.hyperllm.gateway.snapshot.GatewaySnapshot;
+import app.maltese.hyperllm.gateway.snapshot.SnapshotSource;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import reactor.core.publisher.Mono;
+import reactor.netty.DisposableServer;
+import reactor.netty.http.server.HttpServer;
+import tools.jackson.databind.JsonNode;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(classes = GatewayApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(GatewayChatNonStreamingTest.SnapshotFixture.class)
+@Testcontainers
+class GatewayChatNonStreamingTest {
+
+    private static final String UPSTREAM_RESPONSE = """
+            {"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"upstream-model",
+             "choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],
+             "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
+            """;
+
+    static final DisposableServer UPSTREAM = HttpServer.create()
+            .host("127.0.0.1")
+            .port(0)
+            .handle((request, response) -> response
+                    .header(HttpHeaderNames.CONTENT_TYPE, "application/json")
+                    .sendString(Mono.just(UPSTREAM_RESPONSE))
+                    .then())
+            .bindNow();
+
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18");
+
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>("redis").withExposedPorts(6379);
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+    }
+
+    @AfterAll
+    static void stopUpstream() {
+        UPSTREAM.disposeNow();
+    }
+
+    @Autowired
+    private WorkspaceRepository workspaces;
+    @Autowired
+    private ProjectRepository projects;
+    @Autowired
+    private WalletRepository wallets;
+    @Autowired
+    private ApiKeyRepository apiKeys;
+    @LocalServerPort
+    private int port;
+
+    private WebTestClient client;
+    private String apiKey;
+
+    @BeforeEach
+    void setUp() {
+        client = WebTestClient.bindToServer()
+                .baseUrl("http://localhost:" + port)
+                .build();
+        String suffix = UUID.randomUUID().toString();
+        UUID workspaceId = workspaces.insert(new NewWorkspace("Acme", "acme-" + suffix)).id();
+        projects.insert(new NewProject(workspaceId, "Default", "project-" + suffix));
+        wallets.insert(new NewWallet(workspaceId, CurrencyCode.of("USD")));
+        var generated = ApiKeyGenerator.generate();
+        apiKey = generated.plaintext();
+        apiKeys.insert(new NewApiKey(
+                workspaceId,
+                projects.findByWorkspaceAndSlug(workspaceId, "project-" + suffix)
+                        .orElseThrow().id(),
+                "default",
+                generated.prefix(),
+                generated.hash(),
+                null));
+    }
+
+    @Test
+    void forwardsNonStreamingChatCompletion() {
+        client.post().uri("/v1/chat/completions")
+                .header("Authorization", "Bearer " + apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"model":"test-model","messages":[{"role":"user","content":"hi"}]}
+                        """)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(JsonNode.class)
+                .value(body -> {
+                    assertThat(body.get("choices").get(0).get("message").get("content").asString())
+                            .isEqualTo("hello");
+                    assertThat(body.get("model").asString()).isEqualTo("test-model");
+                });
+    }
+
+    @Test
+    void rejectsMissingApiKey() {
+        client.post().uri("/v1/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"model":"test-model","messages":[{"role":"user","content":"hi"}]}
+                        """)
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectBody(JsonNode.class)
+                .value(body -> assertThat(body.get("error")).isNotNull());
+    }
+
+    @TestConfiguration
+    static class SnapshotFixture {
+
+        @Bean
+        @Primary
+        SnapshotSource snapshotSource() {
+            UUID providerId = UUID.randomUUID();
+            UUID providerModelId = UUID.randomUUID();
+            UUID groupId = UUID.randomUUID();
+            UUID downstreamId = UUID.randomUUID();
+            UUID routeId = UUID.randomUUID();
+            Instant now = Instant.now();
+            CurrencyCode usd = CurrencyCode.of("USD");
+            PriceVersion price = new PriceVersion(
+                    UUID.randomUUID(), PriceScope.DOWNSTREAM, downstreamId, null, usd,
+                    Money.of("1", "USD"), Money.of("2", "USD"),
+                    Money.of("0.1", "USD"), Money.of("0.2", "USD"),
+                    now, now);
+            GatewaySnapshot snapshot = new GatewaySnapshot(
+                    List.of(new GatewaySnapshot.ProviderView(
+                            providerId, "mock",
+                            URI.create("http://127.0.0.1:" + UPSTREAM.port()),
+                            null, CatalogStatus.ACTIVE)),
+                    List.of(new GatewaySnapshot.ProviderModelView(
+                            providerModelId, providerId, "upstream-model",
+                            UpstreamProtocol.OPENAI_CHAT,
+                            ModelCapabilities.empty(), CatalogStatus.ACTIVE)),
+                    List.of(new GatewaySnapshot.ModelGroupView(
+                            groupId, "smart", RoutingStrategy.PRIORITY_WEIGHTED,
+                            CatalogStatus.ACTIVE)),
+                    List.of(new GatewaySnapshot.DownstreamModelView(
+                            downstreamId, groupId, "test-model", "Test Model",
+                            ModelCapabilities.empty(), CatalogStatus.ACTIVE, price)),
+                    List.of(new GatewaySnapshot.RouteView(
+                            routeId, downstreamId, providerModelId, 0, 100, null,
+                            CatalogStatus.ACTIVE)));
+            return () -> snapshot;
+        }
+    }
+}

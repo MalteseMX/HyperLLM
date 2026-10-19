@@ -303,6 +303,16 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public JsonNode writeError(IrError error) {
+        ObjectNode body = JsonSupport.objectNode()
+                .put("type", mapErrorType(error.type()))
+                .put("message", error.message());
+        ObjectNode envelope = JsonSupport.objectNode().put("type", "error");
+        envelope.set("error", body);
+        return envelope;
+    }
+
+    @Override
     public ProtocolStreamReader streamReader() {
         return new AnthropicStreamReader();
     }

@@ -1,0 +1,130 @@
+package app.maltese.hyperllm.gateway.upstream;
+
+import app.maltese.hyperllm.common.crypto.CredentialCipher;
+import app.maltese.hyperllm.common.crypto.EncryptedSecret;
+import app.maltese.hyperllm.domain.catalog.UpstreamProtocol;
+import app.maltese.hyperllm.domain.shared.EncryptedCredential;
+import app.maltese.hyperllm.gateway.error.GatewayException;
+import app.maltese.hyperllm.gateway.error.Protocols;
+import app.maltese.hyperllm.gateway.routing.SelectedRoute;
+import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
+import app.maltese.hyperllm.protocol.ir.IrError;
+import app.maltese.hyperllm.protocol.ir.IrRequest;
+import app.maltese.hyperllm.protocol.json.JsonSupport;
+import io.netty.channel.ChannelOption;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
+import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
+import tools.jackson.databind.JsonNode;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.Base64;
+
+@Service
+public class UpstreamClient {
+
+    private final WebClient webClient;
+    private final String credentialKey;
+    private final String credentialKeyVersion;
+
+    public UpstreamClient(
+            @Value("${hyperllm.credentials.key:}") String credentialKey,
+            @Value("${hyperllm.credentials.key-version:v1}") String credentialKeyVersion
+    ) {
+        this.credentialKey = credentialKey;
+        this.credentialKeyVersion = credentialKeyVersion;
+        ConnectionProvider connections = ConnectionProvider.builder("gateway-upstream")
+                .maxConnections(512)
+                .pendingAcquireTimeout(Duration.ofSeconds(10))
+                .build();
+        HttpClient httpClient = HttpClient.create(connections)
+                .option(ChannelOption.TCP_NODELAY, true)
+                .responseTimeout(Duration.ofSeconds(180));
+        this.webClient = WebClient.builder()
+                .clientConnector(new org.springframework.http.client.reactive.ReactorClientHttpConnector(httpClient))
+                .build();
+    }
+
+    public Mono<JsonNode> request(
+            SelectedRoute selected,
+            IrRequest request,
+            ProtocolAdapter upstreamAdapter
+    ) {
+        JsonNode body = upstreamAdapter.writeRequest(request);
+        URI uri = URI.create(trimTrailingSlash(selected.provider().baseUrl().toString())
+                + Protocols.path(Protocols.fromUpstream(selected.providerModel().protocol())));
+        WebClient.RequestHeadersSpec<?> spec = webClient.post()
+                .uri(uri)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON)
+                .headers(headers -> applyHeaders(headers, selected))
+                .bodyValue(body);
+
+        return spec.exchangeToMono(response -> {
+            if (response.statusCode().is2xxSuccessful()) {
+                return response.bodyToMono(JsonNode.class);
+            }
+            return response.bodyToMono(String.class)
+                    .defaultIfEmpty("")
+                    .map(errorBody -> {
+                        IrError error = readError(upstreamAdapter, errorBody);
+                        throw new GatewayException(error, response.statusCode().value());
+                    });
+        }).onErrorMap(
+                error -> !(error instanceof GatewayException),
+                error -> GatewayException.upstream("upstream request failed"));
+    }
+
+    private void applyHeaders(HttpHeaders headers, SelectedRoute selected) {
+        EncryptedCredential credential = selected.provider().credential();
+        if (credential == null) {
+            return;
+        }
+        String secret = decrypt(credential);
+        if (selected.providerModel().protocol() == UpstreamProtocol.ANTHROPIC_MESSAGES) {
+            headers.set("x-api-key", secret);
+            headers.set("anthropic-version", "2023-06-01");
+        } else {
+            headers.setBearerAuth(secret);
+        }
+    }
+
+    private String decrypt(EncryptedCredential credential) {
+        if (credentialKey == null || credentialKey.isBlank()) {
+            throw GatewayException.internal("credential encryption key is not configured");
+        }
+        try {
+            CredentialCipher cipher = new CredentialCipher(
+                    Base64.getDecoder().decode(credentialKey), credentialKeyVersion);
+            return cipher.decrypt(new EncryptedSecret(
+                    credential.ciphertext(), credential.keyVersion()));
+        } catch (IllegalArgumentException e) {
+            throw GatewayException.internal("could not decrypt provider credential");
+        }
+    }
+
+    private static IrError readError(ProtocolAdapter adapter, String body) {
+        try {
+            JsonNode json = JsonSupport.parse(body);
+            return adapter.readError(json);
+        } catch (RuntimeException e) {
+            return new IrError(
+                    app.maltese.hyperllm.protocol.ir.IrErrorType.UPSTREAM_ERROR,
+                    null,
+                    "upstream returned an error",
+                    false,
+                    null);
+        }
+    }
+
+    private static String trimTrailingSlash(String value) {
+        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+    }
+}

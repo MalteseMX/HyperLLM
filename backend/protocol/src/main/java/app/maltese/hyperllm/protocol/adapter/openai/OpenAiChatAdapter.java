@@ -328,6 +328,19 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public JsonNode writeError(IrError error) {
+        ObjectNode body = JsonSupport.objectNode();
+        body.put("message", error.message());
+        body.put("type", mapErrorType(error.type()));
+        if (error.code() != null) {
+            body.put("code", error.code());
+        }
+        ObjectNode envelope = JsonSupport.objectNode();
+        envelope.set("error", body);
+        return envelope;
+    }
+
+    @Override
     public ProtocolStreamReader streamReader() {
         return new OpenAiChatStreamReader();
     }

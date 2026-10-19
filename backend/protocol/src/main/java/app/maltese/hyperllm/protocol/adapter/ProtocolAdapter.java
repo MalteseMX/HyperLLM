@@ -23,6 +23,8 @@ public interface ProtocolAdapter {
 
     IrError readError(JsonNode wire);
 
+    JsonNode writeError(IrError error);
+
     ProtocolStreamReader streamReader();
 
     ProtocolStreamWriter streamWriter(IrRequest request);
