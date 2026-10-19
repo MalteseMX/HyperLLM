@@ -17,7 +17,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.reactive.function.client.WebClientResponseException;
+import org.springframework.core.io.buffer.DataBuffer;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.client.HttpClient;
 import reactor.netty.resources.ConnectionProvider;
@@ -80,6 +81,37 @@ public class UpstreamClient {
         }).onErrorMap(
                 error -> !(error instanceof GatewayException),
                 error -> GatewayException.upstream("upstream request failed"));
+    }
+
+    public Flux<DataBuffer> stream(
+            SelectedRoute selected,
+            IrRequest request,
+            ProtocolAdapter upstreamAdapter
+    ) {
+        JsonNode body = upstreamAdapter.writeRequest(request);
+        URI uri = URI.create(trimTrailingSlash(selected.provider().baseUrl().toString())
+                + Protocols.path(Protocols.fromUpstream(selected.providerModel().protocol())));
+        WebClient.RequestHeadersSpec<?> spec = webClient.post()
+                .uri(uri)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .headers(headers -> applyHeaders(headers, selected))
+                .bodyValue(body);
+
+        return spec.exchangeToFlux(response -> {
+            if (response.statusCode().is2xxSuccessful()) {
+                return response.bodyToFlux(DataBuffer.class);
+            }
+            return response.bodyToMono(String.class)
+                    .defaultIfEmpty("")
+                    .flatMapMany(errorBody -> {
+                        IrError error = readError(upstreamAdapter, errorBody);
+                        return Flux.error(new GatewayException(
+                                error, response.statusCode().value()));
+                    });
+        }).onErrorMap(
+                error -> !(error instanceof GatewayException),
+                error -> GatewayException.upstream("upstream stream failed"));
     }
 
     private void applyHeaders(HttpHeaders headers, SelectedRoute selected) {

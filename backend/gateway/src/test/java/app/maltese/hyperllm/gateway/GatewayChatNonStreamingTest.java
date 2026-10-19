@@ -66,13 +66,33 @@ class GatewayChatNonStreamingTest {
              "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
             """;
 
+    private static final String UPSTREAM_STREAM = """
+            data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"upstream-model","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+            data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"upstream-model","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}]}
+
+            data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"upstream-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+            data: [DONE]
+
+            """;
+
     static final DisposableServer UPSTREAM = HttpServer.create()
             .host("127.0.0.1")
             .port(0)
-            .handle((request, response) -> response
-                    .header(HttpHeaderNames.CONTENT_TYPE, "application/json")
-                    .sendString(Mono.just(UPSTREAM_RESPONSE))
-                    .then())
+            .handle((request, response) -> request.receive().asString()
+                    .flatMap(body -> {
+                        if (body.contains("\"stream\":true")) {
+                            return response
+                                    .header(HttpHeaderNames.CONTENT_TYPE, "text/event-stream")
+                                    .sendString(Mono.just(UPSTREAM_STREAM))
+                                    .then();
+                        }
+                        return response
+                                .header(HttpHeaderNames.CONTENT_TYPE, "application/json")
+                                .sendString(Mono.just(UPSTREAM_RESPONSE))
+                                .then();
+                    }))
             .bindNow();
 
     @Container
@@ -146,6 +166,23 @@ class GatewayChatNonStreamingTest {
                             .isEqualTo("hello");
                     assertThat(body.get("model").asString()).isEqualTo("test-model");
                 });
+    }
+
+    @Test
+    void streamsChatCompletion() {
+        client.post().uri("/v1/chat/completions")
+                .header("Authorization", "Bearer " + apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"model":"test-model","stream":true,"messages":[{"role":"user","content":"hi"}]}
+                        """)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+                .expectBody(String.class)
+                .value(body -> assertThat(body)
+                        .contains("hello")
+                        .contains("[DONE]"));
     }
 
     @Test
