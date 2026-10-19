@@ -75,11 +75,28 @@ class GatewayChatNonStreamingTest {
             UUID.fromString("00000000-0000-0000-0000-000000000102");
     private static final UUID PRICE_ID =
             UUID.fromString("00000000-0000-0000-0000-000000000103");
+    private static final UUID RESPONSES_DOWNSTREAM_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000104");
+    private static final UUID ANTHROPIC_DOWNSTREAM_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000105");
 
     private static final String UPSTREAM_RESPONSE = """
             {"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"upstream-model",
              "choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],
              "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
+            """;
+
+    private static final String UPSTREAM_RESPONSES = """
+            {"id":"resp_1","object":"response","created_at":1,"model":"upstream-model",
+             "status":"completed","output":[{"type":"message","id":"msg_1","status":"completed",
+             "role":"assistant","content":[{"type":"output_text","text":"hello","annotations":[]}]}],
+             "usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}
+            """;
+
+    private static final String UPSTREAM_ANTHROPIC = """
+            {"id":"msg_1","type":"message","role":"assistant","model":"upstream-model",
+             "content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn",
+             "stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":2}}
             """;
 
     private static final String UPSTREAM_STREAM = """
@@ -104,9 +121,15 @@ class GatewayChatNonStreamingTest {
                                     .sendString(Mono.just(UPSTREAM_STREAM))
                                     .then();
                         }
+                        String path = request.uri();
+                        String responseBody = path.endsWith("/v1/responses")
+                                ? UPSTREAM_RESPONSES
+                                : path.endsWith("/v1/messages")
+                                ? UPSTREAM_ANTHROPIC
+                                : UPSTREAM_RESPONSE;
                         return response
                                 .header(HttpHeaderNames.CONTENT_TYPE, "application/json")
-                                .sendString(Mono.just(UPSTREAM_RESPONSE))
+                                .sendString(Mono.just(responseBody))
                                 .then();
                     }))
             .bindNow();
@@ -249,6 +272,40 @@ class GatewayChatNonStreamingTest {
     }
 
     @Test
+    void routesEveryInboundProtocolToEveryUpstreamProtocol() {
+        for (String inbound : List.of("chat", "responses", "messages")) {
+            for (String model : List.of(
+                    "test-model", "model-responses", "model-anthropic")) {
+                String path = switch (inbound) {
+                    case "chat" -> "/v1/chat/completions";
+                    case "responses" -> "/v1/responses";
+                    default -> "/v1/messages";
+                };
+                String body = switch (inbound) {
+                    case "chat" -> """
+                            {"model":"%s","messages":[{"role":"user","content":"hi"}]}
+                            """.formatted(model);
+                    case "responses" -> """
+                            {"model":"%s","input":"hi"}
+                            """.formatted(model);
+                    default -> """
+                            {"model":"%s","max_tokens":16,
+                             "messages":[{"role":"user","content":"hi"}]}
+                            """.formatted(model);
+                };
+                client.post().uri(path)
+                        .header("Authorization", "Bearer " + apiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(body)
+                        .exchange()
+                        .expectStatus().isOk()
+                        .expectBody(String.class)
+                        .value(response -> assertThat(response).contains("hello"));
+            }
+        }
+    }
+
+    @Test
     void rejectsMissingApiKey() {
         client.post().uri("/v1/chat/completions")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -261,6 +318,14 @@ class GatewayChatNonStreamingTest {
                 .value(body -> assertThat(body.get("error")).isNotNull());
     }
 
+    private static PriceVersion price(UUID downstreamId, Instant now, CurrencyCode usd) {
+        return new PriceVersion(
+                PRICE_ID, PriceScope.DOWNSTREAM, downstreamId, null, usd,
+                Money.of("1", "USD"), Money.of("2", "USD"),
+                Money.of("0.1", "USD"), Money.of("0.2", "USD"),
+                now, now);
+    }
+
     @TestConfiguration
     static class SnapshotFixture {
 
@@ -268,35 +333,59 @@ class GatewayChatNonStreamingTest {
         @Primary
         SnapshotSource snapshotSource() {
             UUID providerId = UUID.randomUUID();
-            UUID providerModelId = UUID.randomUUID();
+            UUID chatModelId = UUID.randomUUID();
+            UUID responsesModelId = UUID.randomUUID();
+            UUID anthropicModelId = UUID.randomUUID();
+            UUID chatRouteId = UUID.randomUUID();
+            UUID responsesRouteId = UUID.randomUUID();
+            UUID anthropicRouteId = UUID.randomUUID();
             UUID groupId = GROUP_ID;
-            UUID downstreamId = DOWNSTREAM_ID;
-            UUID routeId = UUID.randomUUID();
             Instant now = Instant.now();
             CurrencyCode usd = CurrencyCode.of("USD");
-            PriceVersion price = new PriceVersion(
-                    PRICE_ID, PriceScope.DOWNSTREAM, downstreamId, null, usd,
-                    Money.of("1", "USD"), Money.of("2", "USD"),
-                    Money.of("0.1", "USD"), Money.of("0.2", "USD"),
-                    now, now);
+            PriceVersion chatPrice = price(DOWNSTREAM_ID, now, usd);
+            PriceVersion responsesPrice = price(RESPONSES_DOWNSTREAM_ID, now, usd);
+            PriceVersion anthropicPrice = price(ANTHROPIC_DOWNSTREAM_ID, now, usd);
             GatewaySnapshot snapshot = new GatewaySnapshot(
                     List.of(new GatewaySnapshot.ProviderView(
                             providerId, "mock",
                             URI.create("http://127.0.0.1:" + UPSTREAM.port()),
                             null, CatalogStatus.ACTIVE)),
-                    List.of(new GatewaySnapshot.ProviderModelView(
-                            providerModelId, providerId, "upstream-model",
-                            UpstreamProtocol.OPENAI_CHAT,
-                            ModelCapabilities.empty(), CatalogStatus.ACTIVE)),
+                    List.of(
+                            new GatewaySnapshot.ProviderModelView(
+                                    chatModelId, providerId, "upstream-model",
+                                    UpstreamProtocol.OPENAI_CHAT,
+                                    ModelCapabilities.empty(), CatalogStatus.ACTIVE),
+                            new GatewaySnapshot.ProviderModelView(
+                                    responsesModelId, providerId, "upstream-model",
+                                    UpstreamProtocol.OPENAI_RESPONSES,
+                                    ModelCapabilities.empty(), CatalogStatus.ACTIVE),
+                            new GatewaySnapshot.ProviderModelView(
+                                    anthropicModelId, providerId, "upstream-model",
+                                    UpstreamProtocol.ANTHROPIC_MESSAGES,
+                                    ModelCapabilities.empty(), CatalogStatus.ACTIVE)),
                     List.of(new GatewaySnapshot.ModelGroupView(
                             groupId, "smart", RoutingStrategy.PRIORITY_WEIGHTED,
                             CatalogStatus.ACTIVE)),
-                    List.of(new GatewaySnapshot.DownstreamModelView(
-                            downstreamId, groupId, "test-model", "Test Model",
-                            ModelCapabilities.empty(), CatalogStatus.ACTIVE, price)),
-                    List.of(new GatewaySnapshot.RouteView(
-                            routeId, downstreamId, providerModelId, 0, 100, null,
-                            CatalogStatus.ACTIVE)));
+                    List.of(
+                            new GatewaySnapshot.DownstreamModelView(
+                                    DOWNSTREAM_ID, groupId, "test-model", "Test Model",
+                                    ModelCapabilities.empty(), CatalogStatus.ACTIVE, chatPrice),
+                            new GatewaySnapshot.DownstreamModelView(
+                                    RESPONSES_DOWNSTREAM_ID, groupId, "model-responses", "Responses",
+                                    ModelCapabilities.empty(), CatalogStatus.ACTIVE, responsesPrice),
+                            new GatewaySnapshot.DownstreamModelView(
+                                    ANTHROPIC_DOWNSTREAM_ID, groupId, "model-anthropic", "Anthropic",
+                                    ModelCapabilities.empty(), CatalogStatus.ACTIVE, anthropicPrice)),
+                    List.of(
+                            new GatewaySnapshot.RouteView(
+                                    chatRouteId, DOWNSTREAM_ID, chatModelId, 0, 100, null,
+                                    CatalogStatus.ACTIVE),
+                            new GatewaySnapshot.RouteView(
+                                    responsesRouteId, RESPONSES_DOWNSTREAM_ID, responsesModelId,
+                                    0, 100, null, CatalogStatus.ACTIVE),
+                            new GatewaySnapshot.RouteView(
+                                    anthropicRouteId, ANTHROPIC_DOWNSTREAM_ID, anthropicModelId,
+                                    0, 100, null, CatalogStatus.ACTIVE)));
             return () -> snapshot;
         }
     }
