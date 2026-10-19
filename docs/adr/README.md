@@ -22,10 +22,11 @@
 | [0007](0007-redis-keys-lua-rate-limits.md) | Redis key、Lua 原子操作与限流 | Accepted | 2026-10-14 |
 | [0008](0008-kafka-topics-event-schema.md) | Kafka topic、事件 envelope 与版本兼容 | Accepted | 2026-10-14 |
 | [0009](0009-ledger-debezium-boundary.md) | 单一账本表与 Debezium 边界 | Accepted | 2026-10-14 |
-| [0010](0010-config-snapshot-atomic-switch.md) | 配置快照、版本与原子切换 | Accepted | 2026-10-14 |
+| [0010](0010-config-snapshot-atomic-switch.md) | 配置快照、版本与原子切换 | Superseded | 2026-10-14 |
 | [0011](0011-single-ledger-table-indexes.md) | 早期单一账本表与索引 | Accepted | 2026-10-14 |
 | [0012](0012-redis-aof-recovery-hold-rebuild.md) | Redis AOF、恢复与 hold 处理 | Accepted | 2026-10-14 |
 | [0013](0013-domain-model-and-jooq-persistence.md) | Domain 模型与 jOOQ 持久化边界 | Accepted | 2026-10-14 |
+| [0014](0014-gateway-runtime-startup-snapshot.md) | Gateway v1 运行时、启动快照与交付切片 | Accepted | 2026-10-14 |
 
 ## 模板
 

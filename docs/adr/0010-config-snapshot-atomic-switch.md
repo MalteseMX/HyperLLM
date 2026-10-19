@@ -1,6 +1,7 @@
 # 0010. 配置快照、版本与原子切换
 
-- Status: Accepted
+- Status: Superseded
+- Superseded by: 0014
 - Date: 2026-10-14
 
 ## Context
