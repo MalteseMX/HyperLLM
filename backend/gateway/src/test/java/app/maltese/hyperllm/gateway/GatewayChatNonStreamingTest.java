@@ -1,9 +1,13 @@
 package app.maltese.hyperllm.gateway;
 
 import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
+import app.maltese.hyperllm.common.redis.RedisKeys;
 import app.maltese.hyperllm.domain.apikey.ApiKeyRepository;
 import app.maltese.hyperllm.domain.apikey.NewApiKey;
+import app.maltese.hyperllm.domain.billing.LedgerRepository;
 import app.maltese.hyperllm.domain.billing.NewWallet;
+import app.maltese.hyperllm.domain.billing.UsageSource;
+import app.maltese.hyperllm.domain.billing.Wallet;
 import app.maltese.hyperllm.domain.billing.PriceScope;
 import app.maltese.hyperllm.domain.billing.PriceVersion;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
@@ -34,6 +38,8 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -49,6 +55,9 @@ import reactor.netty.http.server.HttpServer;
 import tools.jackson.databind.JsonNode;
 
 import java.net.URI;
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -59,6 +68,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(GatewayChatNonStreamingTest.SnapshotFixture.class)
 @Testcontainers
 class GatewayChatNonStreamingTest {
+
+    private static final UUID GROUP_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000101");
+    private static final UUID DOWNSTREAM_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000102");
+    private static final UUID PRICE_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000103");
 
     private static final String UPSTREAM_RESPONSE = """
             {"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"upstream-model",
@@ -123,11 +139,18 @@ class GatewayChatNonStreamingTest {
     private WalletRepository wallets;
     @Autowired
     private ApiKeyRepository apiKeys;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private ReactiveStringRedisTemplate redis;
+    @Autowired
+    private LedgerRepository ledger;
     @LocalServerPort
     private int port;
 
     private WebTestClient client;
     private String apiKey;
+    private Wallet wallet;
 
     @BeforeEach
     void setUp() {
@@ -137,7 +160,12 @@ class GatewayChatNonStreamingTest {
         String suffix = UUID.randomUUID().toString();
         UUID workspaceId = workspaces.insert(new NewWorkspace("Acme", "acme-" + suffix)).id();
         projects.insert(new NewProject(workspaceId, "Default", "project-" + suffix));
-        wallets.insert(new NewWallet(workspaceId, CurrencyCode.of("USD")));
+        wallet = wallets.insert(new NewWallet(workspaceId, CurrencyCode.of("USD")));
+        seedCatalog();
+        redis.opsForValue().set(
+                RedisKeys.of("local").walletAvailable(workspaceId),
+                "100000000000000",
+                Duration.ofHours(1)).block();
         var generated = ApiKeyGenerator.generate();
         apiKey = generated.plaintext();
         apiKeys.insert(new NewApiKey(
@@ -148,6 +176,31 @@ class GatewayChatNonStreamingTest {
                 generated.prefix(),
                 generated.hash(),
                 null));
+    }
+
+    private void seedCatalog() {
+        Instant now = Instant.now();
+        jdbc.update("""
+                insert into model_group (id, name, routing_strategy, status)
+                values (?, 'smart', 'priority_weighted', 'active')
+                on conflict (id) do nothing
+                """, GROUP_ID);
+        jdbc.update("""
+                insert into downstream_model (id, model_group_id, name, display_name, status)
+                values (?, ?, 'test-model', 'Test Model', 'active')
+                on conflict (id) do nothing
+                """, DOWNSTREAM_ID, GROUP_ID);
+        jdbc.update("""
+                insert into price_version
+                    (id, scope, downstream_model_id, currency,
+                     input_per_million, output_per_million,
+                     cache_read_per_million, cache_write_per_million, effective_at)
+                values (?, 'downstream', ?, 'USD', ?, ?, ?, ?, ?)
+                on conflict (id) do nothing
+                """, PRICE_ID, DOWNSTREAM_ID,
+                new BigDecimal("1"), new BigDecimal("2"),
+                new BigDecimal("0.1"), new BigDecimal("0.2"),
+                Timestamp.from(now));
     }
 
     @Test
@@ -166,6 +219,11 @@ class GatewayChatNonStreamingTest {
                             .isEqualTo("hello");
                     assertThat(body.get("model").asString()).isEqualTo("test-model");
                 });
+        assertThat(ledger.findByWalletAfterSeq(wallet.id(), 0, 10))
+                .anySatisfy(entry -> {
+                    assertThat(entry.usageSource()).isEqualTo(UsageSource.UPSTREAM);
+                    assertThat(entry.usage().inputTokens()).isEqualTo(10);
+                });
     }
 
     @Test
@@ -183,6 +241,11 @@ class GatewayChatNonStreamingTest {
                 .value(body -> assertThat(body)
                         .contains("hello")
                         .contains("[DONE]"));
+        assertThat(ledger.findByWalletAfterSeq(wallet.id(), 0, 10))
+                .anySatisfy(entry -> {
+                    assertThat(entry.usageSource()).isEqualTo(UsageSource.ESTIMATED);
+                    assertThat(entry.usage().outputTokens()).isEqualTo(1000);
+                });
     }
 
     @Test
@@ -206,13 +269,13 @@ class GatewayChatNonStreamingTest {
         SnapshotSource snapshotSource() {
             UUID providerId = UUID.randomUUID();
             UUID providerModelId = UUID.randomUUID();
-            UUID groupId = UUID.randomUUID();
-            UUID downstreamId = UUID.randomUUID();
+            UUID groupId = GROUP_ID;
+            UUID downstreamId = DOWNSTREAM_ID;
             UUID routeId = UUID.randomUUID();
             Instant now = Instant.now();
             CurrencyCode usd = CurrencyCode.of("USD");
             PriceVersion price = new PriceVersion(
-                    UUID.randomUUID(), PriceScope.DOWNSTREAM, downstreamId, null, usd,
+                    PRICE_ID, PriceScope.DOWNSTREAM, downstreamId, null, usd,
                     Money.of("1", "USD"), Money.of("2", "USD"),
                     Money.of("0.1", "USD"), Money.of("0.2", "USD"),
                     now, now);

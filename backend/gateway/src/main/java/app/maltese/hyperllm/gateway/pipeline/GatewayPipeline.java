@@ -1,6 +1,8 @@
 package app.maltese.hyperllm.gateway.pipeline;
 
 import app.maltese.hyperllm.gateway.auth.ApiKeyAuthenticator;
+import app.maltese.hyperllm.gateway.auth.ApiKeyPrincipal;
+import app.maltese.hyperllm.gateway.billing.BillingService;
 import app.maltese.hyperllm.gateway.error.GatewayException;
 import app.maltese.hyperllm.gateway.routing.RouteSelector;
 import app.maltese.hyperllm.gateway.routing.SelectedRoute;
@@ -16,6 +18,7 @@ import app.maltese.hyperllm.protocol.ir.IrErrorType;
 import app.maltese.hyperllm.protocol.ir.IrRequest;
 import app.maltese.hyperllm.protocol.ir.IrResponse;
 import app.maltese.hyperllm.protocol.ir.IrStreamEvent;
+import app.maltese.hyperllm.protocol.ir.IrUsage;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.mapping.ResponseNormalizer;
 import app.maltese.hyperllm.protocol.sse.SseDecoder;
@@ -35,6 +38,10 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
 @Service
 public class GatewayPipeline {
 
@@ -43,19 +50,22 @@ public class GatewayPipeline {
     private final RouteSelector routes;
     private final ProtocolAdapterRegistry adapters;
     private final UpstreamClient upstream;
+    private final BillingService billing;
 
     public GatewayPipeline(
             ApiKeyAuthenticator authenticator,
             GatewaySnapshotStore snapshots,
             RouteSelector routes,
             ProtocolAdapterRegistry adapters,
-            UpstreamClient upstream
+            UpstreamClient upstream,
+            BillingService billing
     ) {
         this.authenticator = authenticator;
         this.snapshots = snapshots;
         this.routes = routes;
         this.adapters = adapters;
         this.upstream = upstream;
+        this.billing = billing;
     }
 
     public Mono<ResponseEntity<Flux<DataBuffer>>> handle(
@@ -65,55 +75,96 @@ public class GatewayPipeline {
     ) {
         ProtocolAdapter inbound = adapters.get(inboundProtocol);
         return authenticator.authenticate(exchange)
-                .flatMap(principal -> parse(body, inbound))
-                .flatMap(request -> request.stream()
-                        ? stream(inboundProtocol, inbound, request)
-                        : nonStreaming(inbound, request));
+                .flatMap(principal -> parse(body, inbound)
+                        .flatMap(request -> {
+                            SelectedRoute selected = routes.select(
+                                    snapshots.current(), request.model());
+                            UUID requestId = UUID.randomUUID();
+                            return billing.reserve(
+                                            principal, requestId, body, selected.price())
+                                    .flatMap(hold -> request.stream()
+                                            ? stream(inbound, request, principal,
+                                                    selected, requestId, hold, body)
+                                            : nonStreaming(inbound, request, principal,
+                                                    selected, requestId, hold, body));
+                        }));
     }
 
     private Mono<ResponseEntity<Flux<DataBuffer>>> nonStreaming(
             ProtocolAdapter inbound,
-            IrRequest request
+            IrRequest request,
+            ApiKeyPrincipal principal,
+            SelectedRoute selected,
+            UUID requestId,
+            BillingService.Hold hold,
+            String body
     ) {
-        SelectedRoute selected = routes.select(snapshots.current(), request.model());
         ProtocolAdapter upstreamAdapter = adapters.get(
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
                         selected.providerModel().protocol()));
         return upstream.request(selected, request, upstreamAdapter)
-                .map(wire -> {
+                .onErrorResume(error -> billing.release(principal, requestId)
+                        .then(Mono.error(error)))
+                .flatMap(wire -> {
                     IrResponse response = upstreamAdapter.readResponse(wire);
                     IrResponse normalized = ResponseNormalizer.normalize(
                             response, request, request.model());
                     byte[] bytes = JsonSupport.write(inbound.writeResponse(normalized))
-                            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                    return ResponseEntity.ok()
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .body(Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(bytes)));
+                            .getBytes(StandardCharsets.UTF_8);
+                    return billing.settle(
+                                    principal,
+                                    requestId,
+                                    selected.price(),
+                                    response.usage(),
+                                    body,
+                                    hold.amount())
+                            .thenReturn(ResponseEntity.ok()
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .body(Flux.just(DefaultDataBufferFactory.sharedInstance
+                                            .wrap(bytes))));
                 });
     }
 
     private Mono<ResponseEntity<Flux<DataBuffer>>> stream(
-            Protocol inboundProtocol,
             ProtocolAdapter inbound,
-            IrRequest request
+            IrRequest request,
+            ApiKeyPrincipal principal,
+            SelectedRoute selected,
+            UUID requestId,
+            BillingService.Hold hold,
+            String body
     ) {
-        SelectedRoute selected = routes.select(snapshots.current(), request.model());
         ProtocolAdapter upstreamAdapter = adapters.get(
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
                         selected.providerModel().protocol()));
-        Flux<DataBuffer> body = upstream.stream(selected, request, upstreamAdapter);
+        AtomicReference<IrUsage> usage = new AtomicReference<>();
+        Flux<DataBuffer> bodyStream = upstream.stream(selected, request, upstreamAdapter);
+
+        Flux<DataBuffer> encoded = encodeStream(
+                bodyStream, upstreamAdapter, inbound, request, usage)
+                .concatWith(Flux.defer(() -> billing.settle(
+                                principal,
+                                requestId,
+                                selected.price(),
+                                usage.get(),
+                                body,
+                                hold.amount())
+                        .thenMany(Flux.empty())))
+                .doOnCancel(() -> billing.release(principal, requestId).subscribe());
+
         return Mono.just(ResponseEntity.ok()
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .header(HttpHeaders.CACHE_CONTROL, "no-cache")
                 .header("X-Accel-Buffering", "no")
-                .body(encodeStream(body, upstreamAdapter, inbound, request)));
+                .body(encoded));
     }
 
     private Flux<DataBuffer> encodeStream(
             Flux<DataBuffer> upstreamBody,
             ProtocolAdapter upstreamAdapter,
             ProtocolAdapter inbound,
-            IrRequest request
+            IrRequest request,
+            AtomicReference<IrUsage> usage
     ) {
         return Flux.defer(() -> {
             SseDecoder decoder = new SseDecoder();
@@ -130,6 +181,11 @@ public class GatewayPipeline {
                     })
                     .concatWith(Flux.defer(() -> Flux.fromIterable(decoder.finish())))
                     .concatMapIterable(reader::read)
+                    .doOnNext(event -> {
+                        if (event instanceof IrStreamEvent.UsageEvent usageEvent) {
+                            usage.set(usageEvent.usage());
+                        }
+                    })
                     .concatMapIterable(writer::write)
                     .map(event -> encode(event, buffers))
                     .onErrorResume(error -> {

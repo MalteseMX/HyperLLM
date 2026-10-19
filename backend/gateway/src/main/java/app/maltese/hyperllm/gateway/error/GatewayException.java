@@ -52,6 +52,12 @@ public class GatewayException extends RuntimeException {
         return of(IrErrorType.INTERNAL, message);
     }
 
+    public static GatewayException insufficientBalance(String message) {
+        return new GatewayException(
+                new IrError(IrErrorType.PERMISSION, "insufficient_balance", message, false, null),
+                402);
+    }
+
     public static int status(IrErrorType type) {
         return switch (type) {
             case INVALID_REQUEST -> 400;
