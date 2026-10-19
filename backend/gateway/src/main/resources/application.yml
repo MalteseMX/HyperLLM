@@ -1,0 +1,28 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: hyperllm-gateway
+  datasource:
+    url: ${HYPERLLM_JDBC_URL:jdbc:postgresql://localhost:5432/hyperllm}
+    username: ${HYPERLLM_DB_USER:hyperllm}
+    password: ${HYPERLLM_DB_PASSWORD:hyperllm}
+  codec:
+    max-in-memory-size: 2MB
+  data:
+    redis:
+      host: ${HYPERLLM_REDIS_HOST:localhost}
+      port: ${HYPERLLM_REDIS_PORT:6379}
+
+hyperllm:
+  redis:
+    env: ${HYPERLLM_REDIS_ENV:local}
+  system-admission-limit: ${HYPERLLM_SYSTEM_ADMISSION_LIMIT:0}
+  estimate:
+    chars-per-token: ${HYPERLLM_ESTIMATE_CHARS_PER_TOKEN:4}
+    cache-hit-rate: ${HYPERLLM_ESTIMATE_CACHE_HIT_RATE:0.95}
+    output-tokens: ${HYPERLLM_ESTIMATE_OUTPUT_TOKENS:1000}
+  credentials:
+    key: ${HYPERLLM_CREDENTIAL_KEY:}
+    key-version: ${HYPERLLM_CREDENTIAL_KEY_VERSION:v1}
