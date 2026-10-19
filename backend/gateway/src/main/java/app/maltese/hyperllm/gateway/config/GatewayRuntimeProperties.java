@@ -13,6 +13,8 @@ public class GatewayRuntimeProperties {
     private Duration holdTtl = Duration.ofHours(1);
     private Duration availableTtl = Duration.ofMinutes(10);
     private Duration authCacheTtl = Duration.ofMinutes(5);
+    private Duration requestTimeout = Duration.ofSeconds(180);
+    private int maxUpstreamAttempts = 3;
 
     public String getRedisEnv() {
         return redisEnv;
@@ -52,5 +54,21 @@ public class GatewayRuntimeProperties {
 
     public void setAuthCacheTtl(Duration authCacheTtl) {
         this.authCacheTtl = authCacheTtl;
+    }
+
+    public Duration getRequestTimeout() {
+        return requestTimeout;
+    }
+
+    public void setRequestTimeout(Duration requestTimeout) {
+        this.requestTimeout = requestTimeout;
+    }
+
+    public int getMaxUpstreamAttempts() {
+        return maxUpstreamAttempts;
+    }
+
+    public void setMaxUpstreamAttempts(int maxUpstreamAttempts) {
+        this.maxUpstreamAttempts = maxUpstreamAttempts;
     }
 }

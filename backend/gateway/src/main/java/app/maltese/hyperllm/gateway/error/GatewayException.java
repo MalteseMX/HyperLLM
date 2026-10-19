@@ -45,7 +45,9 @@ public class GatewayException extends RuntimeException {
     }
 
     public static GatewayException upstream(String message) {
-        return of(IrErrorType.UPSTREAM_ERROR, message);
+        return new GatewayException(
+                new IrError(IrErrorType.UPSTREAM_ERROR, null, message, true, null),
+                502);
     }
 
     public static GatewayException internal(String message) {

@@ -3,7 +3,9 @@ package app.maltese.hyperllm.gateway.pipeline;
 import app.maltese.hyperllm.gateway.auth.ApiKeyAuthenticator;
 import app.maltese.hyperllm.gateway.auth.ApiKeyPrincipal;
 import app.maltese.hyperllm.gateway.billing.BillingService;
+import app.maltese.hyperllm.gateway.config.GatewayRuntimeProperties;
 import app.maltese.hyperllm.gateway.error.GatewayException;
+import app.maltese.hyperllm.gateway.routing.RequestFeatures;
 import app.maltese.hyperllm.gateway.routing.RouteSelector;
 import app.maltese.hyperllm.gateway.routing.SelectedRoute;
 import app.maltese.hyperllm.gateway.snapshot.GatewaySnapshotStore;
@@ -39,6 +41,8 @@ import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -51,6 +55,7 @@ public class GatewayPipeline {
     private final ProtocolAdapterRegistry adapters;
     private final UpstreamClient upstream;
     private final BillingService billing;
+    private final GatewayRuntimeProperties runtime;
 
     public GatewayPipeline(
             ApiKeyAuthenticator authenticator,
@@ -58,7 +63,8 @@ public class GatewayPipeline {
             RouteSelector routes,
             ProtocolAdapterRegistry adapters,
             UpstreamClient upstream,
-            BillingService billing
+            BillingService billing,
+            GatewayRuntimeProperties runtime
     ) {
         this.authenticator = authenticator;
         this.snapshots = snapshots;
@@ -66,6 +72,7 @@ public class GatewayPipeline {
         this.adapters = adapters;
         this.upstream = upstream;
         this.billing = billing;
+        this.runtime = runtime;
     }
 
     public Mono<ResponseEntity<Flux<DataBuffer>>> handle(
@@ -77,8 +84,9 @@ public class GatewayPipeline {
         return authenticator.authenticate(exchange)
                 .flatMap(principal -> parse(body, inbound)
                         .flatMap(request -> {
+                            RequestFeatures features = RequestFeatures.from(request);
                             SelectedRoute selected = routes.select(
-                                    snapshots.current(), request.model());
+                                    snapshots.current(), request.model(), features, Set.of());
                             UUID requestId = UUID.randomUUID();
                             return billing.reserve(
                                             principal, requestId, body, selected.price())
@@ -86,7 +94,8 @@ public class GatewayPipeline {
                                             ? stream(inbound, request, principal,
                                                     selected, requestId, hold, body)
                                             : nonStreaming(inbound, request, principal,
-                                                    selected, requestId, hold, body));
+                                                    selected, requestId, hold, body,
+                                                    features, Set.of(), 1));
                         }));
     }
 
@@ -97,20 +106,23 @@ public class GatewayPipeline {
             SelectedRoute selected,
             UUID requestId,
             BillingService.Hold hold,
-            String body
+            String body,
+            RequestFeatures features,
+            Set<UUID> excluded,
+            int attempt
     ) {
         ProtocolAdapter upstreamAdapter = adapters.get(
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
                         selected.providerModel().protocol()));
         return upstream.request(selected, request, upstreamAdapter)
-                .onErrorResume(error -> billing.release(principal, requestId)
-                        .then(Mono.error(error)))
+                .timeout(runtime.getRequestTimeout())
                 .flatMap(wire -> {
                     IrResponse response = upstreamAdapter.readResponse(wire);
                     IrResponse normalized = ResponseNormalizer.normalize(
                             response, request, request.model());
                     byte[] bytes = JsonSupport.write(inbound.writeResponse(normalized))
                             .getBytes(StandardCharsets.UTF_8);
+                    DataBuffer encoded = DefaultDataBufferFactory.sharedInstance.wrap(bytes);
                     return billing.settle(
                                     principal,
                                     requestId,
@@ -118,11 +130,52 @@ public class GatewayPipeline {
                                     response.usage(),
                                     body,
                                     hold.amount())
+                            .then(Mono.fromRunnable(() -> {
+                                routes.success(selected);
+                                routes.release(selected);
+                            }))
                             .thenReturn(ResponseEntity.ok()
                                     .contentType(MediaType.APPLICATION_JSON)
-                                    .body(Flux.just(DefaultDataBufferFactory.sharedInstance
-                                            .wrap(bytes))));
-                });
+                                    .body(Flux.just(encoded)));
+                })
+                .onErrorResume(error -> retryOrFail(
+                        error, inbound, request, principal, selected, requestId,
+                        hold, body, features, excluded, attempt));
+    }
+
+    private Mono<ResponseEntity<Flux<DataBuffer>>> retryOrFail(
+            Throwable error,
+            ProtocolAdapter inbound,
+            IrRequest request,
+            ApiKeyPrincipal principal,
+            SelectedRoute selected,
+            UUID requestId,
+            BillingService.Hold hold,
+            String body,
+            RequestFeatures features,
+            Set<UUID> excluded,
+            int attempt
+    ) {
+        routes.failure(selected);
+        routes.release(selected);
+
+        boolean retryable = error instanceof GatewayException gateway
+                && gateway.error().retryable();
+        if (retryable && attempt < runtime.getMaxUpstreamAttempts()) {
+            Set<UUID> nextExcluded = new HashSet<>(excluded);
+            nextExcluded.add(selected.route().id());
+            try {
+                SelectedRoute next = routes.select(
+                        snapshots.current(), request.model(), features, nextExcluded);
+                return nonStreaming(
+                        inbound, request, principal, next, requestId, hold,
+                        body, features, nextExcluded, attempt + 1);
+            } catch (GatewayException ignored) {
+                // fall through to the final error
+            }
+        }
+        return billing.release(principal, requestId)
+                .then(Mono.error(error));
     }
 
     private Mono<ResponseEntity<Flux<DataBuffer>>> stream(
@@ -138,7 +191,8 @@ public class GatewayPipeline {
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
                         selected.providerModel().protocol()));
         AtomicReference<IrUsage> usage = new AtomicReference<>();
-        Flux<DataBuffer> bodyStream = upstream.stream(selected, request, upstreamAdapter);
+        Flux<DataBuffer> bodyStream = upstream.stream(selected, request, upstreamAdapter)
+                .timeout(runtime.getRequestTimeout());
 
         Flux<DataBuffer> encoded = encodeStream(
                 bodyStream, upstreamAdapter, inbound, request, usage)
@@ -150,6 +204,9 @@ public class GatewayPipeline {
                                 body,
                                 hold.amount())
                         .thenMany(Flux.empty())))
+                .doOnComplete(() -> routes.success(selected))
+                .doOnError(ignored -> routes.failure(selected))
+                .doFinally(ignored -> routes.release(selected))
                 .doOnCancel(() -> billing.release(principal, requestId).subscribe());
 
         return Mono.just(ResponseEntity.ok()
