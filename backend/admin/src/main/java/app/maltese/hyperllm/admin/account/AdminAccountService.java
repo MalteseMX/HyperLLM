@@ -1,6 +1,7 @@
 package app.maltese.hyperllm.admin.account;
 
 import app.maltese.hyperllm.admin.audit.AuditService;
+import app.maltese.hyperllm.admin.auth.AdminAuthService;
 import app.maltese.hyperllm.domain.shared.JsonObject;
 import app.maltese.hyperllm.domain.shared.WireEnums;
 import app.maltese.hyperllm.admin.security.AdminPrincipal;
@@ -23,10 +24,16 @@ public class AdminAccountService {
 
     private final AdminAccountRepository adminAccounts;
     private final AuditService audit;
+    private final AdminAuthService auth;
 
-    public AdminAccountService(AdminAccountRepository adminAccounts, AuditService audit) {
+    public AdminAccountService(
+            AdminAccountRepository adminAccounts,
+            AuditService audit,
+            AdminAuthService auth
+    ) {
         this.adminAccounts = adminAccounts;
         this.audit = audit;
+        this.auth = auth;
     }
 
     public PageResult<AccountDtos.AdminAccountResponse> list(PageRequest page) {
@@ -52,6 +59,9 @@ public class AdminAccountService {
                 : request.role().trim();
         AdminAccount account = adminAccounts.insert(
                 new NewAdminAccount(request.email(), request.displayName(), role));
+        if (request.password() != null && !request.password().isBlank()) {
+            auth.createCredential(account.id(), request.password());
+        }
         audit.record(
                 actor,
                 null,

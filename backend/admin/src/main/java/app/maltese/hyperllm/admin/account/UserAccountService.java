@@ -1,6 +1,7 @@
 package app.maltese.hyperllm.admin.account;
 
 import app.maltese.hyperllm.admin.audit.AuditService;
+import app.maltese.hyperllm.admin.auth.UserCredentialWriter;
 import app.maltese.hyperllm.domain.shared.WireEnums;
 import app.maltese.hyperllm.admin.security.AdminPrincipal;
 import app.maltese.hyperllm.admin.error.ApiException;
@@ -23,10 +24,16 @@ public class UserAccountService {
 
     private final UserAccountRepository userAccounts;
     private final AuditService audit;
+    private final UserCredentialWriter credentials;
 
-    public UserAccountService(UserAccountRepository userAccounts, AuditService audit) {
+    public UserAccountService(
+            UserAccountRepository userAccounts,
+            AuditService audit,
+            UserCredentialWriter credentials
+    ) {
         this.userAccounts = userAccounts;
         this.audit = audit;
+        this.credentials = credentials;
     }
 
     public PageResult<AccountDtos.UserAccountResponse> list(PageRequest page) {
@@ -49,6 +56,9 @@ public class UserAccountService {
     ) {
         UserAccount account = userAccounts.insert(
                 new NewUserAccount(request.email(), request.displayName()));
+        if (request.password() != null && !request.password().isBlank()) {
+            credentials.create(account.id(), request.password());
+        }
         audit.record(
                 actor,
                 null,

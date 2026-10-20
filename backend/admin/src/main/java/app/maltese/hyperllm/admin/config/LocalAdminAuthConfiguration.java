@@ -20,6 +20,8 @@ public class LocalAdminAuthConfiguration implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new AdminAuthInterceptor(adminAccounts))
-                .addPathPatterns("/v1/admin/**");
+                .addPathPatterns("/v1/admin/**")
+                .excludePathPatterns("/v1/admin/auth/**")
+                .order(0);
     }
 }

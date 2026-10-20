@@ -26,7 +26,8 @@ public final class AccountDtos {
     public record CreateAdminAccountRequest(
             @NotBlank @Email @Size(max = 320) String email,
             @Size(max = 120) String displayName,
-            @Size(max = 40) String role
+            @Size(max = 40) String role,
+            @Size(min = 12, max = 512) String password
     ) {
     }
 
@@ -50,7 +51,8 @@ public final class AccountDtos {
 
     public record CreateUserAccountRequest(
             @NotBlank @Email @Size(max = 320) String email,
-            @Size(max = 120) String displayName
+            @Size(max = 120) String displayName,
+            @Size(min = 12, max = 512) String password
     ) {
     }
 
