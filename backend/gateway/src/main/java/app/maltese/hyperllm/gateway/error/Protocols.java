@@ -31,9 +31,9 @@ public final class Protocols {
 
     public static String path(Protocol protocol) {
         return switch (protocol) {
-            case OPENAI_CHAT -> "/v1/chat/completions";
-            case OPENAI_RESPONSES -> "/v1/responses";
-            case ANTHROPIC_MESSAGES -> "/v1/messages";
+            case OPENAI_CHAT -> "/chat/completions";
+            case OPENAI_RESPONSES -> "/responses";
+            case ANTHROPIC_MESSAGES -> "/messages";
         };
     }
 }

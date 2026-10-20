@@ -348,7 +348,7 @@ class GatewayChatNonStreamingTest {
             GatewaySnapshot snapshot = new GatewaySnapshot(
                     List.of(new GatewaySnapshot.ProviderView(
                             providerId, "mock",
-                            URI.create("http://127.0.0.1:" + UPSTREAM.port()),
+                            URI.create("http://127.0.0.1:" + UPSTREAM.port() + "/v1"),
                             null, CatalogStatus.ACTIVE)),
                     List.of(
                             new GatewaySnapshot.ProviderModelView(

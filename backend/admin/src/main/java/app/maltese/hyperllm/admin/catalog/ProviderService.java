@@ -269,7 +269,12 @@ public class ProviderService {
 
     private static URI parseUri(String value) {
         try {
-            return URI.create(value);
+            URI uri = URI.create(value);
+            String path = uri.getPath();
+            if (path == null || path.isEmpty() || "/".equals(path)) {
+                return URI.create(value.replaceAll("/+$", "") + "/v1");
+            }
+            return uri;
         } catch (IllegalArgumentException e) {
             throw new ApiException(ErrorCode.VALIDATION_FAILED, "Invalid baseUrl");
         }
