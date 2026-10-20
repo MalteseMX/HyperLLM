@@ -30,7 +30,7 @@ public class UserAuthInterceptor implements HandlerInterceptor {
     ) {
         String rawId = request.getHeader(UserPrincipal.HEADER);
         if (rawId == null || rawId.isBlank()) {
-            throw new ApiException(ErrorCode.UNAUTHENTICATED, "missing X-User-Id header");
+            return true;
         }
 
         UUID userId;

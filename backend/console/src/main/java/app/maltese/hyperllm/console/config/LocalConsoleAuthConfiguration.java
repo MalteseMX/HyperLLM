@@ -20,6 +20,8 @@ public class LocalConsoleAuthConfiguration implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new UserAuthInterceptor(users))
-                .addPathPatterns("/v1/console/**");
+                .addPathPatterns("/v1/console/**")
+                .excludePathPatterns("/v1/console/auth/**")
+                .order(0);
     }
 }
