@@ -4,6 +4,8 @@ import app.maltese.hyperllm.admin.security.AdminPrincipal;
 import app.maltese.hyperllm.admin.web.RequestIdFilter;
 import app.maltese.hyperllm.domain.account.AdminAccountRepository;
 import app.maltese.hyperllm.domain.account.NewAdminAccount;
+import app.maltese.hyperllm.domain.billing.LedgerRepository;
+import app.maltese.hyperllm.domain.billing.WalletRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,6 +62,10 @@ class AdminApiTest {
 
     @Autowired
     private AdminAccountRepository adminAccounts;
+    @Autowired
+    private WalletRepository wallets;
+    @Autowired
+    private LedgerRepository ledger;
 
     private MockMvc mvc;
     private UUID adminId;
@@ -154,6 +160,39 @@ class AdminApiTest {
                         .header(AdminPrincipal.HEADER, adminId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.hasCredential").value(true));
+    }
+
+    @Test
+    void recordsWalletAdjustmentWithoutChangingBalanceDirectly() throws Exception {
+        String userId = createUser("adjust-" + UUID.randomUUID() + "@example.com");
+        String workspaceId = createWorkspace(userId, "adjust-" + UUID.randomUUID());
+        mvc.perform(post("/v1/admin/workspaces/{id}/wallet", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(""" 
+                                {"currency":"USD"}
+                                """))
+                .andExpect(status().isCreated());
+        var wallet = wallets.findByWorkspaceId(UUID.fromString(workspaceId)).orElseThrow();
+
+        mvc.perform(post("/v1/admin/workspaces/{id}/wallet/adjustments", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"direction":"credit","amount":"12.50"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.direction").value("credit"))
+                .andExpect(jsonPath("$.data.amount").value("12.50000000"));
+
+        org.assertj.core.api.Assertions.assertThat(
+                        ledger.findByWalletAfterSeq(wallet.id(), 0, 10))
+                .anySatisfy(entry -> {
+                    org.assertj.core.api.Assertions.assertThat(entry.kind().wireValue())
+                            .isEqualTo("adjustment");
+                    org.assertj.core.api.Assertions.assertThat(entry.signedAmount())
+                            .isEqualByComparingTo("12.50000000");
+                });
     }
 
     @Test

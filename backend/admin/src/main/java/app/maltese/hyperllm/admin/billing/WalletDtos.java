@@ -29,6 +29,12 @@ public final class WalletDtos {
     ) {
     }
 
+    public record AdjustWalletRequest(
+            @NotBlank @Pattern(regexp = "credit|debit") String direction,
+            @NotBlank String amount
+    ) {
+    }
+
     public record UsageResponse(
             long inputTokens,
             long outputTokens,
@@ -44,6 +50,8 @@ public final class WalletDtos {
             UUID walletId,
             UUID workspaceId,
             UUID priceVersionId,
+            String kind,
+            String direction,
             UsageResponse usage,
             String usageSource,
             String heldAmount,

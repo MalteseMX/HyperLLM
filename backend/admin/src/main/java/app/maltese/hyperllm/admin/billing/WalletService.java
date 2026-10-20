@@ -6,12 +6,18 @@ import app.maltese.hyperllm.admin.security.AdminPrincipal;
 import app.maltese.hyperllm.admin.error.ApiException;
 import app.maltese.hyperllm.admin.error.ErrorCode;
 import app.maltese.hyperllm.common.pagination.PageRequest;
+import app.maltese.hyperllm.domain.billing.LedgerDirection;
 import app.maltese.hyperllm.domain.billing.LedgerEntry;
+import app.maltese.hyperllm.domain.billing.LedgerKind;
+import app.maltese.hyperllm.domain.billing.NewLedgerEntry;
 import app.maltese.hyperllm.domain.billing.LedgerRepository;
 import app.maltese.hyperllm.domain.billing.NewWallet;
 import app.maltese.hyperllm.domain.billing.Wallet;
 import app.maltese.hyperllm.domain.billing.WalletBalance;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
+import app.maltese.hyperllm.domain.shared.Money;
+import app.maltese.hyperllm.domain.shared.TokenUsage;
+import app.maltese.hyperllm.domain.billing.UsageSource;
 import app.maltese.hyperllm.domain.shared.CurrencyCode;
 import app.maltese.hyperllm.domain.tenancy.WorkspaceRepository;
 import org.springframework.stereotype.Service;
@@ -78,6 +84,53 @@ public class WalletService {
         return map(wallet, balance);
     }
 
+    @Transactional
+    public WalletDtos.LedgerEntryResponse adjust(
+            AdminPrincipal actor,
+            UUID workspaceId,
+            WalletDtos.AdjustWalletRequest request
+    ) {
+        Wallet wallet = wallets.findByWorkspaceId(workspaceId)
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "wallet not found"));
+        LedgerDirection direction = request.direction().equals("credit")
+                ? LedgerDirection.CREDIT
+                : LedgerDirection.DEBIT;
+        BigDecimal amount;
+        try {
+            amount = Money.normalizeNonNegativeAmount(new BigDecimal(request.amount()));
+        } catch (RuntimeException e) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "Invalid adjustment amount");
+        }
+        if (amount.signum() == 0) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "Adjustment amount must be positive");
+        }
+
+        LedgerEntry entry = ledger.append(new NewLedgerEntry(
+                UUID.randomUUID(),
+                wallet.id(),
+                workspaceId,
+                null,
+                LedgerKind.ADJUSTMENT,
+                direction,
+                TokenUsage.empty(),
+                UsageSource.ESTIMATED,
+                BigDecimal.ZERO,
+                amount));
+        audit.record(
+                actor,
+                workspaceId,
+                "adjust",
+                "ledger",
+                entry.id().toString(),
+                null,
+                JsonObject.of(Map.of(
+                        "id", entry.id().toString(),
+                        "walletId", entry.walletId().toString(),
+                        "direction", entry.direction().wireValue(),
+                        "amount", entry.amount().toPlainString())));
+        return map(entry);
+    }
+
     public WalletDtos.LedgerSliceResponse ledger(UUID workspaceId, Long afterSeq, Integer limit) {
         Wallet wallet = wallets.findByWorkspaceId(workspaceId)
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "wallet not found"));
@@ -118,6 +171,8 @@ public class WalletService {
                 entry.walletId(),
                 entry.workspaceId(),
                 entry.priceVersionId(),
+                entry.kind().wireValue(),
+                entry.direction().wireValue(),
                 new WalletDtos.UsageResponse(
                         entry.usage().inputTokens(),
                         entry.usage().outputTokens(),

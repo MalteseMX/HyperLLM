@@ -97,6 +97,8 @@ public class WalletService {
                 entry.walletId(),
                 entry.workspaceId(),
                 entry.priceVersionId(),
+                entry.kind().wireValue(),
+                entry.direction().wireValue(),
                 new WalletDtos.UsageResponse(
                         entry.usage().inputTokens(),
                         entry.usage().outputTokens(),

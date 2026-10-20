@@ -42,6 +42,15 @@ public class WalletController {
         return AdminResponses.created(wallet, "/v1/admin/workspaces/" + workspaceId + "/wallet");
     }
 
+    @PostMapping("/wallet/adjustments")
+    public ResponseEntity<ApiResponse<WalletDtos.LedgerEntryResponse>> adjust(
+            @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal principal,
+            @PathVariable UUID workspaceId,
+            @Valid @RequestBody WalletDtos.AdjustWalletRequest request
+    ) {
+        return AdminResponses.ok(service.adjust(principal, workspaceId, request));
+    }
+
     @GetMapping("/ledger")
     public ResponseEntity<ApiResponse<WalletDtos.LedgerSliceResponse>> ledger(
             @PathVariable UUID workspaceId,

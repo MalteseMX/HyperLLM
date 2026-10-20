@@ -37,6 +37,8 @@ public final class WalletDtos {
             UUID walletId,
             UUID workspaceId,
             UUID priceVersionId,
+            String kind,
+            String direction,
             UsageResponse usage,
             String usageSource,
             String heldAmount,
