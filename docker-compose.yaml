@@ -95,6 +95,24 @@ services:
       STATUS_STORAGE_REPLICATION_FACTOR: 1
       CONNECT_REST_ADVERTISED_HOST_NAME: debezium
 
+  debezium-init:
+    image: curlimages/curl
+    restart: "no"
+    depends_on:
+      debezium:
+        condition: service_started
+    environment:
+      DEBEZIUM_CONNECT_URL: http://debezium:8083
+      DEBEZIUM_CONNECTOR_NAME: hyperllm-ledger
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-hyperllm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hyperllm}
+      POSTGRES_DB: ${POSTGRES_DB:-hyperllm}
+    volumes:
+      - ./infra/debezium:/debezium:ro
+    entrypoint: ["/bin/sh", "/debezium/register-connector.sh"]
+
 volumes:
   postgres_data:
   redis_data:
