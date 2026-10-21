@@ -5,6 +5,9 @@ import { RequireAuth } from '@/components/layout/require-auth'
 import { AccountPage } from '@/features/account/account-page'
 import { AdminsPage } from '@/features/admins/admins-page'
 import { LoginPage } from '@/features/auth/login-page'
+import { ProviderDetailPage } from '@/features/providers/provider-detail-page'
+import { ProviderModelPage } from '@/features/providers/provider-model-page'
+import { ProvidersPage } from '@/features/providers/providers-page'
 import { UsersPage } from '@/features/users/users-page'
 import { WorkspaceDetailPage } from '@/features/workspaces/workspace-detail-page'
 import { WorkspacesPage } from '@/features/workspaces/workspaces-page'
@@ -25,6 +28,12 @@ function App() {
             />
             <Route path="/users" element={<UsersPage />} />
             <Route path="/admins" element={<AdminsPage />} />
+            <Route path="/providers" element={<ProvidersPage />} />
+            <Route path="/providers/:providerId" element={<ProviderDetailPage />} />
+            <Route
+              path="/provider-models/:providerModelId"
+              element={<ProviderModelPage />}
+            />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
