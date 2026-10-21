@@ -18,7 +18,7 @@
 - 基础组件只来自 shadcn/ui 和 Animate UI。
 - 禁止自己实现 Button、Input、Select、Dialog、Sheet、Dropdown、Tabs、Table、Form、Toast 等已有 primitive。
 - 页面级组合允许，但必须由上述组件拼装。
-- Button 使用 `cursor: pointer`；禁用状态使用 `cursor: not-allowed`。
+- shadcn/Base UI 的所有可交互控件统一 `cursor: pointer`；禁用状态使用 `cursor: not-allowed`。该规则在全局 CSS 中定义，不只改 Button。
 - 图标只用 Lucide。
 - 禁止混用多个图标库或不同 stroke width。
 
