@@ -1,0 +1,216 @@
+export interface ApiFieldError {
+  field: string
+  code: string
+  message: string
+}
+
+export interface ApiEnvelope<T> {
+  code: string
+  message: string
+  data: T
+  errors: ApiFieldError[]
+  requestId: string
+}
+
+export interface PageResult<T> {
+  items: T[]
+  limit: number
+  offset: number
+  total: number | null
+}
+
+export interface TokenResponse {
+  tokenType: string
+  accessToken: string
+  accessExpiresAt: string
+  refreshToken: string
+  refreshExpiresAt: string
+}
+
+export interface LoginRequest {
+  email: string
+  password: string
+  totpCode?: string
+  recoveryCode?: string
+}
+
+export interface AdminAccount {
+  id: string
+  email: string
+  displayName: string
+  role: string
+  status: string
+  totpEnabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface UserAccount {
+  id: string
+  email: string
+  displayName: string
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Workspace {
+  id: string
+  name: string
+  slug: string
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WorkspaceMember {
+  workspaceId: string
+  userId: string
+  role: string
+  createdAt: string
+}
+
+export interface Project {
+  id: string
+  workspaceId: string
+  name: string
+  slug: string
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Provider {
+  id: string
+  name: string
+  baseUrl: string
+  hasCredential: boolean
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type Protocol = 'openai_chat' | 'openai_responses' | 'anthropic_messages'
+
+export interface ProviderModel {
+  id: string
+  providerId: string
+  upstreamModel: string
+  protocol: Protocol
+  capabilities: Record<string, unknown> | null
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ModelGroup {
+  id: string
+  name: string
+  description: string | null
+  routingStrategy: string
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DownstreamModel {
+  id: string
+  modelGroupId: string
+  name: string
+  displayName: string | null
+  capabilities: Record<string, unknown> | null
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Route {
+  id: string
+  downstreamModelId: string
+  providerModelId: string
+  priority: number
+  weight: number
+  maxConcurrency: number | null
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type PriceScope = 'downstream' | 'provider'
+
+export interface PriceVersion {
+  id: string
+  scope: PriceScope
+  downstreamModelId: string | null
+  providerModelId: string | null
+  currency: string
+  inputPerMillion: string
+  outputPerMillion: string
+  cacheReadPerMillion: string
+  cacheWritePerMillion: string
+  effectiveAt: string
+  createdAt: string
+}
+
+export interface Wallet {
+  id: string
+  workspaceId: string
+  currency: string
+  status: string
+  balance: string
+  version: number
+  lastAppliedLedgerSeq: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Usage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+}
+
+export interface LedgerEntry {
+  id: string
+  seq: number
+  requestId: string | null
+  walletId: string
+  workspaceId: string
+  priceVersionId: string | null
+  kind: string
+  direction: string
+  usage: Usage
+  usageSource: string
+  heldAmount: string
+  amount: string
+  createdAt: string
+}
+
+export interface LedgerSlice {
+  items: LedgerEntry[]
+  nextAfterSeq: number | null
+}
+
+export interface AuditLog {
+  id: string
+  workspaceId: string | null
+  actorType: string
+  actorId: string | null
+  action: string
+  objectType: string
+  objectId: string | null
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+  ip: string | null
+  createdAt: string
+}
+
+export interface TotpSetup {
+  secret: string
+  otpauthUri: string
+}
+
+export interface RecoveryCodes {
+  codes: string[]
+}
