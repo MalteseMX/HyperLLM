@@ -37,10 +37,11 @@ public class AdminAccountService {
     }
 
     public PageResult<AccountDtos.AdminAccountResponse> list(PageRequest page) {
-        List<AccountDtos.AdminAccountResponse> items = adminAccounts
-                .findAll(page.limit(), page.offset())
-                .stream()
-                .map(AdminAccountService::map)
+        List<AdminAccount> accounts = adminAccounts.findAll(page.limit(), page.offset());
+        java.util.Set<UUID> totpEnabled = auth.totpEnabled(
+                accounts.stream().map(AdminAccount::id).toList());
+        List<AccountDtos.AdminAccountResponse> items = accounts.stream()
+                .map(account -> map(account, totpEnabled.contains(account.id())))
                 .toList();
         return PageResult.of(items, page, null);
     }
@@ -109,13 +110,21 @@ public class AdminAccountService {
                         ErrorCode.NOT_FOUND, "admin account not found"));
     }
 
-    static AccountDtos.AdminAccountResponse map(AdminAccount account) {
+    AccountDtos.AdminAccountResponse map(AdminAccount account) {
+        return map(account, auth.totpEnabled(account.id()));
+    }
+
+    private static AccountDtos.AdminAccountResponse map(
+            AdminAccount account,
+            boolean totpEnabled
+    ) {
         return new AccountDtos.AdminAccountResponse(
                 account.id(),
                 account.email(),
                 account.displayName(),
                 account.role(),
                 account.status().wireValue(),
+                totpEnabled,
                 account.createdAt(),
                 account.updatedAt());
     }

@@ -86,7 +86,8 @@ class AdminAuthTest {
         mvc.perform(get("/v1/admin/admins/me")
                         .header("Authorization", "Bearer " + access))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.email").value(email));
+                .andExpect(jsonPath("$.data.email").value(email))
+                .andExpect(jsonPath("$.data.totpEnabled").value(false));
 
         mvc.perform(post("/v1/admin/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -128,6 +129,11 @@ class AdminAuthTest {
                 .andReturn();
         String recovery = JsonPath.read(
                 confirm.getResponse().getContentAsString(), "$.data.codes[0]");
+
+        mvc.perform(get("/v1/admin/admins/me")
+                        .header("Authorization", "Bearer " + access))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totpEnabled").value(true));
 
         mvc.perform(post("/v1/admin/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

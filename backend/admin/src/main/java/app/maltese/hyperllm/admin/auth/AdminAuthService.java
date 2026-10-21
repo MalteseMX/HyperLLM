@@ -159,6 +159,16 @@ public class AdminAuthService {
         repository.createCredential(adminId, passwordHasher.hash(password));
     }
 
+    public boolean totpEnabled(UUID adminId) {
+        return repository.findById(adminId)
+                .map(AdminAuthRepository.AuthAccount::totpEnabled)
+                .orElse(false);
+    }
+
+    public java.util.Set<UUID> totpEnabled(java.util.Collection<UUID> adminIds) {
+        return repository.findTotpEnabled(adminIds);
+    }
+
     private boolean verifySecondFactor(
             AdminAuthRepository.AuthAccount account,
             AuthDtos.LoginRequest request

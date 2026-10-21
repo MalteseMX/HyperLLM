@@ -53,6 +53,21 @@ public class AdminAuthRepository {
                 .optional();
     }
 
+    public java.util.Set<UUID> findTotpEnabled(java.util.Collection<UUID> adminIds) {
+        if (adminIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return new java.util.HashSet<>(jdbc.sql("""
+                        select admin_account_id
+                          from admin_credential
+                         where totp_enabled
+                           and admin_account_id in (:ids)
+                        """)
+                .param("ids", adminIds)
+                .query(UUID.class)
+                .list());
+    }
+
     public void createCredential(UUID adminId, String passwordHash) {
         jdbc.sql("""
                         insert into admin_credential (admin_account_id, password_hash)

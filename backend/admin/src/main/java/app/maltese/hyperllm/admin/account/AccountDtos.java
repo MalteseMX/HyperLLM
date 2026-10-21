@@ -18,6 +18,7 @@ public final class AccountDtos {
             String displayName,
             String role,
             String status,
+            boolean totpEnabled,
             Instant createdAt,
             Instant updatedAt
     ) {
