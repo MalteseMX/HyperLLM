@@ -5,6 +5,9 @@ import { RequireAuth } from '@/components/layout/require-auth'
 import { AccountPage } from '@/features/account/account-page'
 import { AdminsPage } from '@/features/admins/admins-page'
 import { LoginPage } from '@/features/auth/login-page'
+import { DownstreamModelPage } from '@/features/catalog/downstream-model-page'
+import { ModelGroupDetailPage } from '@/features/catalog/model-group-detail-page'
+import { ModelGroupsPage } from '@/features/catalog/model-groups-page'
 import { ProviderDetailPage } from '@/features/providers/provider-detail-page'
 import { ProviderModelPage } from '@/features/providers/provider-model-page'
 import { ProvidersPage } from '@/features/providers/providers-page'
@@ -33,6 +36,15 @@ function App() {
             <Route
               path="/provider-models/:providerModelId"
               element={<ProviderModelPage />}
+            />
+            <Route path="/catalog/model-groups" element={<ModelGroupsPage />} />
+            <Route
+              path="/catalog/model-groups/:groupId"
+              element={<ModelGroupDetailPage />}
+            />
+            <Route
+              path="/catalog/downstream-models/:modelId"
+              element={<DownstreamModelPage />}
             />
             <Route path="*" element={<NotFoundPage />} />
           </Route>

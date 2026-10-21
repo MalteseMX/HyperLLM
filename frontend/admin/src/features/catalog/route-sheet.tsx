@@ -1,0 +1,309 @@
+import { useEffect } from 'react'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Controller, useForm } from 'react-hook-form'
+import { z } from 'zod'
+import { SelectField } from '@/components/common/select-field'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import { createRoute, updateRoute } from '@/lib/api/endpoints'
+import type { Route } from '@/lib/api/types'
+import { shortId } from '@/lib/format'
+import { applyServerErrors } from '@/lib/form-errors'
+import { CATALOG_STATUSES, protocolLabel } from '@/lib/labels'
+import { useProviderModelLookup } from '@/features/catalog/use-provider-model-lookup'
+
+const routeSchema = z.object({
+  providerId: z.string(),
+  providerModelId: z.string(),
+  priority: z.string().trim().regex(/^-?\d+$/, '请输入整数'),
+  weight: z.string().trim().regex(/^\d+$/, '请输入非负整数'),
+  maxConcurrency: z
+    .string()
+    .trim()
+    .refine(
+      (value) =>
+        value === '' || (/^\d+$/.test(value) && Number(value) >= 1),
+      '请输入大于等于 1 的整数',
+    ),
+  status: z.enum(['active', 'disabled']),
+})
+
+type RouteValues = z.infer<typeof routeSchema>
+
+export function RouteSheet({
+  open,
+  onOpenChange,
+  downstreamModelId,
+  route,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  downstreamModelId: string
+  route: Route | null
+}) {
+  const queryClient = useQueryClient()
+  const lookup = useProviderModelLookup()
+
+  const isEdit = route !== null
+
+  const form = useForm<RouteValues>({
+    resolver: zodResolver(routeSchema),
+    defaultValues: {
+      providerId: '',
+      providerModelId: '',
+      priority: '0',
+      weight: '1',
+      maxConcurrency: '',
+      status: 'active',
+    },
+  })
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    form.reset({
+      providerId: '',
+      providerModelId: route?.providerModelId ?? '',
+      priority: route ? String(route.priority) : '0',
+      weight: route ? String(route.weight) : '1',
+      maxConcurrency:
+        route?.maxConcurrency === null || route?.maxConcurrency === undefined
+          ? ''
+          : String(route.maxConcurrency),
+      status: route?.status === 'disabled' ? 'disabled' : 'active',
+    })
+    // Reset only when the sheet opens; lookup data may arrive later.
+  }, [open, route, form])
+
+  const selectedProvider = form.watch('providerId')
+
+  const mutation = useMutation({
+    mutationFn: (values: RouteValues) => {
+      const maxConcurrency = values.maxConcurrency
+        ? Number(values.maxConcurrency)
+        : null
+      if (route) {
+        return updateRoute(route.id, {
+          priority: Number(values.priority),
+          weight: Number(values.weight),
+          maxConcurrency,
+          status: values.status,
+        })
+      }
+      return createRoute(downstreamModelId, {
+        providerModelId: values.providerModelId,
+        priority: Number(values.priority),
+        weight: Number(values.weight),
+        maxConcurrency,
+      })
+    },
+    onSuccess: () => {
+      onOpenChange(false)
+      void queryClient.invalidateQueries({
+        queryKey: ['downstream', downstreamModelId, 'routes'],
+      })
+    },
+    onError: (error) => applyServerErrors(form.setError, error),
+  })
+
+  function close(next: boolean) {
+    onOpenChange(next)
+    if (!next) {
+      form.reset()
+      mutation.reset()
+    }
+  }
+
+  const providerOptions = lookup.providers.map((provider) => ({
+    value: provider.id,
+    label: provider.name,
+  }))
+
+  const modelOptions = (lookup.modelsByProvider.get(selectedProvider) ?? []).map(
+    (model) => ({
+      value: model.id,
+      label: `${model.upstreamModel} · ${protocolLabel(model.protocol)}`,
+    }),
+  )
+
+  const routeRef = route ? lookup.byId.get(route.providerModelId) : undefined
+
+  return (
+    <Sheet open={open} onOpenChange={close}>
+      <SheetContent>
+        <SheetHeader>
+          <SheetTitle>{isEdit ? '编辑路由' : '新建路由'}</SheetTitle>
+          <SheetDescription>
+            {isEdit
+              ? '供应商模型不可修改。'
+              : '选择供应商模型并设置优先级和权重。'}
+          </SheetDescription>
+        </SheetHeader>
+        <form
+          className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+          onSubmit={form.handleSubmit((values) => {
+            if (!isEdit && !values.providerModelId) {
+              form.setError('providerModelId', {
+                type: 'manual',
+                message: '请选择供应商模型',
+              })
+              return
+            }
+            mutation.mutate(values)
+          })}
+          noValidate
+        >
+          {mutation.error ? (
+            <Alert variant="destructive">
+              <AlertTitle>{isEdit ? '保存失败' : '创建失败'}</AlertTitle>
+              <AlertDescription>{mutation.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <FieldGroup>
+            {isEdit ? (
+              <Field>
+                <FieldLabel>供应商模型</FieldLabel>
+                <div className="rounded-lg bg-muted p-2 text-sm">
+                  {routeRef
+                    ? `${routeRef.providerName} / ${routeRef.model.upstreamModel}`
+                    : shortId(route?.providerModelId)}
+                </div>
+              </Field>
+            ) : (
+              <>
+                <Field>
+                  <FieldLabel htmlFor="route-provider">供应商</FieldLabel>
+                  <Controller
+                    control={form.control}
+                    name="providerId"
+                    render={({ field }) => (
+                      <SelectField
+                        id="route-provider"
+                        value={field.value}
+                        onValueChange={(value) => {
+                          field.onChange(value)
+                          form.setValue('providerModelId', '')
+                        }}
+                        options={providerOptions}
+                        placeholder={
+                          lookup.isLoading ? '加载中…' : '选择供应商'
+                        }
+                        disabled={lookup.isLoading}
+                      />
+                    )}
+                  />
+                </Field>
+
+                <Field data-invalid={!!form.formState.errors.providerModelId}>
+                  <FieldLabel htmlFor="route-model">供应商模型</FieldLabel>
+                  <Controller
+                    control={form.control}
+                    name="providerModelId"
+                    render={({ field }) => (
+                      <SelectField
+                        id="route-model"
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        options={modelOptions}
+                        placeholder={
+                          selectedProvider
+                            ? modelOptions.length === 0
+                              ? '该供应商没有模型'
+                              : '选择模型'
+                            : '先选择供应商'
+                        }
+                        ariaInvalid={!!form.formState.errors.providerModelId}
+                        disabled={!selectedProvider || modelOptions.length === 0}
+                      />
+                    )}
+                  />
+                  <FieldError errors={[form.formState.errors.providerModelId]} />
+                </Field>
+              </>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field data-invalid={!!form.formState.errors.priority}>
+                <FieldLabel htmlFor="route-priority">优先级</FieldLabel>
+                <Input
+                  id="route-priority"
+                  inputMode="numeric"
+                  aria-invalid={!!form.formState.errors.priority}
+                  {...form.register('priority')}
+                />
+                <FieldDescription>数值越小越优先。</FieldDescription>
+                <FieldError errors={[form.formState.errors.priority]} />
+              </Field>
+
+              <Field data-invalid={!!form.formState.errors.weight}>
+                <FieldLabel htmlFor="route-weight">权重</FieldLabel>
+                <Input
+                  id="route-weight"
+                  inputMode="numeric"
+                  aria-invalid={!!form.formState.errors.weight}
+                  {...form.register('weight')}
+                />
+                <FieldError errors={[form.formState.errors.weight]} />
+              </Field>
+            </div>
+
+            <Field data-invalid={!!form.formState.errors.maxConcurrency}>
+              <FieldLabel htmlFor="route-max-concurrency">最大并发</FieldLabel>
+              <Input
+                id="route-max-concurrency"
+                inputMode="numeric"
+                aria-invalid={!!form.formState.errors.maxConcurrency}
+                {...form.register('maxConcurrency')}
+              />
+              <FieldDescription>留空表示不限制。</FieldDescription>
+              <FieldError errors={[form.formState.errors.maxConcurrency]} />
+            </Field>
+
+            {isEdit ? (
+              <Field>
+                <FieldLabel htmlFor="route-status">状态</FieldLabel>
+                <Controller
+                  control={form.control}
+                  name="status"
+                  render={({ field }) => (
+                    <SelectField
+                      id="route-status"
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={CATALOG_STATUSES}
+                    />
+                  )}
+                />
+              </Field>
+            ) : null}
+          </FieldGroup>
+
+          <SheetFooter className="px-0">
+            <Button type="submit" disabled={mutation.isPending}>
+              {mutation.isPending ? '保存中…' : isEdit ? '保存' : '创建'}
+            </Button>
+          </SheetFooter>
+        </form>
+      </SheetContent>
+    </Sheet>
+  )
+}

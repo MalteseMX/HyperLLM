@@ -91,6 +91,8 @@ export const PROJECT_STATUSES = [
   { value: 'archived', label: STATUS_LABELS.archived },
 ]
 
+export const CATALOG_STATUSES = PROVIDER_STATUSES
+
 export const MEMBER_ROLES = [
   { value: 'owner', label: ROLE_LABELS.owner },
   { value: 'admin', label: ROLE_LABELS.admin },
