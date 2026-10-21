@@ -3,7 +3,9 @@ import { NotFoundPage } from '@/app/not-found-page'
 import { AppShell } from '@/components/layout/app-shell'
 import { RequireAuth } from '@/components/layout/require-auth'
 import { AccountPage } from '@/features/account/account-page'
+import { AdminsPage } from '@/features/admins/admins-page'
 import { LoginPage } from '@/features/auth/login-page'
+import { UsersPage } from '@/features/users/users-page'
 import { WorkspaceDetailPage } from '@/features/workspaces/workspace-detail-page'
 import { WorkspacesPage } from '@/features/workspaces/workspaces-page'
 
@@ -21,6 +23,8 @@ function App() {
               path="/workspaces/:workspaceId"
               element={<WorkspaceDetailPage />}
             />
+            <Route path="/users" element={<UsersPage />} />
+            <Route path="/admins" element={<AdminsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
