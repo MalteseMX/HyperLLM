@@ -1,0 +1,99 @@
+# Admin 前端
+
+适用于 `frontend/admin`。硬性视觉与交互约束见 `frontend-guidelines.md`，本文件只规定应用架构、路由和接口约定。
+
+## 1. 技术栈
+
+| 用途 | 依赖 | 版本 |
+|---|---|---|
+| 路由 | `react-router` | 8.5.4 |
+| 服务端状态 | `@tanstack/react-query` | 5.108.7 |
+| 表单 | `react-hook-form` | 7.93.0 |
+| 校验 | `zod` + `@hookform/resolvers` | 4.6.7 / 7.0.14 |
+| 组件 | shadcn/ui Base UI preset `b27GcrRo` | 现有 |
+
+- 只使用 shadcn/ui 和 Animate UI 提供的组件。
+- 表单统一使用 shadcn `Field` + RHF + zod，不使用 placeholder 代替 label。
+- 不使用图表库：后端没有聚合指标接口。
+- 不引入全局状态库；服务端状态归 React Query，界面状态留在组件内。
+
+## 2. 路由
+
+```text
+/login
+/account
+/workspaces
+/workspaces/:workspaceId
+/users
+/admins
+/providers
+/providers/:providerId
+/provider-models/:providerModelId
+/catalog/model-groups
+/catalog/model-groups/:groupId
+/catalog/downstream-models/:modelId
+/audit-logs
+/                     -> /workspaces
+*                     -> 404
+```
+
+- 工作区详情的成员、项目、钱包使用 Tabs。
+- 模型组、下游模型、路由使用页面层级 + 面包屑，不放入侧栏多级导航。
+
+## 3. 接口约定
+
+- 浏览器请求统一以 `/api` 为前缀，Vite 开发代理 rewrite 到 `http://localhost:8081`。
+- 生产部署需要把 `/api` 反向代理到 admin 后端。
+- 响应统一为 `ApiResponse<T>`，成功时取 `data`；失败时使用 `code`、`message`、`errors`、`requestId`。
+- 分页列表返回 `PageResult<T>`，`total` 可能为 null。
+- 钱包账本使用 `after_seq` 游标。
+- 审计日志使用 `workspace_id` 或 `actor_type` + `actor_id`，两组过滤互斥。
+- 价格版本必须按 `scope` + `target_id` 查询，不提供全局价格列表。
+- 供应商凭据只写不读，页面只展示 `hasCredential`。
+
+## 4. 认证与会话
+
+- 登录请求：邮箱、密码、可选 TOTP 或恢复码。
+- Access token 只保存在内存；refresh token 保存在 `localStorage`。
+- 页面刷新时用 refresh token 换取新的 access token。
+- 请求返回 401 时单飞刷新一次，刷新失败清空会话并回到登录页。
+- 退出登录调用后端接口后清空本地会话。
+
+## 5. 展示约定
+
+- 时间使用绝对时间并带时区偏移：`YYYY-MM-DD HH:mm:ss +08:00`。
+- 金额使用后端 decimal 字符串，最多 8 位小数，去掉尾零，最少 2 位，`tabular-nums` 右对齐。
+- token 数使用千分位。
+- 状态使用文字 Badge，不只依赖颜色。
+- UUID 在列表中缩短显示，详情页显示完整值并提供复制。
+
+状态文案：
+
+```text
+active 启用 / suspended 已暂停 / closed 已关闭
+disabled 已禁用 / archived 已归档
+```
+
+## 6. 空、错、加载
+
+- 空状态必须包含下一步动作。
+- 错误必须包含原因、requestId、重试或返回动作。
+- 加载使用 Skeleton 表格行。
+- 成功反馈只在结果不可见时使用 toast。
+
+## 7. 已知限制
+
+- 后端没有全局搜索接口，用户、管理员、供应商模型选择器只加载前 200 条并在前端过滤。
+- 钱包调整只写账本，余额由 worker 异步应用，页面不显示未生效的余额。
+- Access token 内存保存、refresh token 存 `localStorage`，存在 XSS 风险；改为 httpOnly cookie 需要后端调整登录响应。
+- 多标签页同时刷新可能出现 refresh token 轮换竞争。
+
+## 8. 验证
+
+```bash
+cd frontend/admin
+pnpm lint
+pnpm build
+```
+
+手工联调需要 PostgreSQL、Redis、Kafka、Debezium、worker 和 admin 后端。钱包余额必须等 worker 应用账本后才会变化。
