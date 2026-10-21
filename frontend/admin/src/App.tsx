@@ -4,6 +4,8 @@ import { AppShell } from '@/components/layout/app-shell'
 import { RequireAuth } from '@/components/layout/require-auth'
 import { AccountPage } from '@/features/account/account-page'
 import { LoginPage } from '@/features/auth/login-page'
+import { WorkspaceDetailPage } from '@/features/workspaces/workspace-detail-page'
+import { WorkspacesPage } from '@/features/workspaces/workspaces-page'
 
 function App() {
   return (
@@ -12,8 +14,13 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route element={<RequireAuth />}>
           <Route element={<AppShell />}>
-            <Route path="/" element={<Navigate to="/account" replace />} />
+            <Route path="/" element={<Navigate to="/workspaces" replace />} />
             <Route path="/account" element={<AccountPage />} />
+            <Route path="/workspaces" element={<WorkspacesPage />} />
+            <Route
+              path="/workspaces/:workspaceId"
+              element={<WorkspaceDetailPage />}
+            />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>

@@ -3,6 +3,7 @@ import type {
   AdminAccount,
   AuditLog,
   DownstreamModel,
+  LedgerEntry,
   LedgerSlice,
   LoginRequest,
   ModelGroup,
@@ -488,11 +489,11 @@ export function createWallet(workspaceId: string, currency: string): Promise<Wal
 export function adjustWallet(
   workspaceId: string,
   body: { direction: 'credit' | 'debit'; amount: string },
-): Promise<unknown> {
-  return request<unknown>(`${ADMIN}/workspaces/${workspaceId}/wallet/adjustments`, {
-    method: 'POST',
-    body,
-  })
+): Promise<LedgerEntry> {
+  return request<LedgerEntry>(
+    `${ADMIN}/workspaces/${workspaceId}/wallet/adjustments`,
+    { method: 'POST', body },
+  )
 }
 
 export function getLedger(
