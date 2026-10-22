@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Controller, useForm } from 'react-hook-form'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
+import { ErrorState } from '@/components/common/error-state'
 import { SelectField } from '@/components/common/select-field'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -22,7 +23,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { createRoute, updateRoute } from '@/lib/api/endpoints'
+import { createRoute, getProviderModel, updateRoute } from '@/lib/api/endpoints'
 import type { Route } from '@/lib/api/types'
 import { shortId } from '@/lib/format'
 import { applyServerErrors } from '@/lib/form-errors'
@@ -41,7 +42,6 @@ export function RouteSheet({
   route: Route | null
 }) {
   const queryClient = useQueryClient()
-  const lookup = useProviderModelLookup()
 
   const isEdit = route !== null
 
@@ -109,7 +109,15 @@ export function RouteSheet({
     // Reset only when the sheet opens; lookup data may arrive later.
   }, [open, route, form])
 
-  const selectedProvider = form.watch('providerId')
+  const selectedProvider = useWatch({ control: form.control, name: 'providerId' })
+  const lookup = useProviderModelLookup(selectedProvider)
+  const selectedModelsQuery = lookup.modelQueriesByProvider.get(selectedProvider)
+  const routeModelId = route?.providerModelId ?? ''
+  const routeModelQuery = useQuery({
+    queryKey: ['provider-model', routeModelId],
+    queryFn: () => getProviderModel(routeModelId),
+    enabled: open && isEdit && routeModelId !== '',
+  })
 
   const mutation = useMutation({
     mutationFn: (values: RouteValues) => {
@@ -160,7 +168,8 @@ export function RouteSheet({
     }),
   )
 
-  const routeRef = route ? lookup.byId.get(route.providerModelId) : undefined
+  const routeModel = routeModelQuery.data
+  const routeProvider = lookup.providers.find((provider) => provider.id === routeModel?.providerId)
 
   return (
     <Sheet open={open} onOpenChange={close}>
@@ -194,15 +203,30 @@ export function RouteSheet({
             </Alert>
           ) : null}
 
+          {lookup.providersQuery.error ? (
+            <ErrorState
+              error={lookup.providersQuery.error}
+              title="供应商加载失败"
+              onRetry={() => void lookup.providersQuery.refetch()}
+            />
+          ) : null}
+
           <FieldGroup>
             {isEdit ? (
               <Field>
                 <FieldLabel>供应商模型</FieldLabel>
                 <div className="rounded-lg bg-muted p-2 text-sm">
-                  {routeRef
-                    ? `${routeRef.providerName} / ${routeRef.model.upstreamModel}`
+                  {routeModel
+                    ? `${routeProvider?.name ?? shortId(routeModel.providerId)} / ${routeModel.upstreamModel}`
                     : shortId(route?.providerModelId)}
                 </div>
+                {routeModelQuery.error ? (
+                  <ErrorState
+                    error={routeModelQuery.error}
+                    title="供应商模型加载失败"
+                    onRetry={() => void routeModelQuery.refetch()}
+                  />
+                ) : null}
               </Field>
             ) : (
               <>
@@ -221,9 +245,9 @@ export function RouteSheet({
                         }}
                         options={providerOptions}
                         placeholder={
-                          lookup.isLoading ? '加载中…' : '选择供应商'
+                          lookup.providersQuery.isPending ? '加载中…' : '选择供应商'
                         }
-                        disabled={lookup.isLoading}
+                        disabled={lookup.providersQuery.isPending || providerOptions.length === 0}
                       />
                     )}
                   />
@@ -242,16 +266,27 @@ export function RouteSheet({
                         options={modelOptions}
                         placeholder={
                           selectedProvider
-                            ? modelOptions.length === 0
-                              ? '该供应商没有模型'
-                              : '选择模型'
+                            ? selectedModelsQuery?.isPending
+                              ? '加载模型中…'
+                              : selectedModelsQuery?.isError
+                                ? '模型加载失败'
+                                : modelOptions.length === 0
+                                  ? '该供应商没有模型'
+                                  : '选择模型'
                             : '先选择供应商'
                         }
                         ariaInvalid={!!form.formState.errors.providerModelId}
-                        disabled={!selectedProvider || modelOptions.length === 0}
+                        disabled={!selectedProvider || selectedModelsQuery?.isPending || modelOptions.length === 0}
                       />
                     )}
                   />
+                  {selectedModelsQuery?.error ? (
+                    <ErrorState
+                      error={selectedModelsQuery.error}
+                      title="供应商模型加载失败"
+                      onRetry={() => void selectedModelsQuery.refetch()}
+                    />
+                  ) : null}
                   <FieldError errors={[form.formState.errors.providerModelId]} />
                 </Field>
               </>

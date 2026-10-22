@@ -7,7 +7,7 @@ export interface ProviderModelRef {
   providerName: string
 }
 
-export function useProviderModelLookup() {
+export function useProviderModelLookup(providerId?: string) {
   const providersQuery = useQuery({
     queryKey: ['providers', 'options'],
     queryFn: () => listProviders({ limit: 200 }),
@@ -16,8 +16,12 @@ export function useProviderModelLookup() {
 
   const providers: Provider[] = providersQuery.data?.items ?? []
 
+  const modelProviders = providerId === undefined
+    ? providers
+    : providers.filter((provider) => provider.id === providerId)
+
   const modelQueries = useQueries({
-    queries: providers.map((provider) => ({
+    queries: modelProviders.map((provider) => ({
       queryKey: ['provider', provider.id, 'models'],
       queryFn: () => listProviderModels(provider.id),
       staleTime: 60_000,
@@ -28,7 +32,7 @@ export function useProviderModelLookup() {
   const modelsByProvider = new Map<string, ProviderModel[]>()
   const options: { value: string; label: string }[] = []
 
-  providers.forEach((provider, index) => {
+  modelProviders.forEach((provider, index) => {
     const models = modelQueries[index]?.data ?? []
     modelsByProvider.set(provider.id, models)
     for (const model of models) {
@@ -42,6 +46,10 @@ export function useProviderModelLookup() {
 
   return {
     providers,
+    providersQuery,
+    modelQueriesByProvider: new Map(
+      modelProviders.map((provider, index) => [provider.id, modelQueries[index]] as const),
+    ),
     modelsByProvider,
     byId,
     options,
