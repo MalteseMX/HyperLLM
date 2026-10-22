@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import QRCode from 'qrcode'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
@@ -46,6 +47,45 @@ const confirmSchema = z.object({
 })
 
 type ConfirmValues = z.infer<typeof confirmSchema>
+
+function TotpQrCode({ uri }: { uri: string }) {
+  const [image, setImage] = useState<{ dataUrl: string } | { failed: true } | null>(null)
+
+  useEffect(() => {
+    let active = true
+    QRCode.toDataURL(uri, { width: 240, margin: 4 }).then(
+      (dataUrl) => {
+        if (active) {
+          setImage({ dataUrl })
+        }
+      },
+      () => {
+        if (active) {
+          setImage({ failed: true })
+        }
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [uri])
+
+  if (!image) {
+    return <p role="status" className="text-sm text-muted-foreground">正在生成二维码…</p>
+  }
+  if ('failed' in image) {
+    return <p role="alert" className="text-sm text-destructive">二维码生成失败，可使用下方密钥手动添加。</p>
+  }
+  return (
+    <img
+      src={image.dataUrl}
+      alt="使用验证器扫描此二维码以添加 HyperLLM 账户"
+      width={240}
+      height={240}
+      className="mx-auto rounded-lg"
+    />
+  )
+}
 
 function RecoveryCodesDialog({
   codes,
@@ -213,7 +253,7 @@ export function AccountPage() {
           <div className="flex flex-col gap-1">
             <h2 className="text-base font-medium">两步验证</h2>
             <p className="text-sm text-muted-foreground">
-              TOTP 验证器或一次性恢复码。
+              登录时使用验证器验证码，无法使用验证器时可用恢复码。
             </p>
           </div>
           <StatusBadge status={me.totpEnabled ? 'active' : 'disabled'} />
@@ -254,7 +294,7 @@ export function AccountPage() {
           <SheetHeader>
             <SheetTitle>启用两步验证</SheetTitle>
             <SheetDescription>
-              将密钥添加到验证器，再输入生成的 6 位验证码。
+              用验证器扫描二维码，再输入生成的 6 位验证码。
             </SheetDescription>
           </SheetHeader>
           <form
@@ -264,25 +304,33 @@ export function AccountPage() {
             )}
             noValidate
           >
-            <Field>
-              <FieldLabel>密钥</FieldLabel>
-              <div className="flex items-center gap-2 rounded-lg bg-muted p-2">
-                <code className="min-w-0 flex-1 break-all font-mono text-xs">
-                  {setupData?.secret ?? ''}
-                </code>
-                <CopyButton value={setupData?.secret ?? ''} />
-              </div>
-            </Field>
+            {setupOpen && setupData ? (
+              <TotpQrCode key={setupData.otpauthUri} uri={setupData.otpauthUri} />
+            ) : null}
+            <details className="rounded-lg border p-3">
+              <summary className="cursor-pointer text-sm font-medium">无法扫码？手动输入密钥</summary>
+              <div className="mt-3 flex flex-col gap-4">
+                <Field>
+                  <FieldLabel>密钥</FieldLabel>
+                  <div className="flex items-center gap-2 rounded-lg bg-muted p-2">
+                    <code className="min-w-0 flex-1 break-all font-mono text-xs">
+                      {setupData?.secret ?? ''}
+                    </code>
+                    <CopyButton value={setupData?.secret ?? ''} />
+                  </div>
+                </Field>
 
-            <Field>
-              <FieldLabel>otpauth URI</FieldLabel>
-              <div className="flex items-center gap-2 rounded-lg bg-muted p-2">
-                <code className="min-w-0 flex-1 break-all font-mono text-xs">
-                  {setupData?.otpauthUri ?? ''}
-                </code>
-                <CopyButton value={setupData?.otpauthUri ?? ''} />
+                <Field>
+                  <FieldLabel>otpauth URI</FieldLabel>
+                  <div className="flex items-center gap-2 rounded-lg bg-muted p-2">
+                    <code className="min-w-0 flex-1 break-all font-mono text-xs">
+                      {setupData?.otpauthUri ?? ''}
+                    </code>
+                    <CopyButton value={setupData?.otpauthUri ?? ''} />
+                  </div>
+                </Field>
               </div>
-            </Field>
+            </details>
 
             {confirmMutation.error ? (
               <Alert variant="destructive">
