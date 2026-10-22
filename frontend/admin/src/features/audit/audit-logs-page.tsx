@@ -221,7 +221,7 @@ export function AuditLogsPage() {
 
       {actorFilterIncomplete ? (
         <EmptyState
-          title="请选择操作者"
+          title={offset > 0 ? '这一页没有记录' : '请选择操作者'}
           description="按操作者筛选时需要指定具体账号。"
           action={<Button onClick={resetFilters}>重置筛选</Button>}
         />
@@ -234,7 +234,7 @@ export function AuditLogsPage() {
         />
       ) : items.length === 0 ? (
         <EmptyState
-          title="没有审计记录"
+          title={offset > 0 ? '这一页没有记录' : '没有审计记录'}
           description={hasFilters ? '当前筛选条件下没有记录。' : '操作发生后会记录在这里。'}
           action={
             hasFilters ? <Button onClick={resetFilters}>重置筛选</Button> : undefined
@@ -288,16 +288,19 @@ export function AuditLogsPage() {
               ))}
             </TableBody>
           </Table>
-          <Pagination
-            limit={PAGE_SIZE}
-            offset={offset}
-            itemCount={items.length}
-            total={logsQuery.data?.total ?? null}
-            onOffsetChange={setOffset}
-            disabled={logsQuery.isFetching}
-          />
+
         </>
       )}
+      {logsQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+        <Pagination
+          limit={PAGE_SIZE}
+          offset={offset}
+          itemCount={items.length}
+          total={logsQuery.data?.total ?? null}
+          onOffsetChange={setOffset}
+          disabled={logsQuery.isFetching}
+        />
+      ) : null}
 
       <Sheet
         open={selected !== null}

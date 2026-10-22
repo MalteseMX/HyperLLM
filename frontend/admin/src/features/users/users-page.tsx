@@ -177,7 +177,7 @@ export function UsersPage() {
         <ErrorState error={listQuery.error} onRetry={() => void listQuery.refetch()} />
       ) : items.length === 0 ? (
         <EmptyState
-          title="还没有用户"
+          title={offset > 0 ? '这一页没有记录' : '还没有用户'}
           description="创建用户后即可加入工作区。"
           action={<Button onClick={() => setCreateOpen(true)}>新建用户</Button>}
         />
@@ -222,16 +222,19 @@ export function UsersPage() {
               ))}
             </TableBody>
           </Table>
-          <Pagination
-            limit={PAGE_SIZE}
-            offset={offset}
-            itemCount={items.length}
-            total={listQuery.data?.total ?? null}
-            onOffsetChange={setOffset}
-            disabled={listQuery.isFetching}
-          />
+
         </>
       )}
+      {listQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+        <Pagination
+          limit={PAGE_SIZE}
+          offset={offset}
+          itemCount={items.length}
+          total={listQuery.data?.total ?? null}
+          onOffsetChange={setOffset}
+          disabled={listQuery.isFetching}
+        />
+      ) : null}
 
       <Sheet open={createOpen} onOpenChange={closeCreate}>
         <SheetContent>

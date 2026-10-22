@@ -130,7 +130,7 @@ export function ModelGroupsPage() {
         <ErrorState error={listQuery.error} onRetry={() => void listQuery.refetch()} />
       ) : items.length === 0 ? (
         <EmptyState
-          title="还没有模型组"
+          title={offset > 0 ? '这一页没有记录' : '还没有模型组'}
           description="模型组承载对外暴露的模型。"
           action={<Button onClick={() => setOpen(true)}>新建模型组</Button>}
         />
@@ -181,16 +181,19 @@ export function ModelGroupsPage() {
               ))}
             </TableBody>
           </Table>
-          <Pagination
-            limit={PAGE_SIZE}
-            offset={offset}
-            itemCount={items.length}
-            total={listQuery.data?.total ?? null}
-            onOffsetChange={setOffset}
-            disabled={listQuery.isFetching}
-          />
+
         </>
       )}
+      {listQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+        <Pagination
+          limit={PAGE_SIZE}
+          offset={offset}
+          itemCount={items.length}
+          total={listQuery.data?.total ?? null}
+          onOffsetChange={setOffset}
+          disabled={listQuery.isFetching}
+        />
+      ) : null}
 
       <Sheet open={open} onOpenChange={close}>
         <SheetContent>

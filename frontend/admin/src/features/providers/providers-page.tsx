@@ -119,7 +119,7 @@ export function ProvidersPage() {
         <ErrorState error={listQuery.error} onRetry={() => void listQuery.refetch()} />
       ) : items.length === 0 ? (
         <EmptyState
-          title="还没有供应商"
+          title={offset > 0 ? '这一页没有记录' : '还没有供应商'}
           description="供应商提供上游模型和凭据。"
           action={<Button onClick={() => setOpen(true)}>新建供应商</Button>}
         />
@@ -174,16 +174,19 @@ export function ProvidersPage() {
               ))}
             </TableBody>
           </Table>
-          <Pagination
-            limit={PAGE_SIZE}
-            offset={offset}
-            itemCount={items.length}
-            total={listQuery.data?.total ?? null}
-            onOffsetChange={setOffset}
-            disabled={listQuery.isFetching}
-          />
+
         </>
       )}
+      {listQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+        <Pagination
+          limit={PAGE_SIZE}
+          offset={offset}
+          itemCount={items.length}
+          total={listQuery.data?.total ?? null}
+          onOffsetChange={setOffset}
+          disabled={listQuery.isFetching}
+        />
+      ) : null}
 
       <Sheet open={open} onOpenChange={close}>
         <SheetContent>

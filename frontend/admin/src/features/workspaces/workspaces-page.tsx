@@ -138,7 +138,7 @@ export function WorkspacesPage() {
         <ErrorState error={listQuery.error} onRetry={() => void listQuery.refetch()} />
       ) : items.length === 0 ? (
         <EmptyState
-          title="还没有工作区"
+          title={offset > 0 ? '这一页没有记录' : '还没有工作区'}
           description="创建工作区后即可添加成员、项目和钱包。"
           action={<Button onClick={() => setOpen(true)}>新建工作区</Button>}
         />
@@ -189,16 +189,19 @@ export function WorkspacesPage() {
               ))}
             </TableBody>
           </Table>
-          <Pagination
-            limit={PAGE_SIZE}
-            offset={offset}
-            itemCount={items.length}
-            total={listQuery.data?.total ?? null}
-            onOffsetChange={setOffset}
-            disabled={listQuery.isFetching}
-          />
+
         </>
       )}
+      {listQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+        <Pagination
+          limit={PAGE_SIZE}
+          offset={offset}
+          itemCount={items.length}
+          total={listQuery.data?.total ?? null}
+          onOffsetChange={setOffset}
+          disabled={listQuery.isFetching}
+        />
+      ) : null}
 
       <Sheet open={open} onOpenChange={closeSheet}>
         <SheetContent>

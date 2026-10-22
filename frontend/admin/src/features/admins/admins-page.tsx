@@ -188,7 +188,7 @@ export function AdminsPage() {
         <ErrorState error={listQuery.error} onRetry={() => void listQuery.refetch()} />
       ) : items.length === 0 ? (
         <EmptyState
-          title="还没有管理员"
+          title={offset > 0 ? '这一页没有记录' : '还没有管理员'}
           description="管理员可以访问管理后台。"
           action={<Button onClick={() => setCreateOpen(true)}>新建管理员</Button>}
         />
@@ -244,16 +244,19 @@ export function AdminsPage() {
               ))}
             </TableBody>
           </Table>
-          <Pagination
-            limit={PAGE_SIZE}
-            offset={offset}
-            itemCount={items.length}
-            total={listQuery.data?.total ?? null}
-            onOffsetChange={setOffset}
-            disabled={listQuery.isFetching}
-          />
+
         </>
       )}
+      {listQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+        <Pagination
+          limit={PAGE_SIZE}
+          offset={offset}
+          itemCount={items.length}
+          total={listQuery.data?.total ?? null}
+          onOffsetChange={setOffset}
+          disabled={listQuery.isFetching}
+        />
+      ) : null}
 
       <Sheet open={createOpen} onOpenChange={closeCreate}>
         <SheetContent>
