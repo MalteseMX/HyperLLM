@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
   useInfiniteQuery,
@@ -48,6 +48,7 @@ import {
   getLedger,
   getWallet,
 } from '@/lib/api/endpoints'
+import type { LedgerEntry } from '@/lib/api/types'
 import { formatCount, formatDateTime, formatMoney } from '@/lib/format'
 import {
   directionLabel,
@@ -93,6 +94,11 @@ export function WalletTab({
   const [createOpen, setCreateOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [pending, setPending] = useState<AdjustValues | null>(null)
+  const [lastAdjustment, setLastAdjustment] = useState<{
+    entry: LedgerEntry
+    submittedAt: number
+  } | null>(null)
+  const [delayed, setDelayed] = useState(false)
 
   const walletQuery = useQuery({
     queryKey: ['workspace', workspaceId, 'wallet'],
@@ -106,9 +112,23 @@ export function WalletTab({
         throw error
       }
     },
+    refetchInterval: (query) =>
+      lastAdjustment && query.state.data &&
+      query.state.data.lastAppliedLedgerSeq < lastAdjustment.entry.seq
+        ? 2_000
+        : false,
   })
 
   const wallet = walletQuery.data ?? null
+  const awaitingApplication = lastAdjustment !== null && wallet !== null &&
+    wallet.lastAppliedLedgerSeq < lastAdjustment.entry.seq
+
+  useEffect(() => {
+    if (!awaitingApplication || !lastAdjustment) return
+    const timer = window.setTimeout(() => setDelayed(true),
+      Math.max(0, 60_000 - (Date.now() - lastAdjustment.submittedAt)))
+    return () => window.clearTimeout(timer)
+  }, [awaitingApplication, lastAdjustment])
 
   const ledgerQuery = useInfiniteQuery({
     queryKey: ['ledger', workspaceId],
@@ -148,7 +168,9 @@ export function WalletTab({
         direction: values.direction,
         amount: values.amount,
       }),
-    onSuccess: () => {
+    onSuccess: (entry) => {
+      setLastAdjustment({ entry, submittedAt: Date.now() })
+      setDelayed(false)
       setAdjustOpen(false)
       setConfirmOpen(false)
       setPending(null)
@@ -182,7 +204,7 @@ export function WalletTab({
     return <TableSkeleton rows={4} />
   }
 
-  if (walletQuery.isError) {
+  if (walletQuery.isError && !wallet) {
     return (
       <ErrorState
         error={walletQuery.error}
@@ -256,6 +278,34 @@ export function WalletTab({
         <Button onClick={() => setAdjustOpen(true)}>调整余额</Button>
       </div>
 
+      {lastAdjustment ? (
+        <Alert role="status">
+          <AlertTitle>
+            {awaitingApplication ? '调账已提交，等待入账' : '本次调账已到账'}
+          </AlertTitle>
+          <AlertDescription>
+            {awaitingApplication
+              ? delayed
+                ? '入账时间较长，正在继续查询。可刷新余额查看进度。'
+                : '余额更新后会自动显示入账结果。'
+              : '当前余额已包含本次调整。'}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {walletQuery.isError ? (
+        <ErrorState error={walletQuery.error} onRetry={() => void walletQuery.refetch()} />
+      ) : null}
+      <div>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={walletQuery.isFetching}
+          onClick={() => void walletQuery.refetch()}
+        >
+          {walletQuery.isFetching ? '查询中…' : '刷新余额'}
+        </Button>
+      </div>
+
       <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
         <div className="flex flex-col gap-1">
           <dt className="text-xs text-muted-foreground">币种</dt>
@@ -278,7 +328,7 @@ export function WalletTab({
       </dl>
 
       <p className="text-xs text-muted-foreground">
-        余额由 worker 异步应用账本后更新。
+        余额在账本入账后更新。
       </p>
 
       <div className="flex flex-col gap-3">
@@ -373,7 +423,7 @@ export function WalletTab({
           <SheetHeader>
             <SheetTitle>调整余额</SheetTitle>
             <SheetDescription>
-              写入账本后由 worker 异步应用。
+              提交后将自动查询入账进度。
             </SheetDescription>
           </SheetHeader>
           <form
