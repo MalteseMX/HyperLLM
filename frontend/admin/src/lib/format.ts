@@ -1,20 +1,12 @@
-const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-})
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
 
 function timezoneOffset(date: Date): string {
   const minutes = -date.getTimezoneOffset()
   const sign = minutes >= 0 ? '+' : '-'
   const absolute = Math.abs(minutes)
-  const hours = String(Math.floor(absolute / 60)).padStart(2, '0')
-  const rest = String(absolute % 60).padStart(2, '0')
-  return `${sign}${hours}:${rest}`
+  return `${sign}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}`
 }
 
 export function formatDateTime(value: string | null | undefined): string {
@@ -25,7 +17,9 @@ export function formatDateTime(value: string | null | undefined): string {
   if (Number.isNaN(date.getTime())) {
     return value
   }
-  return `${dateTimeFormatter.format(date)} ${timezoneOffset(date)}`
+  const datePart = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  const timePart = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  return `${datePart} ${timePart} ${timezoneOffset(date)}`
 }
 
 export function formatMoney(

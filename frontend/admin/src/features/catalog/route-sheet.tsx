@@ -29,24 +29,6 @@ import { applyServerErrors } from '@/lib/form-errors'
 import { CATALOG_STATUSES, protocolLabel } from '@/lib/labels'
 import { useProviderModelLookup } from '@/features/catalog/use-provider-model-lookup'
 
-const routeSchema = z.object({
-  providerId: z.string(),
-  providerModelId: z.string(),
-  priority: z.string().trim().regex(/^-?\d+$/, '请输入整数'),
-  weight: z.string().trim().regex(/^\d+$/, '请输入非负整数'),
-  maxConcurrency: z
-    .string()
-    .trim()
-    .refine(
-      (value) =>
-        value === '' || (/^\d+$/.test(value) && Number(value) >= 1),
-      '请输入大于等于 1 的整数',
-    ),
-  status: z.enum(['active', 'disabled']),
-})
-
-type RouteValues = z.infer<typeof routeSchema>
-
 export function RouteSheet({
   open,
   onOpenChange,
@@ -62,6 +44,40 @@ export function RouteSheet({
   const lookup = useProviderModelLookup()
 
   const isEdit = route !== null
+
+  const routeSchema = z
+    .object({
+      providerId: z.string(),
+      providerModelId: z.string(),
+      priority: z.string().trim().regex(/^-?\d+$/, '请输入整数'),
+      weight: z.string().trim().regex(/^\d+$/, '请输入非负整数'),
+      maxConcurrency: z.string().trim(),
+      status: z.enum(['active', 'disabled']),
+    })
+    .superRefine((values, context) => {
+      if (values.maxConcurrency === '') {
+        if (isEdit && route?.maxConcurrency != null) {
+          context.addIssue({
+            code: 'custom',
+            path: ['maxConcurrency'],
+            message: '已有并发上限，不能清空',
+          })
+        }
+        return
+      }
+      if (
+        !/^\d+$/.test(values.maxConcurrency) ||
+        Number(values.maxConcurrency) < 1
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['maxConcurrency'],
+          message: '请输入大于等于 1 的整数',
+        })
+      }
+    })
+
+  type RouteValues = z.infer<typeof routeSchema>
 
   const form = useForm<RouteValues>({
     resolver: zodResolver(routeSchema),
@@ -274,7 +290,11 @@ export function RouteSheet({
                 aria-invalid={!!form.formState.errors.maxConcurrency}
                 {...form.register('maxConcurrency')}
               />
-              <FieldDescription>留空表示不限制。</FieldDescription>
+              <FieldDescription>
+                {isEdit && route?.maxConcurrency != null
+                  ? '已有并发上限，需填写大于等于 1 的整数。'
+                  : '留空表示不限制。'}
+              </FieldDescription>
               <FieldError errors={[form.formState.errors.maxConcurrency]} />
             </Field>
 

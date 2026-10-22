@@ -43,7 +43,7 @@
 ## 3. 接口约定
 
 - 浏览器请求统一以 `/api` 为前缀，Vite 开发代理 rewrite 到 `http://localhost:8081`。
-- 生产部署需要把 `/api` 反向代理到 admin 后端。
+- 生产部署需要把 `/api` 反向代理到 admin 后端，并去掉 `/api` 前缀。
 - 响应统一为 `ApiResponse<T>`，成功时取 `data`；失败时使用 `code`、`message`、`errors`、`requestId`。
 - 分页列表返回 `PageResult<T>`，`total` 可能为 null。
 - 钱包账本使用 `after_seq` 游标。
