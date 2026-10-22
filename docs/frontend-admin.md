@@ -53,7 +53,9 @@
 
 ## 4. 认证与会话
 
-- 登录请求：邮箱、密码、可选 TOTP 或恢复码。
+- 登录分两步。第一步只输入邮箱和密码；账号启用两步验证时进入验证码页，恢复码通过“无法使用验证器”入口使用。
+- `POST /v1/admin/auth/login` 保留邮箱、密码和可选 `totpCode` / `recoveryCode` 请求。密码正确且账号启用两步验证、请求未提供验证码时，返回 HTTP 428、`code=second_factor_required`，不创建会话、不增加失败次数。
+- 验证码页向同一接口再次提交邮箱、密码及一种验证码。错误密码或错误验证码继续使用原有失败计数和锁定逻辑。账号密码仅保留在当前表单内存，返回第一步清除验证码。
 - Access token 只保存在内存；refresh token 保存在 `localStorage`。
 - 页面刷新时用 refresh token 换取新的 access token。
 - 请求返回 401 时单飞刷新一次，刷新失败清空会话并回到登录页。
@@ -94,6 +96,9 @@ disabled 已禁用 / archived 已归档
 cd frontend/admin
 pnpm lint
 pnpm build
+pnpm test
 ```
+
+浏览器回归测试使用 Playwright，通过拦截 API 覆盖正常入口和失败恢复路径。首次执行前运行 `pnpm exec playwright install chromium`。
 
 手工联调需要 PostgreSQL、Redis、Kafka、Debezium、worker 和 admin 后端。钱包余额必须等 worker 应用账本后才会变化。

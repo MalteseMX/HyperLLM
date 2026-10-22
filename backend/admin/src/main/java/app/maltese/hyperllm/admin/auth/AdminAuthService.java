@@ -60,6 +60,11 @@ public class AdminAuthService {
         }
 
         if (account.totpEnabled()) {
+            boolean hasTotp = request.totpCode() != null && !request.totpCode().isBlank();
+            boolean hasRecovery = request.recoveryCode() != null && !request.recoveryCode().isBlank();
+            if (!hasTotp && !hasRecovery) {
+                throw new ApiException(ErrorCode.SECOND_FACTOR_REQUIRED, "second factor required");
+            }
             if (!verifySecondFactor(account, request)) {
                 repository.incrementFailures(
                         account.id(),

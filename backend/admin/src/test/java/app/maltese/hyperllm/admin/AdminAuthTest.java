@@ -135,6 +135,28 @@ class AdminAuthTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totpEnabled").value(true));
 
+        // Asking for the next login step must neither create a session nor lock the account.
+        for (int attempt = 0; attempt < 10; attempt++) {
+            mvc.perform(post("/v1/admin/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(loginJson(password, null)))
+                    .andExpect(status().is(428))
+                    .andExpect(jsonPath("$.code").value("second_factor_required"))
+                    .andExpect(jsonPath("$.data.accessToken").doesNotExist());
+        }
+        mvc.perform(post("/v1/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(password, " ")))
+                .andExpect(status().is(428));
+        mvc.perform(post("/v1/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("wrong-password", null)))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/v1/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(password, "invalid")))
+                .andExpect(status().isUnauthorized());
+
         mvc.perform(post("/v1/admin/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson(password, code)))
