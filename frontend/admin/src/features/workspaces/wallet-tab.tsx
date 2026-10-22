@@ -5,7 +5,6 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-  type InfiniteData,
 } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
 import { z } from 'zod'
@@ -49,7 +48,6 @@ import {
   getLedger,
   getWallet,
 } from '@/lib/api/endpoints'
-import type { LedgerEntry, LedgerSlice } from '@/lib/api/types'
 import { formatCount, formatDateTime, formatMoney } from '@/lib/format'
 import {
   directionLabel,
@@ -82,30 +80,6 @@ const DIRECTION_OPTIONS = [
   { value: 'credit', label: '增加' },
   { value: 'debit', label: '扣减' },
 ]
-
-function appendEntry(
-  data: InfiniteData<LedgerSlice, number | null> | undefined,
-  entry: LedgerEntry,
-): InfiniteData<LedgerSlice, number | null> | undefined {
-  if (!data) {
-    return data
-  }
-  if (data.pages.some((page) => page.items.some((item) => item.id === entry.id))) {
-    return data
-  }
-  if (data.pages.length === 0) {
-    return data
-  }
-  const pages = data.pages.map((page, index) =>
-    index === data.pages.length - 1
-      ? {
-          items: [...page.items, entry],
-          nextAfterSeq: entry.seq,
-        }
-      : page,
-  )
-  return { ...data, pages }
-}
 
 export function WalletTab({
   workspaceId,
@@ -174,14 +148,12 @@ export function WalletTab({
         direction: values.direction,
         amount: values.amount,
       }),
-    onSuccess: (entry) => {
+    onSuccess: () => {
       setAdjustOpen(false)
       setConfirmOpen(false)
       setPending(null)
       adjustForm.reset()
-      queryClient.setQueryData<
-        InfiniteData<LedgerSlice, number | null>
-      >(['ledger', workspaceId], (data) => appendEntry(data, entry))
+      void queryClient.invalidateQueries({ queryKey: ['ledger', workspaceId] })
       void queryClient.invalidateQueries({
         queryKey: ['workspace', workspaceId, 'wallet'],
       })
