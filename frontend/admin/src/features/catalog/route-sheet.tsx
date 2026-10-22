@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { ErrorState } from '@/components/common/error-state'
+import { ResourceSelectField } from '@/components/common/resource-select-field'
 import { SelectField } from '@/components/common/select-field'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -236,7 +237,7 @@ export function RouteSheet({
                     control={form.control}
                     name="providerId"
                     render={({ field }) => (
-                      <SelectField
+                      <ResourceSelectField
                         id="route-provider"
                         value={field.value}
                         onValueChange={(value) => {
@@ -244,9 +245,8 @@ export function RouteSheet({
                           form.setValue('providerModelId', '')
                         }}
                         options={providerOptions}
-                        placeholder={
-                          lookup.providersQuery.isPending ? '加载中…' : '选择供应商'
-                        }
+                        placeholder="选择供应商"
+                        loading={lookup.providersQuery.isPending}
                         disabled={lookup.providersQuery.isPending || providerOptions.length === 0}
                       />
                     )}
@@ -259,20 +259,19 @@ export function RouteSheet({
                     control={form.control}
                     name="providerModelId"
                     render={({ field }) => (
-                      <SelectField
+                      <ResourceSelectField
                         id="route-model"
                         value={field.value}
                         onValueChange={field.onChange}
                         options={modelOptions}
+                        loading={selectedModelsQuery?.isPending}
+                        error={selectedModelsQuery?.error}
+                        onRetry={() => void selectedModelsQuery?.refetch()}
                         placeholder={
                           selectedProvider
-                            ? selectedModelsQuery?.isPending
-                              ? '加载模型中…'
-                              : selectedModelsQuery?.isError
-                                ? '模型加载失败'
-                                : modelOptions.length === 0
-                                  ? '该供应商没有模型'
-                                  : '选择模型'
+                            ? modelOptions.length === 0
+                              ? '该供应商没有模型'
+                              : '选择模型'
                             : '先选择供应商'
                         }
                         ariaInvalid={!!form.formState.errors.providerModelId}
@@ -280,13 +279,6 @@ export function RouteSheet({
                       />
                     )}
                   />
-                  {selectedModelsQuery?.error ? (
-                    <ErrorState
-                      error={selectedModelsQuery.error}
-                      title="供应商模型加载失败"
-                      onRetry={() => void selectedModelsQuery.refetch()}
-                    />
-                  ) : null}
                   <FieldError errors={[form.formState.errors.providerModelId]} />
                 </Field>
               </>

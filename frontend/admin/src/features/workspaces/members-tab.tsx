@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { CopyButton } from '@/components/common/copy-button'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
+import { ResourceSelectField } from '@/components/common/resource-select-field'
 import { SelectField } from '@/components/common/select-field'
 import { TableSkeleton } from '@/components/common/table-skeleton'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -41,6 +42,7 @@ import {
   removeWorkspaceMember,
   updateWorkspaceMember,
 } from '@/lib/api/endpoints'
+import { loadAllOptions } from '@/lib/api/pagination'
 import type { UserAccount, WorkspaceMember } from '@/lib/api/types'
 import { formatDateTime, shortId } from '@/lib/format'
 import { applyServerErrors } from '@/lib/form-errors'
@@ -71,12 +73,12 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
 
   const usersQuery = useQuery({
     queryKey: ['users', 'options'],
-    queryFn: () => listUsers({ limit: 200 }),
+    queryFn: ({ signal }) => loadAllOptions(listUsers, signal),
     staleTime: 60_000,
   })
 
   const users = new Map(
-    (usersQuery.data?.items ?? []).map((user) => [user.id, user]),
+    (usersQuery.data ?? []).map((user) => [user.id, user]),
   )
 
   const form = useForm<MemberValues>({
@@ -135,7 +137,7 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
 
   const members = membersQuery.data ?? []
   const existingIds = new Set(members.map((member) => member.userId))
-  const userOptions = (usersQuery.data?.items ?? [])
+  const userOptions = (usersQuery.data ?? [])
     .filter((user) => !existingIds.has(user.id))
     .map((user) => ({ value: user.id, label: user.email }))
 
@@ -250,8 +252,11 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
                   control={form.control}
                   name="userId"
                   render={({ field }) => (
-                    <SelectField
+                    <ResourceSelectField
                       id="member-user"
+                      loading={usersQuery.isPending}
+                      error={usersQuery.error}
+                      onRetry={() => void usersQuery.refetch()}
                       value={field.value}
                       onValueChange={field.onChange}
                       options={userOptions}

@@ -84,9 +84,10 @@ export interface UpdateAdminBody {
   status?: string
 }
 
-export function listAdmins(page?: PageParams): Promise<PageResult<AdminAccount>> {
+export function listAdmins(page?: PageParams, signal?: AbortSignal): Promise<PageResult<AdminAccount>> {
   return request<PageResult<AdminAccount>>(
     withQuery(`${ADMIN}/admins`, pageParams(page)),
+    { signal },
   )
 }
 
@@ -112,9 +113,10 @@ export interface UpdateUserBody {
   status?: string
 }
 
-export function listUsers(page?: PageParams): Promise<PageResult<UserAccount>> {
+export function listUsers(page?: PageParams, signal?: AbortSignal): Promise<PageResult<UserAccount>> {
   return request<PageResult<UserAccount>>(
     withQuery(`${ADMIN}/users`, pageParams(page)),
+    { signal },
   )
 }
 
@@ -140,9 +142,10 @@ export interface UpdateWorkspaceBody {
   status?: string
 }
 
-export function listWorkspaces(page?: PageParams): Promise<PageResult<Workspace>> {
+export function listWorkspaces(page?: PageParams, signal?: AbortSignal): Promise<PageResult<Workspace>> {
   return request<PageResult<Workspace>>(
     withQuery(`${ADMIN}/workspaces`, pageParams(page)),
+    { signal },
   )
 }
 
@@ -241,9 +244,10 @@ export interface UpdateProviderBody {
   status?: string
 }
 
-export function listProviders(page?: PageParams): Promise<PageResult<Provider>> {
+export function listProviders(page?: PageParams, signal?: AbortSignal): Promise<PageResult<Provider>> {
   return request<PageResult<Provider>>(
     withQuery(`${ADMIN}/providers`, pageParams(page)),
+    { signal },
   )
 }
 

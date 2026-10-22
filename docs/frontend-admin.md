@@ -88,7 +88,7 @@ disabled 已禁用 / archived 已归档
 
 ## 7. 已知限制
 
-- 后端没有全局搜索接口，用户、管理员、供应商模型选择器只加载前 200 条并在前端过滤。
+- 资源选择器按后端分页加载完整候选集，按 ID 去重，支持按名称、邮箱或 ID 在本地搜索。用户、管理员、工作区、供应商及供应商模型均使用可搜索的选择框，枚举字段保留固定选项。加载失败时显示原因、requestId 和重试入口，取消查询会中止后续分页。候选集很大时首次加载仍需等待全部分页完成。
 - 钱包调整只写账本，余额由 worker 异步应用。页面显示提交与到账状态，每 2 秒查询余额直到已应用序号覆盖本次调账；超过 60 秒提示处理延迟，保留手动刷新与失败重试。余额始终使用后端已生效值。
 - Access token 内存保存、refresh token 存 `localStorage`，存在 XSS 风险；改为 httpOnly cookie 需要后端调整登录响应。
 - 多标签页同时刷新可能出现 refresh token 轮换竞争。
@@ -99,6 +99,7 @@ disabled 已禁用 / archived 已归档
 cd frontend/admin
 pnpm lint
 pnpm build
+node --test tests/pagination-helper.test.ts
 pnpm test
 ```
 

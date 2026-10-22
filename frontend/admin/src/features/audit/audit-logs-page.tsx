@@ -8,6 +8,7 @@ import { ErrorState } from '@/components/common/error-state'
 import { JsonBlock } from '@/components/common/json-block'
 import { PageHeader } from '@/components/common/page-header'
 import { Pagination } from '@/components/common/pagination'
+import { ResourceSelectField } from '@/components/common/resource-select-field'
 import { SelectField } from '@/components/common/select-field'
 import { TableSkeleton } from '@/components/common/table-skeleton'
 import { Button } from '@/components/ui/button'
@@ -33,6 +34,7 @@ import {
   listUsers,
   listWorkspaces,
 } from '@/lib/api/endpoints'
+import { loadAllOptions } from '@/lib/api/pagination'
 import type { AuditLog } from '@/lib/api/types'
 import { formatDateTime, shortId } from '@/lib/format'
 import { actionLabel, actorTypeLabel } from '@/lib/labels'
@@ -54,24 +56,25 @@ export function AuditLogsPage() {
 
   const workspacesQuery = useQuery({
     queryKey: ['workspaces', 'options'],
-    queryFn: () => listWorkspaces({ limit: 200 }),
+    queryFn: ({ signal }) => loadAllOptions(listWorkspaces, signal),
     staleTime: 60_000,
   })
 
   const adminsQuery = useQuery({
     queryKey: ['admins', 'options'],
-    queryFn: () => listAdmins({ limit: 200 }),
+    queryFn: ({ signal }) => loadAllOptions(listAdmins, signal),
     staleTime: 60_000,
   })
 
   const usersQuery = useQuery({
     queryKey: ['users', 'options'],
-    queryFn: () => listUsers({ limit: 200 }),
+    queryFn: ({ signal }) => loadAllOptions(listUsers, signal),
     staleTime: 60_000,
   })
 
   const workspaceId = workspaceValue === 'all' ? '' : workspaceValue
   const actorType = actorTypeValue === 'all' ? '' : actorTypeValue
+  const actorOptionsQuery = actorTypeValue === 'admin' ? adminsQuery : usersQuery
   const actorFilterIncomplete = actorType !== '' && actorId === ''
 
   const logsQuery = useQuery({
@@ -92,16 +95,16 @@ export function AuditLogsPage() {
   })
 
   const workspaceNames = new Map(
-    (workspacesQuery.data?.items ?? []).map((workspace) => [
+    (workspacesQuery.data ?? []).map((workspace) => [
       workspace.id,
       workspace.name,
     ]),
   )
   const adminNames = new Map(
-    (adminsQuery.data?.items ?? []).map((admin) => [admin.id, admin.email]),
+    (adminsQuery.data ?? []).map((admin) => [admin.id, admin.email]),
   )
   const userNames = new Map(
-    (usersQuery.data?.items ?? []).map((user) => [user.id, user.email]),
+    (usersQuery.data ?? []).map((user) => [user.id, user.email]),
   )
 
   function actorName(log: AuditLog): string {
@@ -117,7 +120,7 @@ export function AuditLogsPage() {
 
   const workspaceOptions = [
     { value: 'all', label: '全部工作区' },
-    ...(workspacesQuery.data?.items.map((workspace) => ({
+    ...(workspacesQuery.data?.map((workspace) => ({
       value: workspace.id,
       label: workspace.name,
     })) ?? []),
@@ -125,12 +128,12 @@ export function AuditLogsPage() {
 
   const actorOptions =
     actorType === 'admin'
-      ? (adminsQuery.data?.items ?? []).map((admin) => ({
+      ? (adminsQuery.data ?? []).map((admin) => ({
           value: admin.id,
           label: admin.email,
         }))
       : actorType === 'user'
-        ? (usersQuery.data?.items ?? []).map((user) => ({
+        ? (usersQuery.data ?? []).map((user) => ({
             value: user.id,
             label: user.email,
           }))
@@ -171,8 +174,11 @@ export function AuditLogsPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Field>
           <FieldLabel htmlFor="audit-workspace">工作区</FieldLabel>
-          <SelectField
+          <ResourceSelectField
             id="audit-workspace"
+            loading={workspacesQuery.isPending}
+            error={workspacesQuery.error}
+            onRetry={() => void workspacesQuery.refetch()}
             value={workspaceValue}
             onValueChange={changeWorkspace}
             options={workspaceOptions}
@@ -193,8 +199,11 @@ export function AuditLogsPage() {
         </Field>
         <Field>
           <FieldLabel htmlFor="audit-actor">操作者</FieldLabel>
-          <SelectField
+          <ResourceSelectField
             id="audit-actor"
+            loading={actorOptionsQuery.isPending}
+            error={actorOptionsQuery.error}
+            onRetry={() => void actorOptionsQuery.refetch()}
             value={actorId}
             onValueChange={(value) => {
               setActorId(value)
@@ -291,7 +300,7 @@ export function AuditLogsPage() {
 
         </>
       )}
-      {logsQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+      {!actorFilterIncomplete && logsQuery.isSuccess && (items.length > 0 || offset > 0) ? (
         <Pagination
           limit={PAGE_SIZE}
           offset={offset}

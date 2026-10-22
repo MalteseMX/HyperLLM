@@ -14,7 +14,7 @@ import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
 import { PageHeader } from '@/components/common/page-header'
 import { Pagination } from '@/components/common/pagination'
-import { SelectField } from '@/components/common/select-field'
+import { ResourceSelectField } from '@/components/common/resource-select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -48,6 +48,7 @@ import {
   listUsers,
   listWorkspaces,
 } from '@/lib/api/endpoints'
+import { loadAllOptions } from '@/lib/api/pagination'
 import { formatDateTime } from '@/lib/format'
 import { applyServerErrors } from '@/lib/form-errors'
 
@@ -77,7 +78,7 @@ export function WorkspacesPage() {
 
   const usersQuery = useQuery({
     queryKey: ['users', 'options'],
-    queryFn: () => listUsers({ limit: 200 }),
+    queryFn: ({ signal }) => loadAllOptions(listUsers, signal),
     enabled: open,
     staleTime: 60_000,
   })
@@ -112,7 +113,7 @@ export function WorkspacesPage() {
 
   const ownerOptions = [
     { value: 'none', label: '不指定' },
-    ...(usersQuery.data?.items.map((user) => ({
+    ...(usersQuery.data?.map((user) => ({
       value: user.id,
       label: user.email,
     })) ?? []),
@@ -252,8 +253,11 @@ export function WorkspacesPage() {
                   control={form.control}
                   name="owner"
                   render={({ field }) => (
-                    <SelectField
+                    <ResourceSelectField
                       id="workspace-owner"
+                      loading={usersQuery.isPending}
+                      error={usersQuery.error}
+                      onRetry={() => void usersQuery.refetch()}
                       value={field.value}
                       onValueChange={field.onChange}
                       options={ownerOptions}

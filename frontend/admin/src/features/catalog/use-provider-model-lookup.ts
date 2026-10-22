@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { listProviderModels, listProviders } from '@/lib/api/endpoints'
+import { loadAllOptions } from '@/lib/api/pagination'
 import type { Provider, ProviderModel } from '@/lib/api/types'
 
 export interface ProviderModelRef {
@@ -10,11 +11,11 @@ export interface ProviderModelRef {
 export function useProviderModelLookup(providerId?: string) {
   const providersQuery = useQuery({
     queryKey: ['providers', 'options'],
-    queryFn: () => listProviders({ limit: 200 }),
+    queryFn: ({ signal }) => loadAllOptions(listProviders, signal),
     staleTime: 60_000,
   })
 
-  const providers: Provider[] = providersQuery.data?.items ?? []
+  const providers: Provider[] = providersQuery.data ?? []
 
   const modelProviders = providerId === undefined
     ? providers

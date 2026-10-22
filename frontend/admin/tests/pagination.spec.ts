@@ -25,3 +25,23 @@ for (const path of ['/users', '/admins', '/workspaces', '/providers', '/catalog/
     await expect(page.getByRole('row')).toHaveCount(26)
   })
 }
+
+test('audit pagination waits for a complete actor filter', async ({ page }) => {
+  await startAdmin(page, '/audit-logs', async (route, url) => {
+    if (url.pathname.endsWith('/audit-logs')) {
+      const logs = Array.from({ length: 25 }, (_, index) => ({
+        id: `log-${index}`, actorType: 'admin', actorId: null, action: 'test.action',
+        objectType: 'provider', objectId: null, workspaceId: null,
+        before: null, after: null, requestId: null, createdAt: '2026-12-01T00:00:00Z',
+      }))
+      await respond(route, pageResult(logs))
+    } else {
+      await respond(route, pageResult([{ id: 'actor', email: 'actor@example.com', name: '资源' }]))
+    }
+  })
+  await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeVisible()
+  await page.getByRole('combobox', { name: '操作者类型', exact: true }).click()
+  await page.getByRole('option', { name: '管理员', exact: true }).click()
+  await expect(page.getByRole('button', { name: '下一页', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '上一页', exact: true })).toHaveCount(0)
+})
