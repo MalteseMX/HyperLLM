@@ -8,7 +8,7 @@ import {
 } from '@tanstack/react-query'
 import { PlusIcon } from 'lucide-react'
 import { useForm } from 'react-hook-form'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
@@ -61,6 +61,7 @@ const providerSchema = z.object({
 type ProviderValues = z.infer<typeof providerSchema>
 
 export function ProvidersPage() {
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [offset, setOffset] = useState(0)
   const [open, setOpen] = useState(false)
@@ -83,10 +84,12 @@ export function ProvidersPage() {
         baseUrl: values.baseUrl,
         credential: values.credential || undefined,
       }),
-    onSuccess: () => {
+    onSuccess: (provider) => {
       setOpen(false)
       form.reset()
+      queryClient.setQueryData(['provider', provider.id], provider)
       void queryClient.invalidateQueries({ queryKey: ['providers'] })
+      void navigate(`/providers/${provider.id}`)
     },
     onError: (error) => applyServerErrors(form.setError, error),
   })
