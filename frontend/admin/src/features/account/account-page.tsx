@@ -271,7 +271,10 @@ export function AccountPage() {
             <Button
               type="button"
               variant="outline"
-              onClick={() => setRegenerateOpen(true)}
+              onClick={() => {
+                regenerateMutation.reset()
+                setRegenerateOpen(true)
+              }}
             >
               重新生成恢复码
             </Button>
@@ -379,7 +382,10 @@ export function AccountPage() {
         onOpenChange={setRegenerateOpen}
         title="重新生成恢复码"
         description="现有恢复码会立即失效。"
-        confirmLabel="生成"
+        confirmLabel={regenerateMutation.isError ? '重试' : '生成'}
+        error={regenerateMutation.error ? (
+          <ErrorState error={regenerateMutation.error} title="恢复码生成失败" />
+        ) : null}
         pending={regenerateMutation.isPending}
         onConfirm={() => regenerateMutation.mutate()}
       />

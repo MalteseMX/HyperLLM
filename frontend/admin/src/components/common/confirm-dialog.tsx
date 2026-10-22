@@ -18,6 +18,7 @@ export function ConfirmDialog({
   confirmLabel = '确认',
   pending = false,
   destructive = false,
+  error,
   onConfirm,
 }: {
   open: boolean
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   confirmLabel?: string
   pending?: boolean
   destructive?: boolean
+  error?: ReactNode
   onConfirm: () => void
 }) {
   return (
@@ -36,6 +38,7 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {error}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>取消</AlertDialogCancel>
           <AlertDialogAction

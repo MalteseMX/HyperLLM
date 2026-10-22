@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { admin, respond, startAdmin } from './fixtures'
+import { admin, fail, respond, startAdmin } from './fixtures'
 
 const setup = { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/HyperLLM:test?secret=JBSWY3DPEHPK3PXP&issuer=HyperLLM' }
 
@@ -34,3 +34,32 @@ for (const imageFails of [false, true]) {
     expect(confirms).toBe(1)
   })
 }
+
+test('recovery code regeneration displays failures and permits retry', async ({ page }) => {
+  let attempts = 0
+  await startAdmin(page, '/account', async (route, url) => {
+    if (url.pathname.endsWith('/auth/recovery-codes')) {
+      attempts++
+      if (attempts <= 2) {
+        await fail(route, '恢复码暂时无法生成')
+      } else {
+        await respond(route, { codes: ['replacement-code'] })
+      }
+    } else {
+      await respond(route, null)
+    }
+  })
+  await page.getByRole('button', { name: '重新生成恢复码', exact: true }).click()
+  const confirmation = page.getByRole('alertdialog', { name: '重新生成恢复码', exact: true })
+  await confirmation.getByRole('button', { name: '生成', exact: true }).click()
+  await expect(confirmation.getByRole('alert')).toContainText('恢复码暂时无法生成')
+  await expect(confirmation.getByRole('alert')).toContainText('test-request')
+  await confirmation.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '重新生成恢复码', exact: true }).click()
+  await expect(confirmation.getByRole('alert')).toHaveCount(0)
+  await confirmation.getByRole('button', { name: '生成', exact: true }).click()
+  await expect(confirmation.getByRole('alert')).toContainText('恢复码暂时无法生成')
+  await confirmation.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.getByText('replacement-code', { exact: true })).toBeVisible()
+  expect(attempts).toBe(3)
+})
