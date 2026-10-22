@@ -41,6 +41,19 @@ const ROLE_LABELS: Record<string, string> = {
   member: '成员',
 }
 
+const ACTION_LABELS: Record<string, string> = {
+  create: '创建',
+  update: '更新',
+  delete: '删除',
+  adjust: '调整',
+}
+
+const ACTOR_TYPE_LABELS: Record<string, string> = {
+  admin: '管理员',
+  user: '用户',
+  platform: '平台',
+}
+
 function label(labels: Record<string, string>, value: string | null | undefined): string {
   if (!value) {
     return '—'
@@ -62,6 +75,10 @@ export const usageSourceLabel = (value: string | null | undefined) =>
   label(USAGE_SOURCE_LABELS, value)
 export const roleLabel = (value: string | null | undefined) =>
   label(ROLE_LABELS, value)
+export const actionLabel = (value: string | null | undefined) =>
+  label(ACTION_LABELS, value)
+export const actorTypeLabel = (value: string | null | undefined) =>
+  label(ACTOR_TYPE_LABELS, value)
 
 export const PROTOCOLS = [
   { value: 'openai_chat', label: PROTOCOL_LABELS.openai_chat },

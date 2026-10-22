@@ -4,6 +4,7 @@ import { AppShell } from '@/components/layout/app-shell'
 import { RequireAuth } from '@/components/layout/require-auth'
 import { AccountPage } from '@/features/account/account-page'
 import { AdminsPage } from '@/features/admins/admins-page'
+import { AuditLogsPage } from '@/features/audit/audit-logs-page'
 import { LoginPage } from '@/features/auth/login-page'
 import { DownstreamModelPage } from '@/features/catalog/downstream-model-page'
 import { ModelGroupDetailPage } from '@/features/catalog/model-group-detail-page'
@@ -46,6 +47,7 @@ function App() {
               path="/catalog/downstream-models/:modelId"
               element={<DownstreamModelPage />}
             />
+            <Route path="/audit-logs" element={<AuditLogsPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
