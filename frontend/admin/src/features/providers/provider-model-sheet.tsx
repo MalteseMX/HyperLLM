@@ -1,10 +1,10 @@
+import { notifyError } from '@/lib/notify'
 import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { SelectField } from '@/components/common/select-field'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -133,7 +133,10 @@ export function ProviderModelSheet({
         })
       }
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError(model ? '保存失败' : '创建失败', error)
+    },
   })
 
   function close(next: boolean) {
@@ -158,12 +161,6 @@ export function ProviderModelSheet({
           onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
           noValidate
         >
-          {mutation.error ? (
-            <Alert variant="destructive">
-              <AlertTitle>{model ? '保存失败' : '创建失败'}</AlertTitle>
-              <AlertDescription>{mutation.error.message}</AlertDescription>
-            </Alert>
-          ) : null}
 
           <FieldGroup>
             <Field data-invalid={!!form.formState.errors.upstreamModel}>

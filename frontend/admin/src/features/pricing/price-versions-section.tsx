@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -7,7 +8,6 @@ import { z } from 'zod'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -105,7 +105,10 @@ function PriceFormSheet({
       form.reset()
       void queryClient.invalidateQueries({ queryKey: ['prices', scope, targetId] })
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError('创建失败', error)
+    },
   })
 
   function close(next: boolean) {
@@ -128,12 +131,6 @@ function PriceFormSheet({
           onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
           noValidate
         >
-          {mutation.error ? (
-            <Alert variant="destructive">
-              <AlertTitle>创建失败</AlertTitle>
-              <AlertDescription>{mutation.error.message}</AlertDescription>
-            </Alert>
-          ) : null}
 
           <FieldGroup>
             <div className="grid gap-4 sm:grid-cols-2">

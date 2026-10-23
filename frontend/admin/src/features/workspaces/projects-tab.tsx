@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,7 +10,6 @@ import { ErrorState } from '@/components/common/error-state'
 import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -91,7 +91,10 @@ export function ProjectsTab({ workspaceId }: { workspaceId: string }) {
         queryKey: ['workspace', workspaceId, 'projects'],
       })
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError(editing ? '保存失败' : '创建失败', error)
+    },
   })
 
   function openCreate() {
@@ -141,7 +144,6 @@ export function ProjectsTab({ workspaceId }: { workspaceId: string }) {
       ) : projects.length === 0 ? (
         <EmptyState
           title="还没有项目"
-          description="项目用于隔离工作区内的 API Key。"
           action={<Button onClick={openCreate}>新建项目</Button>}
         />
       ) : (
@@ -199,12 +201,6 @@ export function ProjectsTab({ workspaceId }: { workspaceId: string }) {
             onSubmit={form.handleSubmit((values) => saveMutation.mutate(values))}
             noValidate
           >
-            {saveMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>{editing ? '保存失败' : '创建失败'}</AlertTitle>
-                <AlertDescription>{saveMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
 
             <FieldGroup>
               <Field data-invalid={!!form.formState.errors.name}>

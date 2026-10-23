@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -11,7 +12,6 @@ import { PageHeader } from '@/components/common/page-header'
 import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -105,7 +105,10 @@ export function ModelGroupDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ['model-group', groupId] })
       void queryClient.invalidateQueries({ queryKey: ['model-groups'] })
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError('保存失败', error)
+    },
   })
 
   if (!groupId) {
@@ -203,8 +206,7 @@ export function ModelGroupDetailPage() {
         ) : models.length === 0 ? (
           <EmptyState
             title="还没有下游模型"
-            description="下游模型是调用方请求的模型名。"
-            action={<Button onClick={() => setModelOpen(true)}>新建下游模型</Button>}
+              action={<Button onClick={() => setModelOpen(true)}>新建下游模型</Button>}
           />
         ) : (
           <Table>
@@ -273,12 +275,6 @@ export function ModelGroupDetailPage() {
             onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
             noValidate
           >
-            {mutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>保存失败</AlertTitle>
-                <AlertDescription>{mutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
             <FieldGroup>
               <Field data-invalid={!!form.formState.errors.name}>
                 <FieldLabel htmlFor="edit-group-name">名称</FieldLabel>

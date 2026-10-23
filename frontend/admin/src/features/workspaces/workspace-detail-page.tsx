@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -10,7 +11,6 @@ import { PageHeader } from '@/components/common/page-header'
 import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -82,7 +82,10 @@ export function WorkspaceDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId] })
       void queryClient.invalidateQueries({ queryKey: ['workspaces'] })
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError('保存失败', error)
+    },
   })
 
   if (!workspaceId) {
@@ -179,12 +182,6 @@ export function WorkspaceDetailPage() {
             onSubmit={form.handleSubmit((values) => updateMutation.mutate(values))}
             noValidate
           >
-            {updateMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>保存失败</AlertTitle>
-                <AlertDescription>{updateMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
 
             <FieldGroup>
               <Field data-invalid={!!form.formState.errors.name}>

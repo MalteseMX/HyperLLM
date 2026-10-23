@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
@@ -17,7 +18,6 @@ import { Pagination } from '@/components/common/pagination'
 import { ResourceSelectField } from '@/components/common/resource-select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -100,7 +100,10 @@ export function WorkspacesPage() {
       form.reset()
       void queryClient.invalidateQueries({ queryKey: ['workspaces'] })
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError('创建失败', error)
+    },
   })
 
   function closeSheet(next: boolean) {
@@ -140,7 +143,6 @@ export function WorkspacesPage() {
       ) : items.length === 0 ? (
         <EmptyState
           title={offset > 0 ? '这一页没有记录' : '还没有工作区'}
-          description="创建工作区后即可添加成员、项目和钱包。"
           action={<Button onClick={() => setOpen(true)}>新建工作区</Button>}
         />
       ) : (
@@ -215,14 +217,6 @@ export function WorkspacesPage() {
             onSubmit={form.handleSubmit((values) => createMutation.mutate(values))}
             noValidate
           >
-            {createMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>创建失败</AlertTitle>
-                <AlertDescription>
-                  {createMutation.error.message}
-                </AlertDescription>
-              </Alert>
-            ) : null}
 
             <FieldGroup>
               <Field data-invalid={!!form.formState.errors.name}>

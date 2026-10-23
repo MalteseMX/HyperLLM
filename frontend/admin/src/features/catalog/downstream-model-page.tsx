@@ -152,8 +152,7 @@ export function DownstreamModelPage() {
         ) : routes.length === 0 ? (
           <EmptyState
             title="还没有路由"
-            description="路由把下游模型指向供应商模型。"
-            action={<Button onClick={openCreateRoute}>新建路由</Button>}
+              action={<Button onClick={openCreateRoute}>新建路由</Button>}
           />
         ) : (
           <Table>

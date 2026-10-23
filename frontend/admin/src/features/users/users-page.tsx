@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
@@ -16,7 +17,6 @@ import { Pagination } from '@/components/common/pagination'
 import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -107,7 +107,10 @@ export function UsersPage() {
       createForm.reset()
       invalidate()
     },
-    onError: (error) => applyServerErrors(createForm.setError, error),
+    onError: (error) => {
+      applyServerErrors(createForm.setError, error)
+      notifyError('创建失败', error)
+    },
   })
 
   const updateMutation = useMutation({
@@ -126,7 +129,10 @@ export function UsersPage() {
       editForm.reset()
       invalidate()
     },
-    onError: (error) => applyServerErrors(editForm.setError, error),
+    onError: (error) => {
+      applyServerErrors(editForm.setError, error)
+      notifyError('保存失败', error)
+    },
   })
 
   function closeCreate(next: boolean) {
@@ -178,7 +184,6 @@ export function UsersPage() {
       ) : items.length === 0 ? (
         <EmptyState
           title={offset > 0 ? '这一页没有记录' : '还没有用户'}
-          description="创建用户后即可加入工作区。"
           action={<Button onClick={() => setCreateOpen(true)}>新建用户</Button>}
         />
       ) : (
@@ -249,12 +254,6 @@ export function UsersPage() {
             )}
             noValidate
           >
-            {createMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>创建失败</AlertTitle>
-                <AlertDescription>{createMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
             <FieldGroup>
               <Field data-invalid={!!createForm.formState.errors.email}>
                 <FieldLabel htmlFor="user-email">邮箱</FieldLabel>
@@ -314,12 +313,6 @@ export function UsersPage() {
             )}
             noValidate
           >
-            {updateMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>保存失败</AlertTitle>
-                <AlertDescription>{updateMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
             <FieldGroup>
               <Field data-invalid={!!editForm.formState.errors.email}>
                 <FieldLabel htmlFor="edit-user-email">邮箱</FieldLabel>

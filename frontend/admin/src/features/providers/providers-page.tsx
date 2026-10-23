@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
@@ -16,7 +17,6 @@ import { PageHeader } from '@/components/common/page-header'
 import { Pagination } from '@/components/common/pagination'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -91,7 +91,10 @@ export function ProvidersPage() {
       void queryClient.invalidateQueries({ queryKey: ['providers'] })
       void navigate(`/providers/${provider.id}`)
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError('创建失败', error)
+    },
   })
 
   function close(next: boolean) {
@@ -123,7 +126,6 @@ export function ProvidersPage() {
       ) : items.length === 0 ? (
         <EmptyState
           title={offset > 0 ? '这一页没有记录' : '还没有供应商'}
-          description="供应商提供上游模型和凭据。"
           action={<Button onClick={() => setOpen(true)}>新建供应商</Button>}
         />
       ) : (
@@ -202,12 +204,6 @@ export function ProvidersPage() {
             onSubmit={form.handleSubmit((values) => createMutation.mutate(values))}
             noValidate
           >
-            {createMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>创建失败</AlertTitle>
-                <AlertDescription>{createMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
 
             <FieldGroup>
               <Field data-invalid={!!form.formState.errors.name}>

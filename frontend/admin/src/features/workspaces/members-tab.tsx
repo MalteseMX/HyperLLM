@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -11,7 +12,6 @@ import { ErrorState } from '@/components/common/error-state'
 import { ResourceSelectField } from '@/components/common/resource-select-field'
 import { SelectField } from '@/components/common/select-field'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -64,7 +64,6 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
   const queryClient = useQueryClient()
   const [addOpen, setAddOpen] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<WorkspaceMember | null>(null)
-  const [actionError, setActionError] = useState<unknown>(null)
 
   const membersQuery = useQuery({
     queryKey: ['workspace', workspaceId, 'members'],
@@ -98,12 +97,11 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
     onSuccess: () => {
       setAddOpen(false)
       form.reset()
-      setActionError(null)
       invalidate()
     },
     onError: (error) => {
       applyServerErrors(form.setError, error)
-      setActionError(error)
+      notifyError('操作失败', error)
     },
   })
 
@@ -116,11 +114,10 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
       role: string
     }) => updateWorkspaceMember(workspaceId, userId, role),
     onSuccess: () => {
-      setActionError(null)
       invalidate()
     },
     onError: (error) => {
-      setActionError(error)
+      notifyError('操作失败', error)
       invalidate()
     },
   })
@@ -129,10 +126,9 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
     mutationFn: (userId: string) => removeWorkspaceMember(workspaceId, userId),
     onSuccess: () => {
       setRemoveTarget(null)
-      setActionError(null)
       invalidate()
     },
-    onError: (error) => setActionError(error),
+    onError: (error) => notifyError('操作失败', error),
   })
 
   const members = membersQuery.data ?? []
@@ -146,7 +142,6 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
     if (!next) {
       form.reset()
       addMutation.reset()
-      setActionError(null)
     }
   }
 
@@ -160,7 +155,6 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
         </Button>
       </div>
 
-      {actionError ? <ErrorState error={actionError} title="操作失败" /> : null}
 
       {membersQuery.isPending ? (
         <TableSkeleton rows={3} />
@@ -172,7 +166,6 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
       ) : members.length === 0 ? (
         <EmptyState
           title="还没有成员"
-          description="添加成员后，该用户才能访问工作区。"
           action={<Button onClick={() => setAddOpen(true)}>添加成员</Button>}
         />
       ) : (
@@ -238,12 +231,6 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
             onSubmit={form.handleSubmit((values) => addMutation.mutate(values))}
             noValidate
           >
-            {addMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>添加失败</AlertTitle>
-                <AlertDescription>{addMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
 
             <FieldGroup>
               <Field data-invalid={!!form.formState.errors.userId}>

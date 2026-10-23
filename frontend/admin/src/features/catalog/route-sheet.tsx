@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -6,7 +7,6 @@ import { z } from 'zod'
 import { ErrorState } from '@/components/common/error-state'
 import { ResourceSelectField } from '@/components/common/resource-select-field'
 import { SelectField } from '@/components/common/select-field'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -146,7 +146,10 @@ export function RouteSheet({
         queryKey: ['downstream', downstreamModelId, 'routes'],
       })
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError(isEdit ? '保存失败' : '创建失败', error)
+    },
   })
 
   function close(next: boolean) {
@@ -197,12 +200,6 @@ export function RouteSheet({
           })}
           noValidate
         >
-          {mutation.error ? (
-            <Alert variant="destructive">
-              <AlertTitle>{isEdit ? '保存失败' : '创建失败'}</AlertTitle>
-              <AlertDescription>{mutation.error.message}</AlertDescription>
-            </Alert>
-          ) : null}
 
           {lookup.providersQuery.error ? (
             <ErrorState

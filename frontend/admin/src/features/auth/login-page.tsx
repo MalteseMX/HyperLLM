@@ -4,7 +4,6 @@ import { EyeIcon, EyeOffIcon } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -29,6 +28,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { AuthSplash } from '@/components/common/auth-splash'
 import { ApiError } from '@/lib/api/client'
+import { notifyError } from '@/lib/notify'
 import { useAuth } from '@/features/auth/auth-context'
 
 const loginSchema = z.object({
@@ -45,7 +45,6 @@ export function LoginPage() {
   const location = useLocation()
   const [step, setStep] = useState<'credentials' | 'totp' | 'recovery'>('credentials')
   const [showPassword, setShowPassword] = useState(false)
-  const [serverError, setServerError] = useState<ApiError | null>(null)
 
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -59,7 +58,6 @@ export function LoginPage() {
   function changeStep(next: 'credentials' | 'totp' | 'recovery') {
     form.setValue('code', '')
     form.clearErrors('code')
-    setServerError(null)
     setStep(next)
   }
 
@@ -73,7 +71,6 @@ export function LoginPage() {
   }
 
   const onSubmit = form.handleSubmit(async (values) => {
-    setServerError(null)
     const code = values.code?.trim() ?? ''
     if (step !== 'credentials' && !code) {
       form.setError('code', { message: step === 'totp' ? '请输入验证码' : '请输入恢复码' })
@@ -98,10 +95,8 @@ export function LoginPage() {
     } catch (error) {
       if (error instanceof ApiError && error.code === 'second_factor_required') {
         changeStep('totp')
-      } else if (error instanceof ApiError) {
-        setServerError(error)
       } else {
-        setServerError(new ApiError(0, 'unknown_error', '登录失败', ''))
+        notifyError('登录失败', error)
       }
     }
   })
@@ -111,26 +106,11 @@ export function LoginPage() {
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle>{step === 'credentials' ? '登录管理后台' : '两步验证'}</CardTitle>
-          <CardDescription>
-            {step === 'credentials' ? '输入管理员邮箱和密码。' : `正在验证 ${form.getValues('email')}`}
-          </CardDescription>
+          {step !== 'credentials' && <CardDescription>正在验证 {form.getValues('email')}</CardDescription>}
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} noValidate>
             <FieldGroup>
-              {serverError ? (
-                <Alert variant="destructive">
-                  <AlertTitle>登录失败</AlertTitle>
-                  <AlertDescription>
-                    {serverError.message}
-                    {serverError.requestId ? (
-                      <span className="mt-1 block font-mono text-xs">
-                        requestId: {serverError.requestId}
-                      </span>
-                    ) : null}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
 
               {step === 'credentials' ? (
                 <>
@@ -185,11 +165,7 @@ export function LoginPage() {
                     aria-invalid={!!form.formState.errors.code}
                     {...form.register('code')}
                   />
-                  <FieldDescription>
-                    {step === 'totp'
-                      ? '输入身份验证器中显示的 6 位验证码。'
-                      : '输入启用两步验证时保存的一条恢复码，使用后该条恢复码将失效。'}
-                  </FieldDescription>
+                  {step === 'recovery' && <FieldDescription>恢复码使用后失效。</FieldDescription>}
                   <FieldError errors={[form.formState.errors.code]} />
                 </Field>
               )}

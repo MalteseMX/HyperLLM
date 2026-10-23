@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -12,7 +13,6 @@ import { PageHeader } from '@/components/common/page-header'
 import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -108,7 +108,10 @@ export function ProviderDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ['provider', providerId] })
       void queryClient.invalidateQueries({ queryKey: ['providers'] })
     },
-    onError: (error) => applyServerErrors(editForm.setError, error),
+    onError: (error) => {
+      applyServerErrors(editForm.setError, error)
+      notifyError('保存失败', error)
+    },
   })
 
   const credentialMutation = useMutation({
@@ -120,7 +123,10 @@ export function ProviderDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ['provider', providerId] })
       void queryClient.invalidateQueries({ queryKey: ['providers'] })
     },
-    onError: (error) => applyServerErrors(credentialForm.setError, error),
+    onError: (error) => {
+      applyServerErrors(credentialForm.setError, error)
+      notifyError('保存失败', error)
+    },
   })
 
   const deleteCredentialMutation = useMutation({
@@ -130,6 +136,7 @@ export function ProviderDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ['provider', providerId] })
       void queryClient.invalidateQueries({ queryKey: ['providers'] })
     },
+    onError: (error) => notifyError('删除失败', error),
   })
 
   if (!providerId) {
@@ -277,8 +284,7 @@ export function ProviderDetailPage() {
         ) : models.length === 0 ? (
           <EmptyState
             title="还没有供应商模型"
-            description="供应商模型是路由的上游目标。"
-            action={<Button onClick={() => setModelOpen(true)}>新建模型</Button>}
+              action={<Button onClick={() => setModelOpen(true)}>新建模型</Button>}
           />
         ) : (
           <Table>
@@ -342,12 +348,6 @@ export function ProviderDetailPage() {
             )}
             noValidate
           >
-            {editMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>保存失败</AlertTitle>
-                <AlertDescription>{editMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
             <FieldGroup>
               <Field data-invalid={!!editForm.formState.errors.name}>
                 <FieldLabel htmlFor="edit-provider-name">名称</FieldLabel>
@@ -409,14 +409,6 @@ export function ProviderDetailPage() {
             )}
             noValidate
           >
-            {credentialMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>保存失败</AlertTitle>
-                <AlertDescription>
-                  {credentialMutation.error.message}
-                </AlertDescription>
-              </Alert>
-            ) : null}
             <Field data-invalid={!!credentialForm.formState.errors.credential}>
               <FieldLabel htmlFor="provider-credential-value">凭据</FieldLabel>
               <Input

@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
@@ -17,7 +18,6 @@ import { Pagination } from '@/components/common/pagination'
 import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -99,7 +99,10 @@ export function ModelGroupsPage() {
       form.reset()
       void queryClient.invalidateQueries({ queryKey: ['model-groups'] })
     },
-    onError: (error) => applyServerErrors(form.setError, error),
+    onError: (error) => {
+      applyServerErrors(form.setError, error)
+      notifyError('创建失败', error)
+    },
   })
 
   function close(next: boolean) {
@@ -131,7 +134,6 @@ export function ModelGroupsPage() {
       ) : items.length === 0 ? (
         <EmptyState
           title={offset > 0 ? '这一页没有记录' : '还没有模型组'}
-          description="模型组承载对外暴露的模型。"
           action={<Button onClick={() => setOpen(true)}>新建模型组</Button>}
         />
       ) : (
@@ -206,12 +208,6 @@ export function ModelGroupsPage() {
             onSubmit={form.handleSubmit((values) => createMutation.mutate(values))}
             noValidate
           >
-            {createMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>创建失败</AlertTitle>
-                <AlertDescription>{createMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
             <FieldGroup>
               <Field data-invalid={!!form.formState.errors.name}>
                 <FieldLabel htmlFor="group-name">名称</FieldLabel>

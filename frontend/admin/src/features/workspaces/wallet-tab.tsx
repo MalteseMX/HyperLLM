@@ -1,3 +1,4 @@
+import { notifyError } from '@/lib/notify'
 import { useEffect, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
@@ -159,7 +160,10 @@ export function WalletTab({
       })
       void queryClient.invalidateQueries({ queryKey: ['ledger', workspaceId] })
     },
-    onError: (error) => applyServerErrors(currencyForm.setError, error),
+    onError: (error) => {
+      applyServerErrors(currencyForm.setError, error)
+      notifyError('创建失败', error)
+    },
   })
 
   const adjustMutation = useMutation({
@@ -180,7 +184,10 @@ export function WalletTab({
         queryKey: ['workspace', workspaceId, 'wallet'],
       })
     },
-    onError: (error) => applyServerErrors(adjustForm.setError, error),
+    onError: (error) => {
+      applyServerErrors(adjustForm.setError, error)
+      notifyError('调整失败', error)
+    },
   })
 
   function submitAdjust(values: AdjustValues) {
@@ -218,7 +225,6 @@ export function WalletTab({
       <>
         <EmptyState
           title="尚未创建钱包"
-          description="钱包用于预占和结算调用费用。"
           action={<Button onClick={() => setCreateOpen(true)}>创建钱包</Button>}
         />
         <Sheet open={createOpen} onOpenChange={setCreateOpen}>
@@ -234,12 +240,6 @@ export function WalletTab({
               )}
               noValidate
             >
-              {createMutation.error ? (
-                <Alert variant="destructive">
-                  <AlertTitle>创建失败</AlertTitle>
-                  <AlertDescription>{createMutation.error.message}</AlertDescription>
-                </Alert>
-              ) : null}
               <Field data-invalid={!!currencyForm.formState.errors.currency}>
                 <FieldLabel htmlFor="wallet-currency">币种</FieldLabel>
                 <Input
@@ -343,8 +343,7 @@ export function WalletTab({
         ) : entries.length === 0 ? (
           <EmptyState
             title="还没有账本记录"
-            description="调用计费和人工调整都会写入账本。"
-          />
+            />
         ) : (
           <>
             <Table>
@@ -431,12 +430,6 @@ export function WalletTab({
             onSubmit={adjustForm.handleSubmit(submitAdjust)}
             noValidate
           >
-            {adjustMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>调整失败</AlertTitle>
-                <AlertDescription>{adjustMutation.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
 
             <FieldGroup>
               <Field>
