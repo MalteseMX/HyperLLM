@@ -13,6 +13,7 @@ export interface LoginInput {
 export interface AuthContextValue {
   status: AuthStatus
   user: UserAccount | null
+  setUser: (user: UserAccount) => void
   login: (input: LoginInput) => Promise<void>
   logout: () => Promise<void>
 }

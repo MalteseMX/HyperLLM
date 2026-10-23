@@ -1,6 +1,7 @@
 package app.maltese.hyperllm.console.account;
 
 import app.maltese.hyperllm.console.audit.AuditService;
+import app.maltese.hyperllm.console.auth.UserAuthService;
 import app.maltese.hyperllm.console.error.ApiException;
 import app.maltese.hyperllm.console.error.ErrorCode;
 import app.maltese.hyperllm.console.security.UserPrincipal;
@@ -16,10 +17,12 @@ public class MeService {
 
     private final UserAccountRepository users;
     private final AuditService audit;
+    private final UserAuthService auth;
 
-    public MeService(UserAccountRepository users, AuditService audit) {
+    public MeService(UserAccountRepository users, AuditService audit, UserAuthService auth) {
         this.users = users;
         this.audit = audit;
+        this.auth = auth;
     }
 
     public MeDtos.UserResponse get(UserPrincipal principal) {
@@ -54,12 +57,13 @@ public class MeService {
                         ErrorCode.NOT_FOUND, "user account not found"));
     }
 
-    private static MeDtos.UserResponse map(UserAccount account) {
+    private MeDtos.UserResponse map(UserAccount account) {
         return new MeDtos.UserResponse(
                 account.id(),
                 account.email(),
                 account.displayName(),
                 account.status().wireValue(),
+                auth.totpEnabled(account.id()),
                 account.createdAt(),
                 account.updatedAt());
     }

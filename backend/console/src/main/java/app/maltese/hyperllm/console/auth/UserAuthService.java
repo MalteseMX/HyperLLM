@@ -160,6 +160,12 @@ public class UserAuthService {
         return new AuthDtos.RecoveryCodesResponse(generated.plaintext());
     }
 
+    public boolean totpEnabled(UUID userId) {
+        return repository.findById(userId)
+                .map(UserAuthRepository.AuthAccount::totpEnabled)
+                .orElse(false);
+    }
+
     public void createCredential(UUID adminId, String password) {
         repository.createCredential(adminId, passwordHasher.hash(password));
     }

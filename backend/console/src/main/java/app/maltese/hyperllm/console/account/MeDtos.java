@@ -14,6 +14,7 @@ public final class MeDtos {
             String email,
             String displayName,
             String status,
+            boolean totpEnabled,
             Instant createdAt,
             Instant updatedAt
     ) {

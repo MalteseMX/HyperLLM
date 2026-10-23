@@ -1,5 +1,5 @@
 import { request } from '@/lib/api/client'
-import type { LoginRequest, TokenResponse, UserAccount } from '@/lib/api/types'
+import type { LoginRequest, TokenResponse, UserAccount, TotpSetup, RecoveryCodes } from '@/lib/api/types'
 
 export function login(body: LoginRequest): Promise<TokenResponse> {
   return request('/v1/console/auth/login', { method: 'POST', body, auth: false })
@@ -11,4 +11,20 @@ export function logout(): Promise<void> {
 
 export function getCurrentUser(): Promise<UserAccount> {
   return request('/v1/console/me')
+}
+
+export function updateCurrentUser(displayName: string): Promise<UserAccount> {
+  return request('/v1/console/me', { method: 'PATCH', body: { displayName } })
+}
+
+export function setupTotp(): Promise<TotpSetup> {
+  return request('/v1/console/auth/totp/setup', { method: 'POST' })
+}
+
+export function confirmTotp(code: string): Promise<RecoveryCodes> {
+  return request('/v1/console/auth/totp/confirm', { method: 'POST', body: { code }, retryOn401: false, clearOn401: false })
+}
+
+export function regenerateRecoveryCodes(): Promise<RecoveryCodes> {
+  return request('/v1/console/auth/recovery-codes', { method: 'POST' })
 }

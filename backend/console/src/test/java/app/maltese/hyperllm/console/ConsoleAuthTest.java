@@ -86,7 +86,8 @@ class ConsoleAuthTest {
         mvc.perform(get("/v1/console/me")
                         .header("Authorization", "Bearer " + access))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.email").value(email));
+                .andExpect(jsonPath("$.data.email").value(email))
+                .andExpect(jsonPath("$.data.totpEnabled").value(false));
 
         mvc.perform(post("/v1/console/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -115,6 +116,11 @@ class ConsoleAuthTest {
                                 {"code":"%s"}
                                 """.formatted(code)))
                 .andExpect(status().isOk());
+
+        mvc.perform(get("/v1/console/me")
+                        .header("Authorization", "Bearer " + access))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totpEnabled").value(true));
 
         for (int attempt = 0; attempt < 10; attempt++) {
             mvc.perform(post("/v1/console/auth/login")

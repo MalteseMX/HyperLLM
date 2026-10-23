@@ -48,6 +48,7 @@ interface RequestOptions {
   body?: unknown
   auth?: boolean
   retryOn401?: boolean
+  clearOn401?: boolean
   signal?: AbortSignal
 }
 
@@ -155,7 +156,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const envelope = asEnvelope(payload)
 
   if (!response.ok || (envelope && envelope.code !== 'ok')) {
-    if (response.status === 401 && apiSensitive) {
+    if (response.status === 401 && apiSensitive && options.clearOn401 !== false) {
       clearSession()
     }
     throw new ApiError(

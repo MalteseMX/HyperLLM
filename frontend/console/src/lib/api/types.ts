@@ -32,6 +32,16 @@ export interface UserAccount {
   email: string
   displayName: string | null
   status: string
+  totpEnabled: boolean
   createdAt: string
   updatedAt: string
+}
+
+export interface TotpSetup {
+  secret: string
+  otpauthUri: string
+}
+
+export interface RecoveryCodes {
+  codes: string[]
 }
