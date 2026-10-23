@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
+import { ApiKeys } from '@/features/workspaces/api-keys'
 import { useWorkspace } from '@/features/workspaces/workspace-context'
 import { createProject, getProject, listProjects, updateProject } from '@/lib/api/endpoints'
 import type { Project } from '@/lib/api/types'
@@ -50,6 +51,7 @@ export function ProjectPage() {
   if (project.workspaceId !== workspace.id) return <p>该项目不属于当前工作区。</p>
   return <section className="space-y-5"><Link className="text-sm text-muted-foreground hover:underline" to={`/workspaces/${workspace.id}/projects`}>返回项目</Link><div className="flex justify-between"><h2 className="text-lg font-semibold">{project.name}</h2>{(role === 'owner' || role === 'admin') && <Button variant="outline" onClick={() => setOpen(true)}>编辑项目</Button>}</div>
     <dl className="grid gap-4 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">项目 ID</dt><dd className="break-all">{project.id}</dd></div><div><dt className="text-muted-foreground">标识</dt><dd>{project.slug}</dd></div><div><dt className="text-muted-foreground">状态</dt><dd>{project.status === 'active' ? '启用' : '已归档'}</dd></div><div><dt className="text-muted-foreground">创建时间</dt><dd>{formatDateTime(project.createdAt)}</dd></div></dl>
+    {(role === 'owner' || role === 'admin') && <ApiKeys projectId={project.id} />}
     <Dialog open={open} onOpenChange={setOpen}><DialogContent><DialogHeader><DialogTitle>编辑项目</DialogTitle><DialogDescription>修改项目资料或状态。</DialogDescription></DialogHeader><ProjectForm workspaceId={workspace.id} project={project} onDone={(updated) => { setOpen(false); client.setQueryData(['project', project.id], updated); void client.invalidateQueries({ queryKey: ['projects', workspace.id] }) }} /></DialogContent></Dialog>
   </section>
 }

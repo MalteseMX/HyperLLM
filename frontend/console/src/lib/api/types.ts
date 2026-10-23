@@ -71,3 +71,16 @@ export interface Project {
   createdAt: string
   updatedAt: string
 }
+
+export interface ApiKey {
+  id: string
+  workspaceId: string
+  projectId: string
+  name: string
+  keyPrefix: string
+  status: string
+  expiresAt: string | null
+  lastUsedAt: string | null
+  createdAt: string
+  revokedAt: string | null
+}

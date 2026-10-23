@@ -72,3 +72,15 @@ export function createProject(workspaceId: string, body: { name: string; slug: s
 export function updateProject(id: string, body: { name: string; slug: string; status: string }): Promise<import('./types').Project> {
   return request(`/v1/console/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body })
 }
+
+export function listApiKeys(projectId: string): Promise<import('./types').ApiKey[]> {
+  return request(`/v1/console/projects/${encodeURIComponent(projectId)}/api-keys`)
+}
+
+export function createApiKey(projectId: string, body: { name: string; expiresAt: string | null }): Promise<{ key: import('./types').ApiKey; plaintext: string }> {
+  return request(`/v1/console/projects/${encodeURIComponent(projectId)}/api-keys`, { method: 'POST', body })
+}
+
+export function revokeApiKey(id: string): Promise<import('./types').ApiKey> {
+  return request(`/v1/console/api-keys/${encodeURIComponent(id)}/revoke`, { method: 'POST' })
+}
