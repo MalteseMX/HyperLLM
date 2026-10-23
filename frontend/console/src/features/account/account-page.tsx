@@ -4,12 +4,11 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
+import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { CopyButton } from '@/components/common/copy-button'
-import { ErrorState } from '@/components/common/error-state'
 import { PageHeader } from '@/components/common/page-header'
 import { StatusBadge } from '@/components/common/status-badge'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -39,6 +38,7 @@ import {
   updateCurrentUser,
 } from '@/lib/api/endpoints'
 import { formatDateTime } from '@/lib/format'
+import { notifyError } from '@/lib/notify'
 import type { TotpSetup } from '@/lib/api/types'
 import { useAuth } from '@/features/auth/auth-context'
 
@@ -62,6 +62,7 @@ function TotpQrCode({ uri }: { uri: string }) {
       () => {
         if (active) {
           setImage({ failed: true })
+          toast.error('二维码生成失败，请使用密钥手动添加')
         }
       },
     )
@@ -74,7 +75,7 @@ function TotpQrCode({ uri }: { uri: string }) {
     return <p role="status" className="text-sm text-muted-foreground">正在生成二维码…</p>
   }
   if ('failed' in image) {
-    return <p role="alert" className="text-sm text-destructive">二维码生成失败，可使用下方密钥手动添加。</p>
+    return null
   }
   return (
     <img
@@ -169,7 +170,9 @@ export function AccountPage() {
     onSuccess: (data) => {
       queryClient.setQueryData(['user', 'me'], data)
       setUser(data)
+      toast.success('显示名称已保存')
     },
+    onError: (error) => notifyError('保存失败', error),
   })
 
   const setupMutation = useMutation({
@@ -179,6 +182,7 @@ export function AccountPage() {
       setSetupOpen(true)
     },
     onError: (error) => {
+      notifyError('无法启用两步验证', error)
       if (error instanceof ApiError && error.status === 409) {
         void queryClient.invalidateQueries({ queryKey: ['user', 'me'] })
       }
@@ -195,6 +199,7 @@ export function AccountPage() {
       setRecoveryOpen(true)
       void queryClient.invalidateQueries({ queryKey: ['user', 'me'] })
     },
+    onError: (error) => notifyError('验证失败', error),
   })
 
   const regenerateMutation = useMutation({
@@ -204,6 +209,7 @@ export function AccountPage() {
       setRecoveryCodes(data.codes)
       setRecoveryOpen(true)
     },
+    onError: (error) => notifyError('恢复码生成失败', error),
   })
 
   function closeSetup(open: boolean) {
@@ -259,7 +265,6 @@ export function AccountPage() {
         <Field><FieldLabel htmlFor="display-name">修改显示名称</FieldLabel>
           <Input id="display-name" value={displayName} maxLength={120} onChange={(event) => setDisplayName(event.target.value)} />
         </Field>
-        {profileMutation.error ? <ErrorState error={profileMutation.error} title="保存失败" /> : null}
         <div><Button type="submit" disabled={profileMutation.isPending || displayName === (me.displayName ?? '')}>保存</Button></div>
       </form>
       <Separator />
@@ -268,19 +273,9 @@ export function AccountPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-col gap-1">
             <h2 className="text-base font-medium">两步验证</h2>
-            <p className="text-sm text-muted-foreground">
-              登录时使用验证器验证码，无法使用验证器时可用恢复码。
-            </p>
           </div>
           <StatusBadge status={me.totpEnabled ? 'active' : 'disabled'} />
         </div>
-
-        {setupMutation.error ? (
-          <ErrorState
-            error={setupMutation.error}
-            title="无法启用两步验证"
-          />
-        ) : null}
 
         {me.totpEnabled ? (
           <div>
@@ -351,20 +346,6 @@ export function AccountPage() {
               </div>
             </details>
 
-            {confirmMutation.error ? (
-              <Alert variant="destructive">
-                <AlertTitle>验证失败</AlertTitle>
-                <AlertDescription>
-                  {confirmMutation.error instanceof ApiError
-                    ? confirmMutation.error.message
-                    : '请重试。'}
-                  {confirmMutation.error instanceof ApiError && confirmMutation.error.requestId ? (
-                    <span className="mt-1 block font-mono text-xs">requestId: {confirmMutation.error.requestId}</span>
-                  ) : null}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-
             <Field data-invalid={!!confirmForm.formState.errors.code}>
               <FieldLabel htmlFor="totp-code">验证码</FieldLabel>
               <Input
@@ -405,9 +386,6 @@ export function AccountPage() {
         title="重新生成恢复码"
         description="现有恢复码会立即失效。"
         confirmLabel={regenerateMutation.isError ? '重试' : '生成'}
-        error={regenerateMutation.error ? (
-          <ErrorState error={regenerateMutation.error} title="恢复码生成失败" />
-        ) : null}
         pending={regenerateMutation.isPending}
         onConfirm={() => regenerateMutation.mutate()}
       />

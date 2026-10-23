@@ -11,7 +11,7 @@ export function ModelsPage() {
   const query = useQuery({ queryKey: ['models'], queryFn: listModels })
   const term = search.trim().toLowerCase()
   const models = query.data?.filter((model) => `${model.name} ${model.displayName ?? ''} ${model.modelGroup}`.toLowerCase().includes(term)) ?? []
-  return <div className="space-y-5"><div><h1 className="text-2xl font-semibold">模型</h1><p className="text-sm text-muted-foreground">浏览可用模型及其能力。</p></div><div className="max-w-sm"><label htmlFor="model-search" className="sr-only">搜索模型</label><Input id="model-search" placeholder="搜索模型名称或分组" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+  return <div className="space-y-5"><div><h1 className="text-2xl font-semibold">模型</h1></div><div className="max-w-sm"><label htmlFor="model-search" className="sr-only">搜索模型</label><Input id="model-search" placeholder="搜索模型名称或分组" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
     {query.isPending ? <p>加载中…</p> : query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : models.length === 0 ? <EmptyState title={term ? '没有匹配的模型' : '暂无可用模型'} /> : <div className="divide-y rounded-lg border">{models.map((model) => <Link key={model.id} to={`/models/${model.id}`} className="block p-4 hover:bg-muted"><div className="font-medium">{model.displayName || model.name}</div><div className="text-sm text-muted-foreground">{model.name} · {model.modelGroup}</div></Link>)}</div>}
   </div>
 }

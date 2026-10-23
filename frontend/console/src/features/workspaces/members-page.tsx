@@ -4,13 +4,13 @@ import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { ErrorState } from '@/components/common/error-state'
 import { useAuth } from '@/features/auth/auth-context'
 import { canManageMember, canRemoveMember } from '@/features/workspaces/member-permissions'
 import { useWorkspace } from '@/features/workspaces/workspace-context'
 import { addMember, removeMember, updateMember } from '@/lib/api/endpoints'
 import type { WorkspaceMember } from '@/lib/api/types'
 import { formatDateTime } from '@/lib/format'
+import { notifyError } from '@/lib/notify'
 
 const roleLabels = { owner: '所有者', admin: '管理员', member: '成员' }
 type Role = WorkspaceMember['role']
@@ -40,6 +40,7 @@ export function MembersPage() {
       void queryClient.invalidateQueries({ queryKey: ['workspaces'] })
       if (removedSelf) navigate('/workspaces')
     },
+    onError: (error) => notifyError('操作失败', error),
   })
   function open(next: Action) {
     mutation.reset()
@@ -59,7 +60,6 @@ export function MembersPage() {
       <form className="space-y-4" onSubmit={submit}>
         {action?.kind === 'add' && <div className="space-y-2"><label htmlFor="member-id">用户 ID</label><Input id="member-id" value={userId} onChange={(event) => setUserId(event.target.value)} required pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" /></div>}
         {action?.kind !== 'remove' && <div className="space-y-2"><label htmlFor="member-role">角色</label><select id="member-role" className="border-input bg-background h-9 w-full rounded-md border px-3" value={selectedRole} onChange={(event) => setSelectedRole(event.target.value as Role)}><option value="member" disabled={lastOwner}>成员</option><option value="admin" disabled={lastOwner}>管理员</option>{role === 'owner' && <option value="owner">所有者</option>}</select>{lastOwner && <p className="text-sm text-muted-foreground">工作区至少需要一位所有者。</p>}</div>}
-        {mutation.error && <ErrorState error={mutation.error} title="操作失败" />}
         <Button type="submit" variant={action?.kind === 'remove' ? 'destructive' : 'default'} disabled={mutation.isPending || (action?.kind === 'edit' && selectedRole === action.member.role)}>{mutation.isPending ? '处理中…' : action?.kind === 'remove' ? '确认移除' : '保存'}</Button>
       </form>
     </DialogContent></Dialog>
