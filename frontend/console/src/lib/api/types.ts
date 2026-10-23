@@ -1,0 +1,21 @@
+export interface ApiFieldError {
+  field: string
+  code: string
+  message: string
+}
+
+export interface ApiEnvelope<T> {
+  code: string
+  message: string
+  data: T
+  errors: ApiFieldError[]
+  requestId: string
+}
+
+export interface TokenResponse {
+  tokenType: string
+  accessToken: string
+  accessExpiresAt: string
+  refreshToken: string
+  refreshExpiresAt: string
+}
