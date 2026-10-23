@@ -84,3 +84,30 @@ export interface ApiKey {
   createdAt: string
   revokedAt: string | null
 }
+
+export interface Wallet {
+  id: string
+  workspaceId: string
+  currency: string
+  status: string
+  balance: string
+  updatedAt: string
+}
+
+export interface LedgerEntry {
+  id: string
+  seq: number
+  requestId: string | null
+  kind: string
+  direction: string
+  amount: string
+  heldAmount: string
+  usageSource: string
+  usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
+  createdAt: string
+}
+
+export interface LedgerSlice {
+  items: LedgerEntry[]
+  nextAfterSeq: number | null
+}
