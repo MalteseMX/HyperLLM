@@ -115,7 +115,7 @@ function RecoveryCodesDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (next) onOpenChange(true) }}>
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>恢复码</DialogTitle>
@@ -226,6 +226,10 @@ export function AccountPage() {
       <section className="flex flex-col gap-4">
         <h2 className="text-base font-medium">账户信息</h2>
         <dl className="grid gap-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">用户 ID</dt>
+            <dd className="flex items-center gap-1 break-all text-sm font-mono">{me.id}<CopyButton value={me.id} /></dd>
+          </div>
           <div className="flex flex-col gap-1">
             <dt className="text-xs text-muted-foreground">邮箱</dt>
             <dd className="text-sm">{me.email}</dd>

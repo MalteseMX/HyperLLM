@@ -111,3 +111,13 @@ export interface LedgerSlice {
   items: LedgerEntry[]
   nextAfterSeq: number | null
 }
+
+export interface CatalogModel {
+  id: string
+  modelGroupId: string
+  modelGroup: string
+  name: string
+  displayName: string
+  capabilities: Record<string, unknown>
+  status: string
+}

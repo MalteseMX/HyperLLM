@@ -48,7 +48,7 @@ interface RequestOptions {
   body?: unknown
   auth?: boolean
   retryOn401?: boolean
-  clearOn401?: boolean
+  expectedUnauthorizedMessage?: string
   signal?: AbortSignal
 }
 
@@ -145,7 +145,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   }
 
   const apiSensitive = options.auth !== false
-  if (response.status === 401 && apiSensitive && options.retryOn401 !== false) {
+  async function expectedUnauthorized(candidate: Response): Promise<boolean> {
+    if (candidate.status !== 401 || !options.expectedUnauthorizedMessage) return false
+    const envelope = asEnvelope(await readJson(candidate.clone()))
+    return envelope?.message === options.expectedUnauthorizedMessage
+  }
+  if (response.status === 401 && apiSensitive && options.retryOn401 !== false && !(await expectedUnauthorized(response))) {
     const refreshed = await refreshSession()
     if (refreshed) {
       response = await send(path, options)
@@ -156,7 +161,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const envelope = asEnvelope(payload)
 
   if (!response.ok || (envelope && envelope.code !== 'ok')) {
-    if (response.status === 401 && apiSensitive && options.clearOn401 !== false) {
+    if (response.status === 401 && apiSensitive && (!options.expectedUnauthorizedMessage || envelope?.message !== options.expectedUnauthorizedMessage)) {
       clearSession()
     }
     throw new ApiError(

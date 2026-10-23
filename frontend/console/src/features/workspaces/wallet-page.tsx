@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
 import { useWorkspace } from '@/features/workspaces/workspace-context'
+import { ApiError } from '@/lib/api/client'
 import { getWallet, listLedger } from '@/lib/api/endpoints'
 import { formatCount, formatDateTime } from '@/lib/format'
 import { formatDecimalAmount } from '@/lib/money'
@@ -12,6 +13,7 @@ export function WalletPage() {
   const wallet = useQuery({ queryKey: ['wallet', workspace.id], queryFn: () => getWallet(workspace.id) })
   const ledger = useInfiniteQuery({ queryKey: ['ledger', workspace.id], queryFn: ({ pageParam }) => listLedger(workspace.id, pageParam), initialPageParam: null as number | null, getNextPageParam: (page) => page.nextAfterSeq ?? undefined })
   if (wallet.isPending) return <p>加载中…</p>
+  if (wallet.error instanceof ApiError && wallet.error.status === 404) return <EmptyState title="钱包尚未配置" description="请联系管理员配置工作区钱包。" />
   if (wallet.error) return <ErrorState error={wallet.error} onRetry={() => void wallet.refetch()} />
   const entries = ledger.data?.pages.flatMap((page) => page.items) ?? []
   const currency = wallet.data.currency

@@ -22,7 +22,7 @@ export function setupTotp(): Promise<TotpSetup> {
 }
 
 export function confirmTotp(code: string): Promise<RecoveryCodes> {
-  return request('/v1/console/auth/totp/confirm', { method: 'POST', body: { code }, retryOn401: false, clearOn401: false })
+  return request('/v1/console/auth/totp/confirm', { method: 'POST', body: { code }, expectedUnauthorizedMessage: 'invalid totp code' })
 }
 
 export function regenerateRecoveryCodes(): Promise<RecoveryCodes> {
@@ -93,4 +93,8 @@ export function listLedger(workspaceId: string, afterSeq: number | null): Promis
   const params = new URLSearchParams({ limit: '50' })
   if (afterSeq !== null) params.set('after_seq', String(afterSeq))
   return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/ledger?${params}`)
+}
+
+export function listModels(): Promise<import('./types').CatalogModel[]> {
+  return request('/v1/console/models')
 }

@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ErrorState } from '@/components/common/error-state'
 import { useAuth } from '@/features/auth/auth-context'
+import { canManageMember, canRemoveMember } from '@/features/workspaces/member-permissions'
 import { useWorkspace } from '@/features/workspaces/workspace-context'
 import { addMember, removeMember, updateMember } from '@/lib/api/endpoints'
 import type { WorkspaceMember } from '@/lib/api/types'
@@ -50,8 +51,8 @@ export function MembersPage() {
   const lastOwner = action?.kind === 'edit' && action.member.role === 'owner' && owners === 1
   return <section className="space-y-4"><div className="flex items-center justify-between"><h2 className="text-lg font-semibold">成员</h2>{manager && <Button onClick={() => open({ kind: 'add' })}>添加成员</Button>}</div>
     <div className="overflow-x-auto rounded-lg border"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr><th className="p-3">用户 ID</th><th className="p-3">角色</th><th className="p-3">加入时间</th><th className="p-3"><span className="sr-only">操作</span></th></tr></thead><tbody>{members.map((member) => {
-      const canChange = manager && (member.role !== 'owner' || role === 'owner')
-      const canRemove = canChange && (member.role !== 'owner' || owners > 1)
+      const canChange = canManageMember(role, member.role)
+      const canRemove = canRemoveMember(role, member.role, owners)
       return <tr className="border-t" key={member.userId}><td className="p-3 font-mono">{member.userId}{member.userId === user?.id && <span className="ml-2 font-sans text-muted-foreground">（你）</span>}</td><td className="p-3">{roleLabels[member.role] ?? member.role}</td><td className="p-3">{formatDateTime(member.createdAt)}</td><td className="space-x-2 p-3 text-right">{canChange && <Button size="sm" variant="outline" onClick={() => open({ kind: 'edit', member })}>修改角色</Button>}{canRemove && <Button size="sm" variant="ghost" onClick={() => open({ kind: 'remove', member })}>移除</Button>}</td></tr>
     })}</tbody></table></div>
     <Dialog open={action !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setAction(null) }}><DialogContent><DialogHeader><DialogTitle>{action?.kind === 'add' ? '添加成员' : action?.kind === 'edit' ? '修改角色' : '移除成员'}</DialogTitle><DialogDescription>{action?.kind === 'add' ? '输入已有用户的用户 ID。' : action?.kind === 'edit' ? `修改用户 ${action.member.userId} 的角色。` : action?.kind === 'remove' ? `移除用户 ${action.member.userId} 的工作区访问权限。` : ''}</DialogDescription></DialogHeader>

@@ -9,3 +9,15 @@
 Access token 保存在内存，refresh token 保存在 localStorage，页面刷新后通过 refresh 接口恢复会话。
 
 `GET /v1/console/me` 返回 `totpEnabled`，账户页提供扫码绑定、手动添加及恢复码管理。显示名称通过 `PATCH /v1/console/me` 修改。
+
+## 工作区和项目
+
+工作区列表、资料、成员、项目和钱包使用 `/v1/console/workspaces` 下的接口。所有者和管理员可以修改工作区、管理成员和项目。所有者角色只能由所有者授予或调整，工作区至少保留一名所有者。添加成员需要已有用户的 ID，用户可以在账户安全页查看并复制自己的 ID。
+
+项目详情提供 API 密钥管理。密钥列表和创建、撤销操作限工作区所有者或管理员。创建响应中的密钥明文仅在创建时展示，应立即保存。
+
+钱包显示余额和按序号分页的账本记录，尚未配置钱包时提示联系管理员。金额以服务端返回的十进制字符串展示。模型目录和详情使用 `/v1/console/models`，展示模型名称、分组和能力。
+
+## 本地开发和验证
+
+在 `frontend/console` 目录运行 `pnpm install --frozen-lockfile` 和 `pnpm dev`。开发代理将 `/api` 转发到 `http://localhost:8082`，可通过 `VITE_API_BASE` 配置 API 前缀。运行 `pnpm lint`、`pnpm build` 和 `node --test tests/*.test.ts tests/*.test.mjs` 验证前端。后端认证相关测试可在 `backend` 运行 `./mvnw -q -pl console -am test`。
