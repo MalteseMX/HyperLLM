@@ -56,3 +56,19 @@ export function updateMember(workspaceId: string, userId: string, role: string):
 export function removeMember(workspaceId: string, userId: string): Promise<void> {
   return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' })
 }
+
+export function listProjects(workspaceId: string): Promise<import('./types').Project[]> {
+  return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/projects`)
+}
+
+export function getProject(id: string): Promise<import('./types').Project> {
+  return request(`/v1/console/projects/${encodeURIComponent(id)}`)
+}
+
+export function createProject(workspaceId: string, body: { name: string; slug: string }): Promise<import('./types').Project> {
+  return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/projects`, { method: 'POST', body })
+}
+
+export function updateProject(id: string, body: { name: string; slug: string; status: string }): Promise<import('./types').Project> {
+  return request(`/v1/console/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body })
+}

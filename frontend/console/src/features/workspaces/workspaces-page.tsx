@@ -49,7 +49,7 @@ export function WorkspaceLayout() {
   if (workspace.error || members.error) return <ErrorState error={workspace.error ?? members.error} onRetry={() => { void workspace.refetch(); void members.refetch() }} />
   const role = members.data.find((member) => member.userId === user?.id)?.role
   return <div className="space-y-6"><div><Link to="/workspaces" className="text-muted-foreground text-sm hover:underline">工作区</Link><h1 className="text-2xl font-semibold">{workspace.data.name}</h1><p className="text-muted-foreground text-sm">{workspace.data.slug}</p></div>
-    <nav className="flex gap-4 border-b text-sm" aria-label="工作区导航"><NavLink end to={`/workspaces/${workspaceId}`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>概览</NavLink><NavLink to={`/workspaces/${workspaceId}/members`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>成员</NavLink></nav>
+    <nav className="flex gap-4 border-b text-sm" aria-label="工作区导航"><NavLink end to={`/workspaces/${workspaceId}`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>概览</NavLink><NavLink to={`/workspaces/${workspaceId}/members`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>成员</NavLink><NavLink to={`/workspaces/${workspaceId}/projects`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>项目</NavLink></nav>
     <Outlet context={{ workspace: workspace.data, members: members.data, role }} />
   </div>
 }

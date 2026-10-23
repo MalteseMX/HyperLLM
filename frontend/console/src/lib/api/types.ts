@@ -61,3 +61,13 @@ export interface WorkspaceMember {
   role: 'owner' | 'admin' | 'member'
   createdAt: string
 }
+
+export interface Project {
+  id: string
+  workspaceId: string
+  name: string
+  slug: string
+  status: 'active' | 'archived'
+  createdAt: string
+  updatedAt: string
+}
