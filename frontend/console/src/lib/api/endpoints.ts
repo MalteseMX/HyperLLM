@@ -44,3 +44,15 @@ export function saveWorkspace(id: string | null, body: { name: string; slug: str
 export function listMembers(id: string): Promise<import('./types').WorkspaceMember[]> {
   return request(`/v1/console/workspaces/${encodeURIComponent(id)}/members`)
 }
+
+export function addMember(workspaceId: string, body: { userId: string; role: string }): Promise<import('./types').WorkspaceMember> {
+  return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/members`, { method: 'POST', body })
+}
+
+export function updateMember(workspaceId: string, userId: string, role: string): Promise<import('./types').WorkspaceMember> {
+  return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, { method: 'PATCH', body: { role } })
+}
+
+export function removeMember(workspaceId: string, userId: string): Promise<void> {
+  return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' })
+}
