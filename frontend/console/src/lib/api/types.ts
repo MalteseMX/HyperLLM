@@ -19,3 +19,19 @@ export interface TokenResponse {
   refreshToken: string
   refreshExpiresAt: string
 }
+
+export interface LoginRequest {
+  email: string
+  password: string
+  totpCode?: string
+  recoveryCode?: string
+}
+
+export interface UserAccount {
+  id: string
+  email: string
+  displayName: string | null
+  status: string
+  createdAt: string
+  updatedAt: string
+}

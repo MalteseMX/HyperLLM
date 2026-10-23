@@ -116,6 +116,16 @@ class ConsoleAuthTest {
                                 """.formatted(code)))
                 .andExpect(status().isOk());
 
+        for (int attempt = 0; attempt < 10; attempt++) {
+            mvc.perform(post("/v1/console/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"email":"%s","password":"%s"}
+                                    """.formatted(email, password)))
+                    .andExpect(status().isPreconditionRequired())
+                    .andExpect(jsonPath("$.code").value("second_factor_required"));
+        }
+
         mvc.perform(post("/v1/console/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""

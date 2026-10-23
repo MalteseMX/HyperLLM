@@ -45,7 +45,7 @@ public class UserAuthService {
                 .orElseThrow(() -> unauthorized("invalid email or password"));
 
         if (!"active".equals(account.status())) {
-            throw unauthorized("admin account is not active");
+            throw unauthorized("user account is not active");
         }
         if (account.lockedUntil() != null && account.lockedUntil().isAfter(Instant.now())) {
             throw unauthorized("account is temporarily locked");
@@ -60,6 +60,11 @@ public class UserAuthService {
         }
 
         if (account.totpEnabled()) {
+            boolean hasTotp = request.totpCode() != null && !request.totpCode().isBlank();
+            boolean hasRecovery = request.recoveryCode() != null && !request.recoveryCode().isBlank();
+            if (!hasTotp && !hasRecovery) {
+                throw new ApiException(ErrorCode.SECOND_FACTOR_REQUIRED, "second factor required");
+            }
             if (!verifySecondFactor(account, request)) {
                 repository.incrementFailures(
                         account.id(),
@@ -84,7 +89,7 @@ public class UserAuthService {
         }
         UserAuthRepository.AuthAccount account = repository.findById(session.accountId())
                 .filter(candidate -> "active".equals(candidate.status()))
-                .orElseThrow(() -> unauthorized("admin account is not active"));
+                .orElseThrow(() -> unauthorized("user account is not active"));
 
         TokenPair pair = pair();
         repository.rotateSession(
@@ -111,7 +116,7 @@ public class UserAuthService {
         }
         UserAuthRepository.AuthAccount account = repository.findById(session.accountId())
                 .filter(candidate -> "active".equals(candidate.status()))
-                .orElseThrow(() -> unauthorized("admin account is not active"));
+                .orElseThrow(() -> unauthorized("user account is not active"));
         return new UserPrincipal(account.id(), account.email());
     }
 

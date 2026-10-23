@@ -1,10 +1,19 @@
-import { BrowserRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { AppShell } from '@/components/layout/app-shell'
+import { RequireAuth } from '@/components/layout/require-auth'
+import { LoginPage } from '@/features/auth/login-page'
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="*" element={<main className="p-6"><h1 className="text-xl font-semibold">HyperLLM</h1></main>} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route element={<RequireAuth />}>
+          <Route element={<AppShell />}>
+            <Route path="/" element={<Navigate to="/workspaces" replace />} />
+            <Route path="*" element={<h1 className="text-xl font-semibold">页面不存在</h1>} />
+          </Route>
+        </Route>
       </Routes>
     </BrowserRouter>
   )

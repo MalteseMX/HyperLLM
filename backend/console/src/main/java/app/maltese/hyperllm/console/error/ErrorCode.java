@@ -19,6 +19,7 @@ public enum ErrorCode {
     PAYLOAD_TOO_LARGE(413, "payload_too_large", "Payload too large", false),
     UNSUPPORTED_MEDIA_TYPE(415, "unsupported_media_type", "Unsupported media type", false),
     UNPROCESSABLE_ENTITY(422, "unprocessable_entity", "Unprocessable entity", false),
+    SECOND_FACTOR_REQUIRED(428, "second_factor_required", "Second factor required", false),
     RATE_LIMITED(429, "rate_limited", "Too many requests", true),
     INTERNAL_ERROR(500, "internal_error", "Internal server error", false),
     UPSTREAM_ERROR(502, "upstream_error", "Upstream error", true),
