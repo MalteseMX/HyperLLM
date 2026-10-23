@@ -45,3 +45,19 @@ export interface TotpSetup {
 export interface RecoveryCodes {
   codes: string[]
 }
+
+export interface Workspace {
+  id: string
+  name: string
+  slug: string
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WorkspaceMember {
+  workspaceId: string
+  userId: string
+  role: 'owner' | 'admin' | 'member'
+  createdAt: string
+}

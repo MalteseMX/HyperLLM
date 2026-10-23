@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { queryClient } from '@/app/query-client'
 import { refreshSession } from '@/lib/api/client'
 import {
   getCurrentUser,
@@ -61,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     return subscribeSession(() => {
+      queryClient.clear()
       setUser(null)
       setStatus('anonymous')
     })

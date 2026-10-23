@@ -28,3 +28,19 @@ export function confirmTotp(code: string): Promise<RecoveryCodes> {
 export function regenerateRecoveryCodes(): Promise<RecoveryCodes> {
   return request('/v1/console/auth/recovery-codes', { method: 'POST' })
 }
+
+export function listWorkspaces(): Promise<import('./types').Workspace[]> {
+  return request('/v1/console/workspaces')
+}
+
+export function getWorkspace(id: string): Promise<import('./types').Workspace> {
+  return request(`/v1/console/workspaces/${encodeURIComponent(id)}`)
+}
+
+export function saveWorkspace(id: string | null, body: { name: string; slug: string }): Promise<import('./types').Workspace> {
+  return request(id ? `/v1/console/workspaces/${encodeURIComponent(id)}` : '/v1/console/workspaces', { method: id ? 'PATCH' : 'POST', body })
+}
+
+export function listMembers(id: string): Promise<import('./types').WorkspaceMember[]> {
+  return request(`/v1/console/workspaces/${encodeURIComponent(id)}/members`)
+}
