@@ -126,13 +126,15 @@ export function ProjectsTab({ workspaceId }: { workspaceId: string }) {
 
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-base font-medium">项目</h2>
-        <Button size="sm" onClick={openCreate}>
-          <PlusIcon />
-          新建项目
-        </Button>
-      </div>
+      <h2 className="sr-only">项目</h2>
+      {projects.length > 0 && (
+        <div className="flex justify-end">
+          <Button size="sm" onClick={openCreate}>
+            <PlusIcon />
+            新建项目
+          </Button>
+        </div>
+      )}
 
       {projectsQuery.isPending ? (
         <TableSkeleton rows={3} />

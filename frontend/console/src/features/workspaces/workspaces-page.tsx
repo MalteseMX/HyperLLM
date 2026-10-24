@@ -35,7 +35,7 @@ export function WorkspacesPage() {
   const query = useQuery({ queryKey: ['workspaces'], queryFn: listWorkspaces })
   return <div className="space-y-6">
     <div className="flex items-center justify-between gap-4"><div><h1 className="text-2xl font-semibold">工作区</h1></div><Button onClick={() => setOpen(true)}>创建工作区</Button></div>
-    {query.isPending ? <p>加载中…</p> : query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : query.data.length === 0 ? <EmptyState title="暂无工作区" /> : <div className="divide-y rounded-lg border">{query.data.map((workspace) => <Link className="block p-4 hover:bg-muted" key={workspace.id} to={`/workspaces/${workspace.id}`}><div className="font-medium">{workspace.name}</div><div className="text-muted-foreground text-sm">{workspace.slug}</div></Link>)}</div>}
+    {query.isPending ? <p>加载中…</p> : query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : query.data.length === 0 ? <EmptyState title="暂无工作区" /> : <div className="divide-y rounded-lg border">{query.data.map((workspace) => <Link className="block p-4 hover:bg-muted" key={workspace.id} to={`/workspaces/${workspace.id}`}><div className="font-medium">{workspace.name}</div>{workspace.slug !== workspace.name && <div className="text-muted-foreground text-sm">{workspace.slug}</div>}</Link>)}</div>}
     <Dialog open={open} onOpenChange={setOpen}><DialogContent><DialogHeader><DialogTitle>创建工作区</DialogTitle><DialogDescription>创建后你将成为工作区所有者。</DialogDescription></DialogHeader><WorkspaceForm onDone={(workspace) => { setOpen(false); void queryClient.invalidateQueries({ queryKey: ['workspaces'] }); navigate(`/workspaces/${workspace.id}`) }} /></DialogContent></Dialog>
   </div>
 }
@@ -48,7 +48,7 @@ export function WorkspaceLayout() {
   if (workspace.isPending) return <p>加载中…</p>
   if (workspace.error) return <ErrorState error={workspace.error} onRetry={() => void workspace.refetch()} />
   const role = members.data?.find((member) => member.userId === user?.id)?.role
-  return <div className="space-y-6"><div><Link to="/workspaces" className="text-muted-foreground text-sm hover:underline">工作区</Link><h1 className="text-2xl font-semibold">{workspace.data.name}</h1><p className="text-muted-foreground text-sm">{workspace.data.slug}</p></div>
+  return <div className="space-y-6">
     {members.error && <ErrorState error={members.error} onRetry={() => void members.refetch()} />}
     <Outlet context={{ workspace: workspace.data, members: members.data ?? [], role, membersPending: members.isPending, membersError: members.error, retryMembers: () => void members.refetch() }} />
   </div>
@@ -58,7 +58,7 @@ export function WorkspaceOverview() {
   const { workspace, role } = useWorkspace()
   const [open, setOpen] = useState(false)
   const queryClient = useQueryClient()
-  return <section className="space-y-4"><div className="flex justify-between"><h2 className="text-lg font-semibold">工作区信息</h2>{(role === 'owner' || role === 'admin') && <Button variant="outline" onClick={() => setOpen(true)}>编辑</Button>}</div><dl className="grid gap-4 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">工作区 ID</dt><dd className="break-all">{workspace.id}</dd></div><div><dt className="text-muted-foreground">创建时间</dt><dd>{formatDateTime(workspace.createdAt)}</dd></div><div><dt className="text-muted-foreground">状态</dt><dd>{workspace.status}</dd></div></dl>
+  return <section className="space-y-4"><div className="flex justify-between"><h1 className="text-lg font-semibold">工作区信息</h1>{(role === 'owner' || role === 'admin') && <Button variant="outline" onClick={() => setOpen(true)}>编辑</Button>}</div><dl className="grid gap-4 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">名称</dt><dd className="break-all">{workspace.name}</dd></div><div><dt className="text-muted-foreground">标识</dt><dd className="break-all">{workspace.slug}</dd></div><div><dt className="text-muted-foreground">工作区 ID</dt><dd className="break-all">{workspace.id}</dd></div><div><dt className="text-muted-foreground">创建时间</dt><dd>{formatDateTime(workspace.createdAt)}</dd></div><div><dt className="text-muted-foreground">状态</dt><dd>{workspace.status}</dd></div></dl>
     <Dialog open={open} onOpenChange={setOpen}><DialogContent aria-describedby={undefined}><DialogHeader><DialogTitle>编辑工作区</DialogTitle></DialogHeader><WorkspaceForm workspace={workspace} onDone={(updated) => { setOpen(false); queryClient.setQueryData(['workspace', workspace.id], updated); void queryClient.invalidateQueries({ queryKey: ['workspaces'] }) }} /></DialogContent></Dialog>
   </section>
 }

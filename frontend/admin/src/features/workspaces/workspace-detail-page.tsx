@@ -2,12 +2,11 @@ import { notifyError } from '@/lib/notify'
 import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { PencilIcon } from 'lucide-react'
+import { ArrowLeftIcon, PencilIcon } from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
-import { Navigate, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { z } from 'zod'
 import { ErrorState } from '@/components/common/error-state'
-import { PageHeader } from '@/components/common/page-header'
 import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
@@ -138,35 +137,33 @@ export function WorkspaceDetailPage() {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      <PageHeader
-        title={workspace.name}
-        description={workspace.slug}
-        backTo="/workspaces"
-        actions={
-          <>
-            <StatusBadge status={workspace.status} />
-            <Button variant="outline" onClick={openEdit}>
-              <PencilIcon />
-              编辑
-            </Button>
-          </>
-        }
-      />
-
+    <div className="min-w-0">
       <Tabs value={tab} onValueChange={(value) => value && changeTab(String(value))}>
-        <TabsList>
-          <TabsTrigger value="members">成员</TabsTrigger>
-          <TabsTrigger value="projects">项目</TabsTrigger>
-          <TabsTrigger value="wallet">钱包</TabsTrigger>
-        </TabsList>
-        <TabsContent value="members" className="mt-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="ghost" size="icon-sm" aria-label="返回工作区" render={<Link to="/workspaces" />}>
+            <ArrowLeftIcon />
+          </Button>
+          <h1 className="min-w-0 break-all text-xl font-semibold tracking-tight">{workspace.name}</h1>
+          <div className="flex items-center gap-2">
+            <StatusBadge status={workspace.status} />
+          </div>
+          <TabsList>
+            <TabsTrigger value="members">成员</TabsTrigger>
+            <TabsTrigger value="projects">项目</TabsTrigger>
+            <TabsTrigger value="wallet">钱包</TabsTrigger>
+          </TabsList>
+          <Button className="ml-auto" variant="outline" size="sm" onClick={openEdit}>
+            <PencilIcon />
+            编辑
+          </Button>
+        </div>
+        <TabsContent value="members" className="mt-4">
           <MembersTab workspaceId={workspaceId} />
         </TabsContent>
-        <TabsContent value="projects" className="mt-6">
+        <TabsContent value="projects" className="mt-4">
           <ProjectsTab workspaceId={workspaceId} />
         </TabsContent>
-        <TabsContent value="wallet" className="mt-6">
+        <TabsContent value="wallet" className="mt-4">
           <WalletTab workspaceId={workspaceId} workspaceName={workspace.name} />
         </TabsContent>
       </Tabs>

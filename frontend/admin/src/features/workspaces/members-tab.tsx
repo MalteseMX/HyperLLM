@@ -150,14 +150,15 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
 
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-base font-medium">成员</h2>
-        <Button size="sm" onClick={() => setAddOpen(true)}>
-          <PlusIcon />
-          添加成员
-        </Button>
-      </div>
-
+      <h2 className="sr-only">成员</h2>
+      {members.length > 0 && (
+        <div className="flex justify-end">
+          <Button size="sm" onClick={() => setAddOpen(true)}>
+            <PlusIcon />
+            添加成员
+          </Button>
+        </div>
+      )}
 
       {usersQuery.isError && <ErrorState error={usersQuery.error} onRetry={() => void usersQuery.refetch()} />}
 

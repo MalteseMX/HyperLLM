@@ -275,7 +275,17 @@ export function WalletTab({
             {formatMoney(wallet.balance, wallet.currency)}
           </span>
         </div>
-        <Button onClick={() => setAdjustOpen(true)}>调整余额</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={walletQuery.isFetching}
+            onClick={() => void walletQuery.refetch()}
+          >
+            {walletQuery.isFetching ? '查询中…' : '刷新余额'}
+          </Button>
+          <Button onClick={() => setAdjustOpen(true)}>调整余额</Button>
+        </div>
       </div>
 
       {lastAdjustment ? (
@@ -295,17 +305,6 @@ export function WalletTab({
       {walletQuery.isError ? (
         <ErrorState error={walletQuery.error} onRetry={() => void walletQuery.refetch()} />
       ) : null}
-      <div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={walletQuery.isFetching}
-          onClick={() => void walletQuery.refetch()}
-        >
-          {walletQuery.isFetching ? '查询中…' : '刷新余额'}
-        </Button>
-      </div>
-
       <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
         <div className="flex flex-col gap-1">
           <dt className="text-xs text-muted-foreground">币种</dt>
@@ -326,10 +325,6 @@ export function WalletTab({
           <dd className="tabular-nums">{formatDateTime(wallet.updatedAt)}</dd>
         </div>
       </dl>
-
-      <p className="text-xs text-muted-foreground">
-        余额在账本入账后更新。
-      </p>
 
       <div className="flex flex-col gap-3">
         <h2 className="text-base font-medium">账本</h2>
