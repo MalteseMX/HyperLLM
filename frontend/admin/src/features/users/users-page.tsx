@@ -10,6 +10,7 @@ import {
 import { PencilIcon, PlusIcon } from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
 import { z } from 'zod'
+import { Link } from 'react-router'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
 import { PageHeader } from '@/components/common/page-header'
@@ -45,9 +46,11 @@ import {
 import {
   createUser,
   listUsers,
+  listUserWorkspaces,
   updateUser,
 } from '@/lib/api/endpoints'
 import type { UserAccount } from '@/lib/api/types'
+import { loadAllOptions } from '@/lib/api/pagination'
 import { formatDateTime } from '@/lib/format'
 import { applyServerErrors } from '@/lib/form-errors'
 import { ACCOUNT_STATUSES } from '@/lib/labels'
@@ -72,8 +75,23 @@ type EditValues = z.infer<typeof editSchema>
 export function UsersPage() {
   const queryClient = useQueryClient()
   const [offset, setOffset] = useState(0)
+  const [search, setSearch] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [editing, setEditing] = useState<UserAccount | null>(null)
+  const [workspaceUser, setWorkspaceUser] = useState<UserAccount | null>(null)
+  const userWorkspaces = useQuery({
+    queryKey: ['user-workspaces', workspaceUser?.id],
+    queryFn: () => listUserWorkspaces(workspaceUser!.id),
+    enabled: workspaceUser !== null,
+  })
+
+  const searchTerm = search.trim().toLowerCase()
+  const searchQuery = useQuery({
+    queryKey: ['users', 'search-options'],
+    queryFn: ({ signal }) => loadAllOptions(listUsers, signal),
+    enabled: searchTerm.length > 0,
+    staleTime: 60_000,
+  })
 
   const listQuery = useQuery({
     queryKey: ['users', { limit: PAGE_SIZE, offset }],
@@ -163,7 +181,9 @@ export function UsersPage() {
     }
   }
 
-  const items = listQuery.data?.items ?? []
+  const matches = searchQuery.data?.filter((item) => `${item.email} ${item.displayName ?? ""} ${item.id}`.toLowerCase().includes(searchTerm)) ?? []
+  const items = searchTerm ? matches.slice(offset, offset + PAGE_SIZE) : listQuery.data?.items ?? []
+  const activeQuery = searchTerm ? searchQuery : listQuery
 
   return (
     <div className="flex flex-col gap-6">
@@ -177,14 +197,16 @@ export function UsersPage() {
         }
       />
 
-      {listQuery.isPending ? (
+      <div className="max-w-sm"><label htmlFor="users-search" className="sr-only">搜索邮箱、名称或 ID</label><Input id="users-search" placeholder="搜索邮箱、名称或 ID" value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0) }} /></div>
+
+      {activeQuery.isPending ? (
         <TableSkeleton />
-      ) : listQuery.isError ? (
-        <ErrorState error={listQuery.error} onRetry={() => void listQuery.refetch()} />
+      ) : activeQuery.isError ? (
+        <ErrorState error={activeQuery.error} onRetry={() => void activeQuery.refetch()} />
       ) : items.length === 0 ? (
         <EmptyState
-          title={offset > 0 ? '这一页没有记录' : '还没有用户'}
-          action={<Button onClick={() => setCreateOpen(true)}>新建用户</Button>}
+          title={searchTerm ? '没有匹配的用户' : offset > 0 ? '这一页没有记录' : '还没有用户'}
+          action={searchTerm ? undefined : <Button onClick={() => setCreateOpen(true)}>新建用户</Button>}
         />
       ) : (
         <>
@@ -214,6 +236,7 @@ export function UsersPage() {
                     {formatDateTime(user.updatedAt)}
                   </TableCell>
                   <TableCell className="text-right">
+                    <Button variant="ghost" size="sm" onClick={() => setWorkspaceUser(user)}>工作区</Button>
                     <Button
                       variant="ghost"
                       size="icon-sm"
@@ -230,16 +253,23 @@ export function UsersPage() {
 
         </>
       )}
-      {listQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+      {activeQuery.isSuccess && (items.length > 0 || offset > 0) ? (
         <Pagination
           limit={PAGE_SIZE}
           offset={offset}
           itemCount={items.length}
-          total={listQuery.data?.total ?? null}
+          total={searchTerm ? matches.length : listQuery.data?.total ?? null}
           onOffsetChange={setOffset}
-          disabled={listQuery.isFetching}
+          disabled={activeQuery.isFetching}
         />
       ) : null}
+
+      <Dialog open={workspaceUser !== null} onOpenChange={(open) => { if (!open) setWorkspaceUser(null) }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>用户的工作区</DialogTitle><DialogDescription>{workspaceUser?.email}</DialogDescription></DialogHeader>
+          {userWorkspaces.isPending ? <TableSkeleton rows={3} /> : userWorkspaces.isError ? <ErrorState error={userWorkspaces.error} onRetry={() => void userWorkspaces.refetch()} /> : userWorkspaces.data.length === 0 ? <EmptyState title="该用户尚未加入工作区" /> : <div className="divide-y rounded-lg border">{userWorkspaces.data.map((workspace) => <Link key={workspace.id} to={`/workspaces/${workspace.id}`} className="block p-3 hover:bg-muted"><div>{workspace.name}</div><div className="text-sm text-muted-foreground">{workspace.slug}</div></Link>)}</div>}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={createOpen} onOpenChange={closeCreate}>
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">

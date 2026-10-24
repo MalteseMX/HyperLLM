@@ -103,6 +103,17 @@ class AdminApiTest {
     }
 
     @Test
+    void listsWorkspacesForUser() throws Exception {
+        String userId = createUser("user-" + UUID.randomUUID() + "@example.com");
+        String workspaceId = createWorkspace(userId, "workspace-" + UUID.randomUUID());
+
+        mvc.perform(get("/v1/admin/workspaces/by-user/{userId}", userId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].id", hasItem(workspaceId)));
+    }
+
+    @Test
     void rejectsDuplicateEmail() throws Exception {
         String email = "duplicate-" + UUID.randomUUID() + "@example.com";
         createUser(email);

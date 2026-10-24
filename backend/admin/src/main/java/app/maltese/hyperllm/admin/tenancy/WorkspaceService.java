@@ -48,6 +48,12 @@ public class WorkspaceService {
         return PageResult.of(items, page, null);
     }
 
+    public List<WorkspaceDtos.WorkspaceResponse> listForUser(UUID userId) {
+        users.findById(userId)
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "user account not found"));
+        return workspaces.listForUser(userId).stream().map(WorkspaceService::map).toList();
+    }
+
     public WorkspaceDtos.WorkspaceResponse get(UUID id) {
         return map(load(id));
     }

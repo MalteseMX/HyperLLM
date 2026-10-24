@@ -231,7 +231,7 @@ export function PriceVersionsSection({
   return (
     <section className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-base font-medium">价格版本</h2>
+        <h2 className="text-base font-medium">{scope === 'downstream' ? '对外价格' : '供应商成本'}</h2>
         <Button size="sm" onClick={() => setOpen(true)}>
           <PlusIcon />
           新建价格
@@ -292,12 +292,12 @@ export function PriceVersionsSection({
         </Table>
       )}
 
-      <PriceFormDialog
+      {open && <PriceFormDialog
         open={open}
         onOpenChange={setOpen}
         scope={scope}
         targetId={targetId}
-      />
+      />}
     </section>
   )
 }

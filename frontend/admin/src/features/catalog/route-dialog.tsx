@@ -1,5 +1,5 @@
 import { notifyError } from '@/lib/notify'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm, useWatch } from 'react-hook-form'
@@ -43,6 +43,7 @@ export function RouteDialog({
   route: Route | null
 }) {
   const queryClient = useQueryClient()
+  const [advancedOpen, setAdvancedOpen] = useState(false)
 
   const isEdit = route !== null
 
@@ -96,6 +97,7 @@ export function RouteDialog({
     if (!open) {
       return
     }
+    setAdvancedOpen(isEdit)
     form.reset({
       providerId: '',
       providerModelId: route?.providerModelId ?? '',
@@ -107,8 +109,8 @@ export function RouteDialog({
           : String(route.maxConcurrency),
       status: route?.status === 'disabled' ? 'disabled' : 'active',
     })
-    // Reset only when the sheet opens; lookup data may arrive later.
-  }, [open, route, form])
+    // Reset only when the dialog opens; lookup data may arrive later.
+  }, [open, route, form, isEdit])
 
   const selectedProvider = useWatch({ control: form.control, name: 'providerId' })
   const lookup = useProviderModelLookup(selectedProvider)
@@ -197,7 +199,7 @@ export function RouteDialog({
               return
             }
             mutation.mutate(values)
-          })}
+          }, () => setAdvancedOpen(true))}
           noValidate
         >
 
@@ -281,46 +283,51 @@ export function RouteDialog({
               </>
             )}
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field data-invalid={!!form.formState.errors.priority}>
-                <FieldLabel htmlFor="route-priority">优先级</FieldLabel>
-                <Input
-                  id="route-priority"
-                  inputMode="numeric"
-                  aria-invalid={!!form.formState.errors.priority}
-                  {...form.register('priority')}
-                />
-                <FieldDescription>数值越小越优先。</FieldDescription>
-                <FieldError errors={[form.formState.errors.priority]} />
-              </Field>
+            <details open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)} className="rounded-md border p-3">
+              <summary className="cursor-pointer text-sm font-medium">路由设置</summary>
+              <div className="space-y-4 pt-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field data-invalid={!!form.formState.errors.priority}>
+                    <FieldLabel htmlFor="route-priority">优先级</FieldLabel>
+                    <Input
+                      id="route-priority"
+                      inputMode="numeric"
+                      aria-invalid={!!form.formState.errors.priority}
+                      {...form.register('priority')}
+                    />
+                    <FieldDescription>数值越小越优先。</FieldDescription>
+                    <FieldError errors={[form.formState.errors.priority]} />
+                  </Field>
 
-              <Field data-invalid={!!form.formState.errors.weight}>
-                <FieldLabel htmlFor="route-weight">权重</FieldLabel>
-                <Input
-                  id="route-weight"
-                  inputMode="numeric"
-                  aria-invalid={!!form.formState.errors.weight}
-                  {...form.register('weight')}
-                />
-                <FieldError errors={[form.formState.errors.weight]} />
-              </Field>
-            </div>
+                  <Field data-invalid={!!form.formState.errors.weight}>
+                    <FieldLabel htmlFor="route-weight">权重</FieldLabel>
+                    <Input
+                      id="route-weight"
+                      inputMode="numeric"
+                      aria-invalid={!!form.formState.errors.weight}
+                      {...form.register('weight')}
+                    />
+                    <FieldError errors={[form.formState.errors.weight]} />
+                  </Field>
+                </div>
 
-            <Field data-invalid={!!form.formState.errors.maxConcurrency}>
-              <FieldLabel htmlFor="route-max-concurrency">最大并发</FieldLabel>
-              <Input
-                id="route-max-concurrency"
-                inputMode="numeric"
-                aria-invalid={!!form.formState.errors.maxConcurrency}
-                {...form.register('maxConcurrency')}
-              />
-              <FieldDescription>
-                {isEdit && route?.maxConcurrency != null
-                  ? '已有并发上限，需填写大于等于 1 的整数。'
-                  : '留空表示不限制。'}
-              </FieldDescription>
-              <FieldError errors={[form.formState.errors.maxConcurrency]} />
-            </Field>
+                <Field data-invalid={!!form.formState.errors.maxConcurrency}>
+                  <FieldLabel htmlFor="route-max-concurrency">最大并发</FieldLabel>
+                  <Input
+                    id="route-max-concurrency"
+                    inputMode="numeric"
+                    aria-invalid={!!form.formState.errors.maxConcurrency}
+                    {...form.register('maxConcurrency')}
+                  />
+                  <FieldDescription>
+                    {isEdit && route?.maxConcurrency != null
+                      ? '已有并发上限，需填写大于等于 1 的整数。'
+                      : '留空表示不限制。'}
+                  </FieldDescription>
+                  <FieldError errors={[form.formState.errors.maxConcurrency]} />
+                </Field>
+              </div>
+            </details>
 
             {isEdit ? (
               <Field>

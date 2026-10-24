@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { PencilIcon, PlusIcon } from 'lucide-react'
-import { Navigate, useParams } from 'react-router'
+import { Link, Navigate, useParams } from 'react-router'
 import { CopyButton } from '@/components/common/copy-button'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
@@ -174,11 +174,11 @@ export function DownstreamModelPage() {
                   <TableRow key={route.id}>
                     <TableCell>
                       <div className="flex items-center gap-1">
-                        <span className="max-w-72 truncate">
+                        <Link to={`/provider-models/${route.providerModelId}`} className="max-w-72 truncate hover:underline">
                           {ref
                             ? `${ref.providerName} / ${ref.model.upstreamModel}`
                             : shortId(route.providerModelId)}
-                        </span>
+                        </Link>
                         {!ref ? (
                           <CopyButton value={route.providerModelId} />
                         ) : null}

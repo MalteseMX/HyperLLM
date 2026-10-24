@@ -1,5 +1,5 @@
 import { notifyError } from '@/lib/notify'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
@@ -77,6 +77,7 @@ export function ProviderModelDialog({
   model: ProviderModel | null
 }) {
   const queryClient = useQueryClient()
+  const [advancedOpen, setAdvancedOpen] = useState(false)
 
   const form = useForm<ModelValues>({
     resolver: zodResolver(modelSchema),
@@ -92,6 +93,7 @@ export function ProviderModelDialog({
     if (!open) {
       return
     }
+    setAdvancedOpen(model !== null)
     form.reset({
       upstreamModel: model?.upstreamModel ?? '',
       protocol: model?.protocol ?? 'openai_chat',
@@ -158,7 +160,7 @@ export function ProviderModelDialog({
         </DialogHeader>
         <form
           className="flex flex-col gap-4"
-          onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
+          onSubmit={form.handleSubmit((values) => mutation.mutate(values), () => setAdvancedOpen(true))}
           noValidate
         >
 
@@ -190,19 +192,24 @@ export function ProviderModelDialog({
               />
             </Field>
 
-            <Field data-invalid={!!form.formState.errors.capabilities}>
-              <FieldLabel htmlFor="provider-model-capabilities">能力</FieldLabel>
-              <Textarea
-                id="provider-model-capabilities"
-                rows={6}
-                className="font-mono text-xs"
-                placeholder='{"tool_calling": true}'
-                aria-invalid={!!form.formState.errors.capabilities}
-                {...form.register('capabilities')}
-              />
-              <FieldDescription>JSON 对象，留空表示无额外能力。</FieldDescription>
-              <FieldError errors={[form.formState.errors.capabilities]} />
-            </Field>
+            <details open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)} className="rounded-md border p-3">
+              <summary className="cursor-pointer text-sm font-medium">模型能力</summary>
+              <div className="pt-4">
+                <Field data-invalid={!!form.formState.errors.capabilities}>
+                  <FieldLabel htmlFor="provider-model-capabilities">能力</FieldLabel>
+                  <Textarea
+                    id="provider-model-capabilities"
+                    rows={6}
+                    className="font-mono text-xs"
+                    placeholder='{"tool_calling": true}'
+                    aria-invalid={!!form.formState.errors.capabilities}
+                    {...form.register('capabilities')}
+                  />
+                  <FieldDescription>JSON 对象，留空表示无额外能力。</FieldDescription>
+                  <FieldError errors={[form.formState.errors.capabilities]} />
+                </Field>
+              </div>
+            </details>
 
             {model ? (
               <Field>

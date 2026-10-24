@@ -43,6 +43,13 @@ public class WorkspaceController {
         return AdminResponses.ok(workspaceService.list(PageRequest.of(limit, offset)));
     }
 
+    @GetMapping("/by-user/{userId}")
+    public ResponseEntity<ApiResponse<List<WorkspaceDtos.WorkspaceResponse>>> forUser(
+            @PathVariable UUID userId
+    ) {
+        return AdminResponses.ok(workspaceService.listForUser(userId));
+    }
+
     @PostMapping
     public ResponseEntity<ApiResponse<WorkspaceDtos.WorkspaceResponse>> create(
             @RequestAttribute(AdminPrincipal.ATTRIBUTE) AdminPrincipal principal,

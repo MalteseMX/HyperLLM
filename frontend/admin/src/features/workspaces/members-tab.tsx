@@ -64,6 +64,8 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
   const queryClient = useQueryClient()
   const [addOpen, setAddOpen] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<WorkspaceMember | null>(null)
+  const [roleTarget, setRoleTarget] = useState<WorkspaceMember | null>(null)
+  const [selectedRole, setSelectedRole] = useState('member')
 
   const membersQuery = useQuery({
     queryKey: ['workspace', workspaceId, 'members'],
@@ -114,6 +116,7 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
       role: string
     }) => updateWorkspaceMember(workspaceId, userId, role),
     onSuccess: () => {
+      setRoleTarget(null)
       invalidate()
     },
     onError: (error) => {
@@ -156,6 +159,8 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
       </div>
 
 
+      {usersQuery.isError && <ErrorState error={usersQuery.error} onRetry={() => void usersQuery.refetch()} />}
+
       {membersQuery.isPending ? (
         <TableSkeleton rows={3} />
       ) : membersQuery.isError ? (
@@ -190,15 +195,9 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
                   </div>
                 </TableCell>
                 <TableCell>
-                  <SelectField
-                    value={member.role}
-                    onValueChange={(role) =>
-                      roleMutation.mutate({ userId: member.userId, role })
-                    }
-                    options={MEMBER_ROLES}
-                    disabled={roleMutation.isPending}
-                    className="w-28"
-                  />
+                  <Button variant="ghost" size="sm" disabled={usersQuery.isPending || usersQuery.isError || !users.has(member.userId)} onClick={() => { setRoleTarget(member); setSelectedRole(member.role) }}>
+                    {MEMBER_ROLES.find((option) => option.value === member.role)?.label ?? member.role}
+                  </Button>
                 </TableCell>
                 <TableCell className="tabular-nums">
                   {formatDateTime(member.createdAt)}
@@ -208,7 +207,7 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
                     variant="ghost"
                     size="icon-sm"
                     aria-label={`移除 ${memberLabel(member, users)}`}
-                    disabled={removeMutation.isPending}
+                    disabled={removeMutation.isPending || usersQuery.isPending || usersQuery.isError || !users.has(member.userId)}
                     onClick={() => setRemoveTarget(member)}
                   >
                     <Trash2Icon />
@@ -281,6 +280,14 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={roleTarget !== null} onOpenChange={(open) => { if (!open && !roleMutation.isPending) setRoleTarget(null) }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>修改成员角色</DialogTitle><DialogDescription>{roleTarget ? memberLabel(roleTarget, users) : ''}</DialogDescription></DialogHeader>
+          <Field><FieldLabel htmlFor="edit-member-role">角色</FieldLabel><SelectField id="edit-member-role" value={selectedRole} onValueChange={setSelectedRole} options={MEMBER_ROLES} /></Field>
+          <DialogFooter><Button disabled={roleMutation.isPending || selectedRole === roleTarget?.role} onClick={() => roleTarget && roleMutation.mutate({ userId: roleTarget.userId, role: selectedRole })}>保存</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

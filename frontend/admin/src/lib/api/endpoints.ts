@@ -128,6 +128,10 @@ export function updateUser(id: string, body: UpdateUserBody): Promise<UserAccoun
   return request<UserAccount>(`${ADMIN}/users/${id}`, { method: 'PATCH', body })
 }
 
+export function listUserWorkspaces(userId: string): Promise<Workspace[]> {
+  return request<Workspace[]>(`${ADMIN}/workspaces/by-user/${userId}`)
+}
+
 // Workspaces
 
 export interface CreateWorkspaceBody {

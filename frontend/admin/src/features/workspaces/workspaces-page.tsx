@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-query'
 import { PlusIcon } from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
@@ -67,8 +67,18 @@ type WorkspaceValues = z.infer<typeof workspaceSchema>
 
 export function WorkspacesPage() {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [offset, setOffset] = useState(0)
+  const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
+
+  const searchTerm = search.trim().toLowerCase()
+  const searchQuery = useQuery({
+    queryKey: ['workspaces', 'search-options'],
+    queryFn: ({ signal }) => loadAllOptions(listWorkspaces, signal),
+    enabled: searchTerm.length > 0,
+    staleTime: 60_000,
+  })
 
   const listQuery = useQuery({
     queryKey: ['workspaces', { limit: PAGE_SIZE, offset }],
@@ -95,10 +105,11 @@ export function WorkspacesPage() {
         slug: values.slug,
         ownerUserId: values.owner === 'none' ? undefined : values.owner,
       }),
-    onSuccess: () => {
+    onSuccess: (workspace) => {
       setOpen(false)
       form.reset()
       void queryClient.invalidateQueries({ queryKey: ['workspaces'] })
+      navigate(`/workspaces/${workspace.id}`)
     },
     onError: (error) => {
       applyServerErrors(form.setError, error)
@@ -122,7 +133,9 @@ export function WorkspacesPage() {
     })) ?? []),
   ]
 
-  const items = listQuery.data?.items ?? []
+  const matches = searchQuery.data?.filter((item) => `${item.name} ${item.slug} ${item.id}`.toLowerCase().includes(searchTerm)) ?? []
+  const items = searchTerm ? matches.slice(offset, offset + PAGE_SIZE) : listQuery.data?.items ?? []
+  const activeQuery = searchTerm ? searchQuery : listQuery
 
   return (
     <div className="flex flex-col gap-6">
@@ -136,14 +149,16 @@ export function WorkspacesPage() {
         }
       />
 
-      {listQuery.isPending ? (
+      <div className="max-w-sm"><label htmlFor="workspaces-search" className="sr-only">搜索名称、标识或 ID</label><Input id="workspaces-search" placeholder="搜索名称、标识或 ID" value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0) }} /></div>
+
+      {activeQuery.isPending ? (
         <TableSkeleton />
-      ) : listQuery.isError ? (
-        <ErrorState error={listQuery.error} onRetry={() => void listQuery.refetch()} />
+      ) : activeQuery.isError ? (
+        <ErrorState error={activeQuery.error} onRetry={() => void activeQuery.refetch()} />
       ) : items.length === 0 ? (
         <EmptyState
-          title={offset > 0 ? '这一页没有记录' : '还没有工作区'}
-          action={<Button onClick={() => setOpen(true)}>新建工作区</Button>}
+          title={searchTerm ? '没有匹配的工作区' : offset > 0 ? '这一页没有记录' : '还没有工作区'}
+          action={searchTerm ? undefined : <Button onClick={() => setOpen(true)}>新建工作区</Button>}
         />
       ) : (
         <>
@@ -195,14 +210,14 @@ export function WorkspacesPage() {
 
         </>
       )}
-      {listQuery.isSuccess && (items.length > 0 || offset > 0) ? (
+      {activeQuery.isSuccess && (items.length > 0 || offset > 0) ? (
         <Pagination
           limit={PAGE_SIZE}
           offset={offset}
           itemCount={items.length}
-          total={listQuery.data?.total ?? null}
+          total={searchTerm ? matches.length : listQuery.data?.total ?? null}
           onOffsetChange={setOffset}
-          disabled={listQuery.isFetching}
+          disabled={activeQuery.isFetching}
         />
       ) : null}
 
