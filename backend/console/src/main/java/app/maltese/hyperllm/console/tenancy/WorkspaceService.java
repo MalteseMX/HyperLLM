@@ -6,6 +6,8 @@ import app.maltese.hyperllm.console.error.ApiException;
 import app.maltese.hyperllm.console.error.ErrorCode;
 import app.maltese.hyperllm.console.security.UserPrincipal;
 import app.maltese.hyperllm.domain.account.UserAccountRepository;
+import app.maltese.hyperllm.domain.account.UserAccount;
+import app.maltese.hyperllm.domain.shared.Emails;
 import app.maltese.hyperllm.domain.shared.JsonObject;
 import app.maltese.hyperllm.domain.tenancy.NewWorkspace;
 import app.maltese.hyperllm.domain.tenancy.NewWorkspaceMember;
@@ -100,7 +102,7 @@ public class WorkspaceService {
     ) {
         requireMember(workspaceId, principal.id());
         return workspaces.listMembers(workspaceId).stream()
-                .map(WorkspaceService::map)
+                .map(this::mapMember)
                 .toList();
     }
 
@@ -115,11 +117,25 @@ public class WorkspaceService {
         if (role == WorkspaceRole.OWNER && actor.role() != WorkspaceRole.OWNER) {
             throw new ApiException(ErrorCode.FORBIDDEN, "only an owner can grant owner");
         }
-        users.findById(request.userId())
-                .orElseThrow(() -> new ApiException(
-                        ErrorCode.VALIDATION_FAILED, "user account not found"));
+        if ((request.userId() == null) == (request.email() == null || request.email().isBlank())) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "provide a user ID or email");
+        }
+        UserAccount account;
+        if (request.userId() != null) {
+            account = users.findById(request.userId())
+                    .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_FAILED, "user account not found"));
+        } else {
+            String email;
+            try {
+                email = Emails.normalize(request.email());
+            } catch (IllegalArgumentException exception) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, "invalid email");
+            }
+            account = users.findByEmail(email)
+                    .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_FAILED, "user account not found"));
+        }
         WorkspaceMember member = workspaces.addMember(
-                new NewWorkspaceMember(workspaceId, request.userId(), role));
+                new NewWorkspaceMember(workspaceId, account.id(), role));
         audit.record(
                 principal,
                 workspaceId,
@@ -128,7 +144,7 @@ public class WorkspaceService {
                 member.userAccountId().toString(),
                 null,
                 json(member));
-        return map(member);
+        return mapMember(member);
     }
 
     @Transactional
@@ -157,7 +173,7 @@ public class WorkspaceService {
                 userId.toString(),
                 json(current),
                 json(updated));
-        return map(updated);
+        return mapMember(updated);
     }
 
     @Transactional
@@ -222,10 +238,14 @@ public class WorkspaceService {
                 workspace.updatedAt());
     }
 
-    static WorkspaceDtos.MemberResponse map(WorkspaceMember member) {
+    private WorkspaceDtos.MemberResponse mapMember(WorkspaceMember member) {
+        UserAccount account = users.findById(member.userAccountId())
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "user account not found"));
         return new WorkspaceDtos.MemberResponse(
                 member.workspaceId(),
                 member.userAccountId(),
+                account.email(),
+                account.displayName(),
                 member.role().wireValue(),
                 member.createdAt());
     }

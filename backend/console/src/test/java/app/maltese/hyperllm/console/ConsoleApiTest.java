@@ -42,6 +42,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -149,6 +150,39 @@ class ConsoleApiTest {
 
         assertThat(apiKeys.findById(UUID.fromString(keyId)).orElseThrow().status())
                 .isEqualTo(ApiKeyStatus.REVOKED);
+    }
+
+    @Test
+    void addsMembersByEmailAndUserIdAndReturnsTheirIdentity() throws Exception {
+        UserAccount byEmail = users.insert(new NewUserAccount(
+                "member-" + UUID.randomUUID() + "@example.com", "Email Member"));
+        UserAccount byId = users.insert(new NewUserAccount(
+                "member-" + UUID.randomUUID() + "@example.com", "ID Member"));
+
+        mvc.perform(post("/v1/console/workspaces/{id}/members", workspace.id())
+                        .header(UserPrincipal.HEADER, owner.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","role":"member"}
+                                """.formatted(byEmail.email().toUpperCase(java.util.Locale.ROOT))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.userId").value(byEmail.id().toString()))
+                .andExpect(jsonPath("$.data.email").value(byEmail.email()))
+                .andExpect(jsonPath("$.data.displayName").value("Email Member"));
+
+        mvc.perform(post("/v1/console/workspaces/{id}/members", workspace.id())
+                        .header(UserPrincipal.HEADER, owner.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"userId":"%s","role":"member"}
+                                """.formatted(byId.id())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.userId").value(byId.id().toString()));
+
+        mvc.perform(get("/v1/console/workspaces/{id}/members", workspace.id())
+                        .header(UserPrincipal.HEADER, owner.id()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.userId == '%s')].email".formatted(byEmail.id()), hasItem(byEmail.email())));
     }
 
     @Test

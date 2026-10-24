@@ -58,6 +58,8 @@ export interface Workspace {
 export interface WorkspaceMember {
   workspaceId: string
   userId: string
+  email: string
+  displayName: string | null
   role: 'owner' | 'admin' | 'member'
   createdAt: string
 }

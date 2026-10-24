@@ -45,7 +45,7 @@ export function listMembers(id: string): Promise<import('./types').WorkspaceMemb
   return request(`/v1/console/workspaces/${encodeURIComponent(id)}/members`)
 }
 
-export function addMember(workspaceId: string, body: { userId: string; role: string }): Promise<import('./types').WorkspaceMember> {
+export function addMember(workspaceId: string, body: { email: string; role: string }): Promise<import('./types').WorkspaceMember> {
   return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/members`, { method: 'POST', body })
 }
 

@@ -1,7 +1,6 @@
 package app.maltese.hyperllm.console.tenancy;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
@@ -37,13 +36,16 @@ public final class WorkspaceDtos {
     public record MemberResponse(
             UUID workspaceId,
             UUID userId,
+            String email,
+            String displayName,
             String role,
             Instant createdAt
     ) {
     }
 
     public record AddMemberRequest(
-            @NotNull UUID userId,
+            UUID userId,
+            @Size(max = 320) String email,
             @NotBlank @Pattern(regexp = "owner|admin|member") String role
     ) {
     }

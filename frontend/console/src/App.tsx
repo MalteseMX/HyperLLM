@@ -4,7 +4,7 @@ import { RequireAuth } from '@/components/layout/require-auth'
 import { AccountPage } from '@/features/account/account-page'
 import { ModelPage, ModelsPage } from '@/features/models/models-page'
 import { WalletPage } from '@/features/workspaces/wallet-page'
-import { ProjectPage, ProjectsPage } from '@/features/workspaces/projects-page'
+import { ProjectPage, ProjectsPage, WorkspaceApiKeysPage } from '@/features/workspaces/projects-page'
 import { MembersPage } from '@/features/workspaces/members-page'
 import { WorkspaceLayout, WorkspaceOverview, WorkspacesPage } from '@/features/workspaces/workspaces-page'
 import { LoginPage } from '@/features/auth/login-page'
@@ -18,7 +18,7 @@ function App() {
           <Route element={<AppShell />}>
             <Route path="/" element={<Navigate to="/workspaces" replace />} />
             <Route path="/workspaces" element={<WorkspacesPage />} />
-            <Route path="/workspaces/:workspaceId" element={<WorkspaceLayout />}><Route index element={<WorkspaceOverview />} /><Route path="members" element={<MembersPage />} /><Route path="projects" element={<ProjectsPage />} /><Route path="projects/:projectId" element={<ProjectPage />} /><Route path="wallet" element={<WalletPage />} /></Route>
+            <Route path="/workspaces/:workspaceId" element={<WorkspaceLayout />}><Route index element={<WorkspaceOverview />} /><Route path="members" element={<MembersPage />} /><Route path="api-keys" element={<WorkspaceApiKeysPage />} /><Route path="projects" element={<ProjectsPage />} /><Route path="projects/:projectId" element={<ProjectPage />} /><Route path="wallet" element={<WalletPage />} /></Route>
             <Route path="/models" element={<ModelsPage />} />
             <Route path="/models/:modelId" element={<ModelPage />} />
             <Route path="/account" element={<AccountPage />} />

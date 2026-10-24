@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router'
+import { Link, Outlet, useNavigate, useParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -45,12 +45,12 @@ export function WorkspaceLayout() {
   const { user } = useAuth()
   const workspace = useQuery({ queryKey: ['workspace', workspaceId], queryFn: () => getWorkspace(workspaceId) })
   const members = useQuery({ queryKey: ['workspace-members', workspaceId], queryFn: () => listMembers(workspaceId) })
-  if (workspace.isPending || members.isPending) return <p>加载中…</p>
-  if (workspace.error || members.error) return <ErrorState error={workspace.error ?? members.error} onRetry={() => { void workspace.refetch(); void members.refetch() }} />
-  const role = members.data.find((member) => member.userId === user?.id)?.role
+  if (workspace.isPending) return <p>加载中…</p>
+  if (workspace.error) return <ErrorState error={workspace.error} onRetry={() => void workspace.refetch()} />
+  const role = members.data?.find((member) => member.userId === user?.id)?.role
   return <div className="space-y-6"><div><Link to="/workspaces" className="text-muted-foreground text-sm hover:underline">工作区</Link><h1 className="text-2xl font-semibold">{workspace.data.name}</h1><p className="text-muted-foreground text-sm">{workspace.data.slug}</p></div>
-    <nav className="flex gap-4 border-b text-sm" aria-label="工作区导航"><NavLink end to={`/workspaces/${workspaceId}`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>概览</NavLink><NavLink to={`/workspaces/${workspaceId}/members`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>成员</NavLink><NavLink to={`/workspaces/${workspaceId}/projects`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>项目</NavLink><NavLink to={`/workspaces/${workspaceId}/wallet`} className={({ isActive }) => `pb-2 ${isActive ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}>钱包</NavLink></nav>
-    <Outlet context={{ workspace: workspace.data, members: members.data, role }} />
+    {members.error && <ErrorState error={members.error} onRetry={() => void members.refetch()} />}
+    <Outlet context={{ workspace: workspace.data, members: members.data ?? [], role, membersPending: members.isPending, membersError: members.error, retryMembers: () => void members.refetch() }} />
   </div>
 }
 

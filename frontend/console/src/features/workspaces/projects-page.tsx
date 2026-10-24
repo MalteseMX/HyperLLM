@@ -55,3 +55,20 @@ export function ProjectPage() {
     <Dialog open={open} onOpenChange={setOpen}><DialogContent aria-describedby={undefined}><DialogHeader><DialogTitle>编辑项目</DialogTitle></DialogHeader><ProjectForm workspaceId={workspace.id} project={project} onDone={(updated) => { setOpen(false); client.setQueryData(['project', project.id], updated); void client.invalidateQueries({ queryKey: ['projects', workspace.id] }) }} /></DialogContent></Dialog>
   </section>
 }
+
+export function WorkspaceApiKeysPage() {
+  const { workspace, role, membersPending, membersError } = useWorkspace()
+  const [projectId, setProjectId] = useState('')
+  const query = useQuery({ queryKey: ['projects', workspace.id], queryFn: () => listProjects(workspace.id) })
+  if (membersPending) return <p>加载中…</p>
+  if (membersError) return null
+  if (role !== 'owner' && role !== 'admin') return <EmptyState title="仅工作区所有者和管理员可以管理 API 密钥" />
+  if (query.isPending) return <p>加载中…</p>
+  if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+  if (query.data.length === 0) return <EmptyState title="暂无项目" action={<Link to={`/workspaces/${workspace.id}/projects`} className="text-sm underline">前往项目</Link>} />
+  const selected = query.data.find((project) => project.id === projectId) ?? query.data[0]
+  return <section className="space-y-4">
+    <div className="max-w-sm space-y-2"><label htmlFor="key-project">项目</label><select id="key-project" className="border-input bg-background h-9 w-full rounded-md border px-3" value={selected.id} onChange={(event) => setProjectId(event.target.value)}>{query.data.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></div>
+    <ApiKeys key={selected.id} projectId={selected.id} />
+  </section>
+}
