@@ -20,13 +20,13 @@ import {
   FieldLabel,
 } from '@/components/ui/field'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Table,
   TableBody,
@@ -220,14 +220,14 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
         </Table>
       )}
 
-      <Sheet open={addOpen} onOpenChange={closeAdd}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>添加成员</SheetTitle>
-            <SheetDescription>选择已存在的终端用户。</SheetDescription>
-          </SheetHeader>
+      <Dialog open={addOpen} onOpenChange={closeAdd}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>添加成员</DialogTitle>
+            <DialogDescription>选择已存在的终端用户。</DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={form.handleSubmit((values) => addMutation.mutate(values))}
             noValidate
           >
@@ -275,14 +275,14 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
               </Field>
             </FieldGroup>
 
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={addMutation.isPending}>
                 {addMutation.isPending ? '添加中…' : '添加'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={removeTarget !== null}

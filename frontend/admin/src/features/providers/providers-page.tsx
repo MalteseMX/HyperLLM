@@ -28,13 +28,13 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Table,
   TableBody,
@@ -193,14 +193,14 @@ export function ProvidersPage() {
         />
       ) : null}
 
-      <Sheet open={open} onOpenChange={close}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>新建供应商</SheetTitle>
-            <SheetDescription>Base URL 需要包含 /v1。</SheetDescription>
-          </SheetHeader>
+      <Dialog open={open} onOpenChange={close}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>新建供应商</DialogTitle>
+            <DialogDescription>Base URL 需要包含 /v1。</DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={form.handleSubmit((values) => createMutation.mutate(values))}
             noValidate
           >
@@ -245,14 +245,14 @@ export function ProvidersPage() {
               </Field>
             </FieldGroup>
 
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={createMutation.isPending}>
                 {createMutation.isPending ? '创建中…' : '创建'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

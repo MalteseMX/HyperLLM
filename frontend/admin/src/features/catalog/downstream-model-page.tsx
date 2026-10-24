@@ -22,8 +22,8 @@ import {
 import { getDownstreamModel, listRoutes } from '@/lib/api/endpoints'
 import type { Route } from '@/lib/api/types'
 import { formatDateTime, shortId } from '@/lib/format'
-import { DownstreamModelSheet } from '@/features/catalog/downstream-model-sheet'
-import { RouteSheet } from '@/features/catalog/route-sheet'
+import { DownstreamModelDialog } from '@/features/catalog/downstream-model-dialog'
+import { RouteDialog } from '@/features/catalog/route-dialog'
 import { useProviderModelLookup } from '@/features/catalog/use-provider-model-lookup'
 import { PriceVersionsSection } from '@/features/pricing/price-versions-section'
 
@@ -221,14 +221,14 @@ export function DownstreamModelPage() {
 
       <PriceVersionsSection scope="downstream" targetId={model.id} />
 
-      <DownstreamModelSheet
+      <DownstreamModelDialog
         open={editOpen}
         onOpenChange={setEditOpen}
         groupId={model.modelGroupId}
         model={model}
       />
 
-      <RouteSheet
+      <RouteDialog
         key={editingRoute?.id ?? 'new-route'}
         open={routeOpen}
         onOpenChange={setRouteOpen}

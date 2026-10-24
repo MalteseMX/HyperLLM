@@ -27,13 +27,13 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Table,
   TableBody,
@@ -241,14 +241,14 @@ export function UsersPage() {
         />
       ) : null}
 
-      <Sheet open={createOpen} onOpenChange={closeCreate}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>新建用户</SheetTitle>
-            <SheetDescription>用户使用邮箱和初始密码登录控制台。</SheetDescription>
-          </SheetHeader>
+      <Dialog open={createOpen} onOpenChange={closeCreate}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>新建用户</DialogTitle>
+            <DialogDescription>用户使用邮箱和初始密码登录控制台。</DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={createForm.handleSubmit((values) =>
               createMutation.mutate(values),
             )}
@@ -288,26 +288,26 @@ export function UsersPage() {
                 <FieldError errors={[createForm.formState.errors.password]} />
               </Field>
             </FieldGroup>
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={createMutation.isPending}>
                 {createMutation.isPending ? '创建中…' : '创建'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
-      <Sheet
+      <Dialog
         open={editing !== null}
         onOpenChange={closeEdit}
       >
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>编辑用户</SheetTitle>
-            <SheetDescription>{editing?.email ?? ''}</SheetDescription>
-          </SheetHeader>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>编辑用户</DialogTitle>
+            <DialogDescription>{editing?.email ?? ''}</DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={editForm.handleSubmit((values) =>
               updateMutation.mutate(values),
             )}
@@ -349,14 +349,14 @@ export function UsersPage() {
                 />
               </Field>
             </FieldGroup>
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={updateMutation.isPending}>
                 {updateMutation.isPending ? '保存中…' : '保存'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

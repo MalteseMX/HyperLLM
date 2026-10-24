@@ -14,7 +14,7 @@ import { getProviderModel } from '@/lib/api/endpoints'
 import { formatDateTime } from '@/lib/format'
 import { protocolLabel } from '@/lib/labels'
 import { PriceVersionsSection } from '@/features/pricing/price-versions-section'
-import { ProviderModelSheet } from '@/features/providers/provider-model-sheet'
+import { ProviderModelDialog } from '@/features/providers/provider-model-dialog'
 
 export function ProviderModelPage() {
   const params = useParams()
@@ -102,7 +102,7 @@ export function ProviderModelPage() {
 
       <PriceVersionsSection scope="provider" targetId={model.id} />
 
-      <ProviderModelSheet
+      <ProviderModelDialog
         open={editOpen}
         onOpenChange={setEditOpen}
         providerId={model.providerId}

@@ -27,13 +27,13 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Table,
   TableBody,
@@ -227,14 +227,14 @@ export function WalletTab({
           title="尚未创建钱包"
           action={<Button onClick={() => setCreateOpen(true)}>创建钱包</Button>}
         />
-        <Sheet open={createOpen} onOpenChange={setCreateOpen}>
-          <SheetContent>
-            <SheetHeader>
-              <SheetTitle>创建钱包</SheetTitle>
-              <SheetDescription>币种创建后不可修改。</SheetDescription>
-            </SheetHeader>
+        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>创建钱包</DialogTitle>
+              <DialogDescription>币种创建后不可修改。</DialogDescription>
+            </DialogHeader>
             <form
-              className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+              className="flex flex-col gap-4"
               onSubmit={currencyForm.handleSubmit((values) =>
                 createMutation.mutate(values),
               )}
@@ -252,14 +252,14 @@ export function WalletTab({
                 <FieldDescription>ISO 4217 三位代码，例如 CNY、USD。</FieldDescription>
                 <FieldError errors={[currencyForm.formState.errors.currency]} />
               </Field>
-              <SheetFooter className="px-0">
+              <DialogFooter>
                 <Button type="submit" disabled={createMutation.isPending}>
                   {createMutation.isPending ? '创建中…' : '创建'}
                 </Button>
-              </SheetFooter>
+              </DialogFooter>
             </form>
-          </SheetContent>
-        </Sheet>
+          </DialogContent>
+        </Dialog>
       </>
     )
   }
@@ -417,16 +417,16 @@ export function WalletTab({
         )}
       </div>
 
-      <Sheet open={adjustOpen} onOpenChange={closeAdjust}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>调整余额</SheetTitle>
-            <SheetDescription>
+      <Dialog open={adjustOpen && !confirmOpen} onOpenChange={closeAdjust}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>调整余额</DialogTitle>
+            <DialogDescription>
               提交后将自动查询入账进度。
-            </SheetDescription>
-          </SheetHeader>
+            </DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={adjustForm.handleSubmit(submitAdjust)}
             noValidate
           >
@@ -461,14 +461,14 @@ export function WalletTab({
               </Field>
             </FieldGroup>
 
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={adjustMutation.isPending}>
                 {adjustMutation.isPending ? '提交中…' : '提交调整'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={confirmOpen}

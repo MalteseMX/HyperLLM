@@ -15,13 +15,13 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import {
   createProviderModel,
@@ -65,7 +65,7 @@ function capabilitiesJson(model: ProviderModel | null): string {
   return JSON.stringify(model.capabilities, null, 2)
 }
 
-export function ProviderModelSheet({
+export function ProviderModelDialog({
   open,
   onOpenChange,
   providerId,
@@ -148,16 +148,16 @@ export function ProviderModelSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={close}>
-      <SheetContent>
-        <SheetHeader>
-          <SheetTitle>{model ? '编辑供应商模型' : '新建供应商模型'}</SheetTitle>
-          <SheetDescription>
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{model ? '编辑供应商模型' : '新建供应商模型'}</DialogTitle>
+          <DialogDescription>
             {model ? model.upstreamModel : '模型名由上游供应商定义。'}
-          </SheetDescription>
-        </SheetHeader>
+          </DialogDescription>
+        </DialogHeader>
         <form
-          className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+          className="flex flex-col gap-4"
           onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
           noValidate
         >
@@ -223,13 +223,13 @@ export function ProviderModelSheet({
             ) : null}
           </FieldGroup>
 
-          <SheetFooter className="px-0">
+          <DialogFooter>
             <Button type="submit" disabled={mutation.isPending}>
               {mutation.isPending ? '保存中…' : model ? '保存' : '创建'}
             </Button>
-          </SheetFooter>
+          </DialogFooter>
         </form>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   )
 }

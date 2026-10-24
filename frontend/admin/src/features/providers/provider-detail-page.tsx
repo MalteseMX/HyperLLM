@@ -25,13 +25,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Table,
   TableBody,
@@ -50,7 +50,7 @@ import {
 import { formatDateTime } from '@/lib/format'
 import { applyServerErrors } from '@/lib/form-errors'
 import { PROVIDER_STATUSES, protocolLabel } from '@/lib/labels'
-import { ProviderModelSheet } from '@/features/providers/provider-model-sheet'
+import { ProviderModelDialog } from '@/features/providers/provider-model-dialog'
 
 const providerSchema = z.object({
   name: z.string().trim().min(1, '请输入名称').max(120, '名称最多 120 个字符'),
@@ -335,14 +335,14 @@ export function ProviderDetailPage() {
         )}
       </section>
 
-      <Sheet open={editOpen} onOpenChange={closeEdit}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>编辑供应商</SheetTitle>
-            <SheetDescription>{current.name}</SheetDescription>
-          </SheetHeader>
+      <Dialog open={editOpen} onOpenChange={closeEdit}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>编辑供应商</DialogTitle>
+            <DialogDescription>{current.name}</DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={editForm.handleSubmit((values) =>
               editMutation.mutate(values),
             )}
@@ -385,25 +385,25 @@ export function ProviderDetailPage() {
                 />
               </Field>
             </FieldGroup>
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={editMutation.isPending}>
                 {editMutation.isPending ? '保存中…' : '保存'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
-      <Sheet open={credentialOpen} onOpenChange={closeCredential}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>
+      <Dialog open={credentialOpen} onOpenChange={closeCredential}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
               {current.hasCredential ? '替换凭据' : '设置凭据'}
-            </SheetTitle>
-            <SheetDescription>凭据保存后不再返回。</SheetDescription>
-          </SheetHeader>
+            </DialogTitle>
+            <DialogDescription>凭据保存后不再返回。</DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={credentialForm.handleSubmit((values) =>
               credentialMutation.mutate(values),
             )}
@@ -420,16 +420,16 @@ export function ProviderDetailPage() {
               />
               <FieldError errors={[credentialForm.formState.errors.credential]} />
             </Field>
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={credentialMutation.isPending}>
                 {credentialMutation.isPending ? '保存中…' : '保存'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
-      <ProviderModelSheet
+      <ProviderModelDialog
         open={modelOpen}
         onOpenChange={setModelOpen}
         providerId={providerId}

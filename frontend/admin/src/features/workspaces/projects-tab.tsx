@@ -20,13 +20,13 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Table,
   TableBody,
@@ -113,7 +113,7 @@ export function ProjectsTab({ workspaceId }: { workspaceId: string }) {
     setOpen(true)
   }
 
-  function closeSheet(next: boolean) {
+  function closeDialog(next: boolean) {
     setOpen(next)
     if (!next) {
       setEditing(null)
@@ -188,16 +188,16 @@ export function ProjectsTab({ workspaceId }: { workspaceId: string }) {
         </Table>
       )}
 
-      <Sheet open={open} onOpenChange={closeSheet}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>{editing ? '编辑项目' : '新建项目'}</SheetTitle>
-            <SheetDescription>
+      <Dialog open={open} onOpenChange={closeDialog}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editing ? '编辑项目' : '新建项目'}</DialogTitle>
+            <DialogDescription>
               {editing ? editing.name : '创建后可以继续修改名称和状态。'}
-            </SheetDescription>
-          </SheetHeader>
+            </DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={form.handleSubmit((values) => saveMutation.mutate(values))}
             noValidate
           >
@@ -244,14 +244,14 @@ export function ProjectsTab({ workspaceId }: { workspaceId: string }) {
               ) : null}
             </FieldGroup>
 
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={saveMutation.isPending}>
                 {saveMutation.isPending ? '保存中…' : editing ? '保存' : '创建'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </section>
   )
 }

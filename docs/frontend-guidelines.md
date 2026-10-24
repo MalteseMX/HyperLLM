@@ -148,7 +148,7 @@ innerRadius = max(outerRadius - padding, 4px)
 - 没有字段级校验。
 - 多主按钮。
 - destructive 操作与普通操作同色同权重。
-- 简单表单也弹 modal；优先页面内表单或 Sheet。
+- 简单表单使用 Dialog，较复杂的编辑优先使用页面内表单。
 - modal 中再开 drawer。
 
 ### 可访问性
@@ -189,7 +189,7 @@ Content
   - 属性区；
   - 关联资源 Table/Tabs。
 - 表单：
-  - 页面内表单或 Sheet；
+  - 页面内表单或 Dialog；
   - 字段级错误；
   - 清晰的提交/取消。
 - 危险操作：

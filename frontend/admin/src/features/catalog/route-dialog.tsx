@@ -17,13 +17,13 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { createRoute, getProviderModel, updateRoute } from '@/lib/api/endpoints'
 import type { Route } from '@/lib/api/types'
 import { shortId } from '@/lib/format'
@@ -31,7 +31,7 @@ import { applyServerErrors } from '@/lib/form-errors'
 import { CATALOG_STATUSES, protocolLabel } from '@/lib/labels'
 import { useProviderModelLookup } from '@/features/catalog/use-provider-model-lookup'
 
-export function RouteSheet({
+export function RouteDialog({
   open,
   onOpenChange,
   downstreamModelId,
@@ -176,18 +176,18 @@ export function RouteSheet({
   const routeProvider = lookup.providers.find((provider) => provider.id === routeModel?.providerId)
 
   return (
-    <Sheet open={open} onOpenChange={close}>
-      <SheetContent>
-        <SheetHeader>
-          <SheetTitle>{isEdit ? '编辑路由' : '新建路由'}</SheetTitle>
-          <SheetDescription>
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{isEdit ? '编辑路由' : '新建路由'}</DialogTitle>
+          <DialogDescription>
             {isEdit
               ? '供应商模型不可修改。'
               : '选择供应商模型并设置优先级和权重。'}
-          </SheetDescription>
-        </SheetHeader>
+          </DialogDescription>
+        </DialogHeader>
         <form
-          className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+          className="flex flex-col gap-4"
           onSubmit={form.handleSubmit((values) => {
             if (!isEdit && !values.providerModelId) {
               form.setError('providerModelId', {
@@ -341,13 +341,13 @@ export function RouteSheet({
             ) : null}
           </FieldGroup>
 
-          <SheetFooter className="px-0">
+          <DialogFooter>
             <Button type="submit" disabled={mutation.isPending}>
               {mutation.isPending ? '保存中…' : isEdit ? '保存' : '创建'}
             </Button>
-          </SheetFooter>
+          </DialogFooter>
         </form>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   )
 }

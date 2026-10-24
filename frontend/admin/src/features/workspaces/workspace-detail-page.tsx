@@ -21,13 +21,13 @@ import {
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getWorkspace, updateWorkspace } from '@/lib/api/endpoints'
 import { applyServerErrors } from '@/lib/form-errors'
@@ -171,14 +171,14 @@ export function WorkspaceDetailPage() {
         </TabsContent>
       </Tabs>
 
-      <Sheet open={editOpen} onOpenChange={closeEdit}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>编辑工作区</SheetTitle>
-            <SheetDescription>{workspace.name}</SheetDescription>
-          </SheetHeader>
+      <Dialog open={editOpen} onOpenChange={closeEdit}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>编辑工作区</DialogTitle>
+            <DialogDescription>{workspace.name}</DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={form.handleSubmit((values) => updateMutation.mutate(values))}
             noValidate
           >
@@ -223,14 +223,14 @@ export function WorkspaceDetailPage() {
               </Field>
             </FieldGroup>
 
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={updateMutation.isPending}>
                 {updateMutation.isPending ? '保存中…' : '保存'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

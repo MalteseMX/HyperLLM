@@ -22,13 +22,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Table,
   TableBody,
@@ -50,7 +50,7 @@ import {
   ROUTING_STRATEGIES,
   routingStrategyLabel,
 } from '@/lib/labels'
-import { DownstreamModelSheet } from '@/features/catalog/downstream-model-sheet'
+import { DownstreamModelDialog } from '@/features/catalog/downstream-model-dialog'
 
 const groupSchema = z.object({
   name: z.string().trim().min(1, '请输入名称').max(120, '名称最多 120 个字符'),
@@ -264,14 +264,14 @@ export function ModelGroupDetailPage() {
         )}
       </section>
 
-      <Sheet open={editOpen} onOpenChange={closeEdit}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>编辑模型组</SheetTitle>
-            <SheetDescription>{current.name}</SheetDescription>
-          </SheetHeader>
+      <Dialog open={editOpen} onOpenChange={closeEdit}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>编辑模型组</DialogTitle>
+            <DialogDescription>{current.name}</DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
             noValidate
           >
@@ -326,16 +326,16 @@ export function ModelGroupDetailPage() {
                 />
               </Field>
             </FieldGroup>
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button type="submit" disabled={mutation.isPending}>
                 {mutation.isPending ? '保存中…' : '保存'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
-      <DownstreamModelSheet
+      <DownstreamModelDialog
         open={modelOpen}
         onOpenChange={setModelOpen}
         groupId={groupId}
