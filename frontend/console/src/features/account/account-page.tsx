@@ -21,14 +21,6 @@ import {
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { ApiError } from '@/lib/api/client'
 import {
   confirmTotp,
@@ -303,16 +295,16 @@ export function AccountPage() {
         )}
       </section>
 
-      <Sheet open={setupOpen} onOpenChange={closeSetup}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>启用两步验证</SheetTitle>
-            <SheetDescription>
+      <Dialog open={setupOpen} onOpenChange={closeSetup}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>启用两步验证</DialogTitle>
+            <DialogDescription>
               用验证器扫描二维码，再输入生成的 6 位验证码。
-            </SheetDescription>
-          </SheetHeader>
+            </DialogDescription>
+          </DialogHeader>
           <form
-            className="flex flex-1 flex-col gap-4 overflow-y-auto px-6"
+            className="flex flex-col gap-4"
             onSubmit={confirmForm.handleSubmit((values) =>
               confirmMutation.mutate(values.code),
             )}
@@ -359,17 +351,17 @@ export function AccountPage() {
               <FieldError errors={[confirmForm.formState.errors.code]} />
             </Field>
 
-            <SheetFooter className="px-0">
+            <DialogFooter>
               <Button
                 type="submit"
                 disabled={confirmMutation.isPending}
               >
                 {confirmMutation.isPending ? '验证中…' : '确认启用'}
               </Button>
-            </SheetFooter>
+            </DialogFooter>
           </form>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       <RecoveryCodesDialog
         codes={recoveryCodes}
