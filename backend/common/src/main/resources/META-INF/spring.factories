@@ -1,0 +1,2 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+app.maltese.hyperllm.common.config.DotEnvEnvironmentPostProcessor

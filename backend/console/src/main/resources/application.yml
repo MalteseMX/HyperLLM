@@ -26,6 +26,11 @@ management:
       probes:
         enabled: true
 
+hyperllm:
+  credentials:
+    key: ${HYPERLLM_CREDENTIAL_KEY:}
+    key-version: ${HYPERLLM_CREDENTIAL_KEY_VERSION:v1}
+
 logging:
   pattern:
     level: "%5p [%X{request_id:-}]"
