@@ -194,7 +194,7 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         }
 
         ArrayNode messages = out.putArray("messages");
-        for (IrMessage message : IrConversation.groupToolResults(request.messages())) {
+        for (IrMessage message : IrConversation.groupToolTurns(request.messages())) {
             if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
                 continue;
             }

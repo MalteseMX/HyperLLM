@@ -215,7 +215,9 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
 
         ArrayNode input = out.putArray("input");
         for (IrMessage message : inputMessages) {
-            writeMessage(input, message);
+            for (IrMessage part : message.splitToolResults()) {
+                writeMessage(input, part);
+            }
         }
 
         if (request.maxTokens() != null) {

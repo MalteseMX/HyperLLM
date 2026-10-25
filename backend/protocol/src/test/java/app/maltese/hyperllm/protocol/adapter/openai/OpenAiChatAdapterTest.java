@@ -98,6 +98,26 @@ class OpenAiChatAdapterTest {
     }
 
     @Test
+    void expandsGroupedToolResultsInOrder() {
+        IrRequest request = new IrRequest("gpt-test", List.of(
+                new IrMessage(IrRole.TOOL, List.of(
+                        new IrContentBlock.ToolResultBlock("call_2",
+                                List.of(new IrContentBlock.TextBlock("second")), false),
+                        new IrContentBlock.ToolResultBlock("call_1",
+                                List.of(new IrContentBlock.TextBlock("first")), false))),
+                IrMessage.text(IrRole.USER, "continue")),
+                false, true, null, null, null, List.of());
+
+        JsonNode messages = adapter.writeRequest(request).get("messages");
+
+        assertThat(messages).hasSize(3);
+        assertThat(messages.get(0).get("role").asString()).isEqualTo("tool");
+        assertThat(messages.get(0).get("tool_call_id").asString()).isEqualTo("call_2");
+        assertThat(messages.get(1).get("tool_call_id").asString()).isEqualTo("call_1");
+        assertThat(messages.get(2).get("content").asString()).isEqualTo("continue");
+    }
+
+    @Test
     void writesRequestWithForcedStreamUsage() {
         IrRequest request = new IrRequest(
                 "gpt-test",

@@ -167,7 +167,9 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
 
         ArrayNode messages = out.putArray("messages");
         for (IrMessage message : request.messages()) {
-            messages.add(writeMessage(message));
+            for (IrMessage part : message.splitToolResults()) {
+                messages.add(writeMessage(part));
+            }
         }
 
         if (request.maxTokens() != null) {

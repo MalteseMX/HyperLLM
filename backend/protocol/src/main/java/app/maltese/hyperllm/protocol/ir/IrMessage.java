@@ -1,5 +1,6 @@
 package app.maltese.hyperllm.protocol.ir;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -38,6 +39,29 @@ public record IrMessage(IrRole role, List<IrContentBlock> content) {
                 ordinaryContent = true;
             }
         }
+    }
+
+    /**
+     * Projects a tool reply into one message per result and optional trailing
+     * user content, without changing this message or reordering its blocks.
+     */
+    public List<IrMessage> splitToolResults() {
+        if (content.stream().noneMatch(IrContentBlock.ToolResultBlock.class::isInstance)) {
+            return List.of(this);
+        }
+        List<IrMessage> messages = new ArrayList<>();
+        List<IrContentBlock> userContent = new ArrayList<>();
+        for (IrContentBlock block : content) {
+            if (block instanceof IrContentBlock.ToolResultBlock) {
+                messages.add(new IrMessage(IrRole.TOOL, List.of(block)));
+            } else {
+                userContent.add(block);
+            }
+        }
+        if (!userContent.isEmpty()) {
+            messages.add(new IrMessage(IrRole.USER, userContent));
+        }
+        return List.copyOf(messages);
     }
 
     public static IrMessage text(IrRole role, String text) {

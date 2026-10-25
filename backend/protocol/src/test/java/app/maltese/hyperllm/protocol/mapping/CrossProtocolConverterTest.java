@@ -28,6 +28,52 @@ class CrossProtocolConverterTest {
     private final CrossProtocolConverter converter = new CrossProtocolConverter(registry);
 
     @Test
+    void convertsMixedParallelToolReplyWithoutLosingOrderOrGrouping() {
+        JsonNode source = JsonSupport.parse("""
+                {"model":"model-alias","max_tokens":128,"messages":[
+                  {"role":"assistant","content":[
+                    {"type":"tool_use","id":"call_1","name":"lookup","input":{}},
+                    {"type":"tool_use","id":"call_2","name":"lookup","input":{}}]},
+                  {"role":"user","content":[
+                    {"type":"tool_result","tool_use_id":"call_2","content":"second"},
+                    {"type":"tool_result","tool_use_id":"call_1","content":"first"},
+                    {"type":"text","text":"continue"}]}]}
+                """);
+
+        JsonNode chat = converter.convertRequest(source,
+                Protocol.ANTHROPIC_MESSAGES, Protocol.OPENAI_CHAT).get("messages");
+        assertThat(chat).hasSize(4);
+        assertThat(chat.get(1).get("tool_call_id").asString()).isEqualTo("call_2");
+        assertThat(chat.get(2).get("tool_call_id").asString()).isEqualTo("call_1");
+        assertThat(chat.get(3).get("role").asString()).isEqualTo("user");
+        assertThat(chat.get(3).get("content").asString()).isEqualTo("continue");
+
+        JsonNode responses = converter.convertRequest(source,
+                Protocol.ANTHROPIC_MESSAGES, Protocol.OPENAI_RESPONSES).get("input");
+        assertThat(responses).hasSize(5);
+        assertThat(responses.get(2).get("call_id").asString()).isEqualTo("call_2");
+        assertThat(responses.get(2).get("output").asString()).isEqualTo("second");
+        assertThat(responses.get(3).get("call_id").asString()).isEqualTo("call_1");
+        assertThat(responses.get(4).get("content").get(0).get("text").asString())
+                .isEqualTo("continue");
+
+        for (Protocol protocol : List.of(Protocol.OPENAI_CHAT, Protocol.OPENAI_RESPONSES)) {
+            JsonNode intermediate = converter.convertRequest(source,
+                    Protocol.ANTHROPIC_MESSAGES, protocol);
+            JsonNode restored = converter.convertRequest(intermediate,
+                    protocol, Protocol.ANTHROPIC_MESSAGES).get("messages");
+            assertThat(restored).hasSize(2);
+            assertThat(restored.get(1).get("content")).hasSize(3);
+            assertThat(restored.get(1).get("content").get(0).get("tool_use_id").asString())
+                    .isEqualTo("call_2");
+            assertThat(restored.get(1).get("content").get(1).get("tool_use_id").asString())
+                    .isEqualTo("call_1");
+            assertThat(restored.get(1).get("content").get(2).get("text").asString())
+                    .isEqualTo("continue");
+        }
+    }
+
+    @Test
     void convertsRequestsAcrossAllProtocolPairs() {
         IrRequest request = canonicalRequest();
         for (Protocol source : Protocol.values()) {

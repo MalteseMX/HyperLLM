@@ -151,7 +151,7 @@ Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]�
 | 缺陷 | 状态 |
 |---|---|
 | Anthropic 工具结果与正文分组 | 已修复。IR 保留完整混合用户消息，并统一定义工具结果片段的分组操作 |
-| Chat 多工具结果展开 | 待修复 |
+| Chat 多工具结果展开 | 已修复。IR 提供无损拆分操作，Chat 和 Responses 均按结果顺序展开，正文保留在最后 |
 | thinking 回放信息和来源混用 | 待修复 |
 | Responses 指令角色与边界丢失 | 待修复 |
 | Responses 混合 assistant 内容重排 | 待修复 |
@@ -162,10 +162,16 @@ Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]�
 前缀和随后的正文，两者必须保存在同一条 IR 消息中。构造器拒绝正文后的结果、
 其他角色中的结果，以及空的或包含普通正文的 `TOOL` 消息。
 
-`TOOL` 表示独立工具角色协议产生的结果片段。`IrConversation.groupToolResults`
-将连续片段和紧随其后的普通用户消息组成一次工具回复，保留结果 ID 和块顺序，
+`TOOL` 表示独立工具角色协议产生的结果片段。`IrConversation.groupToolTurns`
+将连续 assistant 片段组成一次助手轮次，将连续结果片段和紧随其后的普通用户消息
+组成一次工具回复，保留结果 ID 和块顺序，
 不跨越 assistant 边界，也不合并已有混合用户消息的边界。Anthropic writer
 使用这一操作适配单条用户消息的结构，reader 保留原始混合消息。
+
+`IrMessage.splitToolResults` 提供相反方向的投影，一条混合用户消息或多结果
+`TOOL` 消息被拆成按 ID 关联的独立结果和可选的后续用户正文，原 IR 不变。
+Chat writer 为每个结果生成独立 `tool` 消息，Responses writer 为每个结果
+生成独立 `function_call_output`。适配器不再自行推断结果与正文的顺序。
 
 ## 7. 官方参考
 

@@ -15,7 +15,7 @@ class IrConversationTest {
                 result("call_2"), result("call_1"), new IrContentBlock.TextBlock("continue")));
         IrMessage next = IrMessage.text(IrRole.USER, "another message");
 
-        assertThat(IrConversation.groupToolResults(List.of(mixed, next)))
+        assertThat(IrConversation.groupToolTurns(List.of(mixed, next)))
                 .containsExactly(mixed, next);
         assertThat(mixed.content()).extracting(IrContentBlock::type).containsExactly(
                 IrContentType.TOOL_RESULT, IrContentType.TOOL_RESULT, IrContentType.TEXT);
@@ -24,7 +24,7 @@ class IrConversationTest {
     @Test
     void groupsFragmentsInOrderWithoutCrossingAssistantBoundary() {
         IrMessage assistant = IrMessage.text(IrRole.ASSISTANT, "next turn");
-        List<IrMessage> grouped = IrConversation.groupToolResults(List.of(
+        List<IrMessage> grouped = IrConversation.groupToolTurns(List.of(
                 new IrMessage(IrRole.TOOL, List.of(result("call_2"))),
                 new IrMessage(IrRole.TOOL, List.of(result("call_1"))),
                 IrMessage.text(IrRole.USER, "continue"), assistant,
@@ -33,8 +33,24 @@ class IrConversationTest {
         assertThat(grouped).hasSize(3);
         assertThat(grouped.get(0).content()).containsExactly(
                 result("call_2"), result("call_1"), new IrContentBlock.TextBlock("continue"));
-        assertThat(grouped.get(1)).isSameAs(assistant);
+        assertThat(grouped.get(1)).isEqualTo(assistant);
         assertThat(grouped.get(2).content()).containsExactly(result("call_3"));
+    }
+
+    @Test
+    void projectsMixedReplyIntoResultsAndTrailingUserContent() {
+        IrMessage mixed = new IrMessage(IrRole.USER, List.of(
+                result("call_2"), result("call_1"), new IrContentBlock.TextBlock("continue")));
+
+        List<IrMessage> split = mixed.splitToolResults();
+
+        assertThat(split).extracting(IrMessage::role)
+                .containsExactly(IrRole.TOOL, IrRole.TOOL, IrRole.USER);
+        assertThat(split.get(0).content()).containsExactly(result("call_2"));
+        assertThat(split.get(1).content()).containsExactly(result("call_1"));
+        assertThat(split.get(2).content()).containsExactly(new IrContentBlock.TextBlock("continue"));
+        assertThat(mixed.content()).hasSize(3);
+        assertThatThrownBy(() -> split.clear()).isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
