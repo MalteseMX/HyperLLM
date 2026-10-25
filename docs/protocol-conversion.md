@@ -144,7 +144,7 @@ Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]�
 两个适配过程可能接受相同的错误结构，因此还需要依据官方协议和 fixture，
 直接断言目标请求。上游接受请求也只验证了接受性，语义是否保留仍需单独检查。
 
-## 6. 当前实现缺口
+## 6. 修复状态
 
 以下状态更新于 2026-10-23。
 
@@ -154,7 +154,7 @@ Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]�
 | Chat 多工具结果展开 | 已修复。IR 提供无损拆分操作，Chat 和 Responses 均按结果顺序展开，正文保留在最后 |
 | thinking 回放信息和来源混用 | 已修复。IR 区分 Claude 签名与 Responses reasoning 回放结构，保留空摘要加密项及流式最终数据 |
 | Responses 指令角色与边界丢失 | 已修复。IR 独立保存请求级 instructions，历史 system/developer 消息保留角色、边界与位置 |
-| Responses 混合 assistant 内容重排 | 待修复 |
+| Responses 混合 assistant 内容重排 | 已修复。按 IR 顺序写出连续文本段和独立 item，同步与流式路径采用相同的相对顺序 |
 
 ### IR 消息和工具回复
 
@@ -206,6 +206,18 @@ Responses writer 只从这一字段生成顶层 instructions。历史中的 SYST
 system 文本块。该投影不能表达有 previous_response_id 的继承规则，因此拒绝这种
 续接，Chat 和 Anthropic writer 继续拒绝所有不支持的 state 字段。
 
+### Assistant 内容的有序投影
+
+`IrMessage.content` 和 `IrResponse.content` 按有序内容解释。Responses writer 只将
+相邻的文本与 refusal 放入同一个 message，遇到 thinking 或工具调用时先结束当前
+文本段，再输出独立 item，之后重新开始文本段。不同 IR 消息保留各自边界。
+同步请求和响应共用这一投影，空文本块也保留，生成的多个 message 使用独立 ID。
+
+流式路径按照块开始顺序分配 output_index，相邻文本与 refusal 共用 message，
+遇到独立 item 或新的 MessageStart 后开启新 message。每个块独立累计文本，
+增量、item 完成事件与最终 output 使用同一组 ID 和索引。响应级 SSE 事件保留
+标准 type 和 response 包装，回归测试覆盖完整的生成事件序列及最终数组。
+
 ## 7. 官方参考
 
 下列资料于 2026-10-23 核对。实现新增功能时，应继续核对相应协议与模型的约束。
@@ -222,3 +234,8 @@ system 文本块。该投影不能表达有 previous_response_id 的继承规则
    `https://developers.openai.com/api/docs/guides/reasoning`
 6. Anthropic，Thinking，尤其是 Preserving thinking blocks。
    `https://platform.claude.com/docs/en/build-with-claude/thinking`
+
+7. OpenAI 官方 SDK，Responses reasoning item 的请求结构与流式回放说明。
+   `https://raw.githubusercontent.com/openai/openai-python/main/src/openai/types/responses/response_reasoning_item_param.py`
+8. OpenAI 官方 SDK，Responses instructions 的请求作用范围和续接规则。
+   `https://raw.githubusercontent.com/openai/openai-python/main/src/openai/types/responses/response_create_params.py`

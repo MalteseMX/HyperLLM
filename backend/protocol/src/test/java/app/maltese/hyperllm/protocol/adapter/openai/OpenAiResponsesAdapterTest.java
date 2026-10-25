@@ -308,7 +308,7 @@ class OpenAiResponsesAdapterTest {
             events.forEach(event -> wire.addAll(writer.write(event)));
         }
         wire.addAll(writer.write(new IrStreamEvent.ResponseCompleted(IrFinishReason.STOP)));
-        assertThat(JsonSupport.parse(wire.getLast().data()).get("output")).isEqualTo(expected);
+        assertThat(JsonSupport.parse(wire.getLast().data()).get("response").get("output")).isEqualTo(expected);
         assertThat(wire.stream().filter(event -> "response.output_item.done".equals(event.event()))
                 .map(event -> JsonSupport.parse(event.data()).get("item")).toList())
                 .containsExactly(expected.get(0), expected.get(1));
@@ -328,6 +328,126 @@ class OpenAiResponsesAdapterTest {
         assertThatThrownBy(() -> writer.write(new IrStreamEvent.ResponseCompleted(IrFinishReason.STOP)))
                 .isInstanceOf(ProtocolException.class)
                 .hasMessageContaining("final replay data");
+    }
+
+    @Test
+    void preservesMixedAssistantOrderInRequestsAndResponses() {
+        var first = IrContentBlock.ThinkingBlock.responses(new IrThinkingReplay.OpenAiResponses(
+                "rs_first", List.of("one", "two"), null, "cipher_1", "completed"));
+        var empty = IrContentBlock.ThinkingBlock.responses(new IrThinkingReplay.OpenAiResponses(
+                "rs_empty", List.of(), null, "cipher_2", "completed"));
+        List<IrContentBlock> blocks = List.of(first,
+                new IrContentBlock.TextBlock("before"), new IrContentBlock.RefusalBlock("deny"),
+                empty, new IrContentBlock.ToolCallBlock("call_1", "lookup", JsonSupport.parse("{}")),
+                new IrContentBlock.TextBlock("after"),
+                new IrContentBlock.ToolCallBlock("call_2", "lookup", JsonSupport.parse("{}")),
+                new IrContentBlock.TextBlock(""));
+        var request = new IrRequest("gpt-5", List.of(new IrMessage(IrRole.ASSISTANT, blocks)),
+                false, true, null, null, null, List.of());
+        var requestWire = adapter.writeRequest(request);
+        var input = requestWire.get("input");
+        assertThat(input).extracting(item -> item.get("type").asString()).containsExactly(
+                "reasoning", "message", "reasoning", "function_call", "message", "function_call", "message");
+        assertThat(input.get(0).get("id").asString()).isEqualTo("rs_first");
+        assertThat(input.get(1).get("content")).extracting(part -> part.get("type").asString())
+                .containsExactly("output_text", "refusal");
+        assertThat(input.get(1).get("content").get(0).get("text").asString()).isEqualTo("before");
+        assertThat(input.get(2).get("summary")).isEmpty();
+        assertThat(input.get(2).get("encrypted_content").asString()).isEqualTo("cipher_2");
+        assertThat(input.get(3).get("call_id").asString()).isEqualTo("call_1");
+        assertThat(input.get(4).get("content").get(0).get("text").asString()).isEqualTo("after");
+        assertThat(input.get(5).get("call_id").asString()).isEqualTo("call_2");
+        assertThat(input.get(6).get("content").get(0).get("text").asString()).isEmpty();
+        assertThat(adapter.readRequest(requestWire).messages().stream()
+                .flatMap(message -> message.content().stream()).toList()).containsExactlyElementsOf(blocks);
+
+        var response = new IrResponse("resp_1", "gpt-5", 1, blocks,
+                new IrUsage(10, 5, 0, 0, 0, UsageSource.UPSTREAM), IrFinishReason.TOOL_CALLS);
+        var responseWire = adapter.writeResponse(response);
+        var output = responseWire.get("output");
+        assertThat(output).extracting(item -> item.get("type").asString()).containsExactly(
+                "reasoning", "message", "reasoning", "function_call", "message", "function_call", "message");
+        assertThat(output.get(0)).isEqualTo(input.get(0));
+        assertThat(output.get(2)).isEqualTo(input.get(2));
+        assertThat(output.get(1).get("content")).isEqualTo(input.get(1).get("content"));
+        assertThat(output.get(4).get("content")).isEqualTo(input.get(4).get("content"));
+        assertThat(output.get(6).get("content")).isEqualTo(input.get(6).get("content"));
+        assertThat(output.get(1).get("id")).isNotEqualTo(output.get(4).get("id"));
+        assertThat(adapter.readResponse(responseWire).content()).containsExactlyElementsOf(blocks);
+    }
+
+    @Test
+    void preservesTextMessageBoundariesAroundStandaloneItems() {
+        var request = adapter.readRequest(JsonSupport.parse("""
+                {"model":"gpt-5","input":[
+                 {"type":"message","role":"assistant","content":[{"type":"output_text","text":"a","annotations":[]}]},
+                 {"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"cipher"},
+                 {"type":"message","role":"assistant","content":[{"type":"output_text","text":"b","annotations":[]}]},
+                 {"type":"message","role":"assistant","content":[{"type":"output_text","text":"c","annotations":[]}]}]}
+                """));
+        var input = adapter.writeRequest(request).get("input");
+        assertThat(input).extracting(item -> item.get("type").asString())
+                .containsExactly("message", "reasoning", "message", "message");
+        assertThat(input.get(2).get("content").get(0).get("text").asString()).isEqualTo("b");
+        assertThat(input.get(3).get("content").get(0).get("text").asString()).isEqualTo("c");
+    }
+
+    @Test
+    void preservesStreamOrderIndexesAndItemIdentity() {
+        var request = new IrRequest("gpt-5", List.of(), true, true, null, null, null, List.of());
+        var replay = new IrThinkingReplay.OpenAiResponses(
+                "rs_original", List.of("reason"), null, "final_cipher", "completed");
+        List<IrStreamEvent> events = List.of(
+                new IrStreamEvent.ResponseStart("resp_1", "gpt-5", 1),
+                new IrStreamEvent.ContentBlockStart(0, IrContentType.THINKING, null, null,
+                        new IrThinkingReplay.OpenAiResponses("rs_original", List.of(), null, "partial", "in_progress")),
+                new IrStreamEvent.ContentBlockDelta(0, IrContentType.THINKING, "reason"),
+                new IrStreamEvent.ThinkingBlockCompleted(0, IrContentBlock.ThinkingBlock.responses(replay)),
+                new IrStreamEvent.ContentBlockStop(0),
+                new IrStreamEvent.ContentBlockStart(1, IrContentType.TEXT),
+                new IrStreamEvent.ContentBlockDelta(1, IrContentType.TEXT, "before"),
+                new IrStreamEvent.ContentBlockStop(1),
+                new IrStreamEvent.ContentBlockStart(2, IrContentType.REFUSAL),
+                new IrStreamEvent.ContentBlockDelta(2, IrContentType.REFUSAL, "deny"),
+                new IrStreamEvent.ContentBlockStop(2),
+                new IrStreamEvent.ContentBlockStart(3, IrContentType.TOOL_CALL, "call_1", "lookup"),
+                new IrStreamEvent.ToolInputDelta(3, "{}"),
+                new IrStreamEvent.ContentBlockStop(3),
+                new IrStreamEvent.ContentBlockStart(4, IrContentType.TEXT),
+                new IrStreamEvent.ContentBlockStop(4),
+                new IrStreamEvent.ContentBlockStart(5, IrContentType.THINKING),
+                new IrStreamEvent.ContentBlockDelta(5, IrContentType.THINKING, "generated"),
+                new IrStreamEvent.ContentBlockStop(5),
+                new IrStreamEvent.ContentBlockStart(6, IrContentType.TEXT),
+                new IrStreamEvent.ContentBlockDelta(6, IrContentType.TEXT, "end"),
+                new IrStreamEvent.ContentBlockStop(6),
+                new IrStreamEvent.UsageEvent(new IrUsage(10, 5, 0, 0, 0, UsageSource.UPSTREAM)),
+                new IrStreamEvent.ResponseCompleted(IrFinishReason.TOOL_CALLS));
+        var writer = adapter.streamWriter(request);
+        var wire = events.stream().flatMap(event -> writer.write(event).stream()).toList();
+        var output = JsonSupport.parse(wire.getLast().data()).get("response").get("output");
+        assertThat(output).extracting(item -> item.get("type").asString()).containsExactly(
+                "reasoning", "message", "function_call", "message", "reasoning", "message");
+        assertThat(output.get(0).get("id").asString()).isEqualTo("rs_original");
+        assertThat(output.get(0).get("encrypted_content").asString()).isEqualTo("final_cipher");
+        assertThat(output.get(1).get("content")).extracting(part -> part.get("type").asString())
+                .containsExactly("output_text", "refusal");
+        assertThat(output.get(3).get("content").get(0).get("text").asString()).isEmpty();
+        assertThat(output.get(4).get("summary").get(0).get("text").asString()).isEqualTo("generated");
+        assertThat(output.get(5).get("content").get(0).get("text").asString()).isEqualTo("end");
+        for (var event : wire) {
+            var data = JsonSupport.parse(event.data());
+            assertThat(data.get("type").asString()).isEqualTo(event.event());
+            if (data.has("item_id")) {
+                assertThat(data.get("item_id")).isEqualTo(output.get(data.get("output_index").asInt()).get("id"));
+            }
+        }
+        var reader = adapter.streamReader();
+        var decoded = wire.stream().flatMap(event -> reader.read(event).stream()).toList();
+        assertThat(decoded.getLast()).isInstanceOf(IrStreamEvent.ResponseCompleted.class);
+        assertThat(decoded.stream().filter(IrStreamEvent.ThinkingBlockCompleted.class::isInstance)
+                .map(IrStreamEvent.ThinkingBlockCompleted.class::cast).map(event -> event.block().replay()).toList())
+                .contains(replay);
     }
 
     @Test
@@ -403,7 +523,8 @@ class OpenAiResponsesAdapterTest {
         assertThat(writer.write(new IrStreamEvent.ResponseStart("resp_1", "gpt-5", 1)))
                 .extracting(SseEvent::event).containsExactly("response.created");
         assertThat(writer.write(new IrStreamEvent.ContentBlockStart(0, IrContentType.TEXT)))
-                .extracting(SseEvent::event).containsExactly("response.content_part.added");
+                .extracting(SseEvent::event).containsExactly(
+                        "response.output_item.added", "response.content_part.added");
         assertThat(writer.write(new IrStreamEvent.ContentBlockDelta(
                 0, IrContentType.TEXT, "Hi")))
                 .extracting(SseEvent::event).containsExactly("response.output_text.delta");
@@ -415,8 +536,7 @@ class OpenAiResponsesAdapterTest {
                 .containsExactly("response.function_call_arguments.delta");
         assertThat(writer.write(new IrStreamEvent.UsageEvent(
                 new IrUsage(10, 5, 0, 0, 0, UsageSource.UPSTREAM)))).isEmpty();
-        assertThat(writer.write(new IrStreamEvent.ResponseCompleted(IrFinishReason.TOOL_CALLS)))
-                .singleElement()
+        assertThat(writer.write(new IrStreamEvent.ResponseCompleted(IrFinishReason.TOOL_CALLS)).getLast())
                 .satisfies(event -> {
                     assertThat(event.event()).isEqualTo("response.completed");
                     assertThat(event.data()).contains("\"function_call\"");

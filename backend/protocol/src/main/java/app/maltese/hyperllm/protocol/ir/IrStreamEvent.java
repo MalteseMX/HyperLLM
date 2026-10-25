@@ -4,6 +4,9 @@ import java.util.Set;
 
 /**
  * A canonical IR streaming event.
+ *
+ * <p>Block starts define content order and block indices retain their identity.
+ * A thinking completion replaces provisional replay metadata for that block.</p>
  */
 public sealed interface IrStreamEvent permits
         IrStreamEvent.ResponseStart,

@@ -3,7 +3,10 @@ package app.maltese.hyperllm.protocol.ir;
 import java.util.List;
 
 /**
- * A canonical non-streaming response.
+ * A canonical non-streaming response with ordered content.
+ *
+ * <p>Adapters must preserve the relative position of every block, including
+ * reasoning and tool calls between text runs. Content is never sorted by type.</p>
  */
 public record IrResponse(
         String id,

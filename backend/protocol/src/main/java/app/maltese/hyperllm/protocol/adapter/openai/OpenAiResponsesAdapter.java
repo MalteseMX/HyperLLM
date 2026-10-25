@@ -720,27 +720,7 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         switch (message.role()) {
             case USER, SYSTEM, DEVELOPER -> input.add(writeMessageItem(
                     message.role().name().toLowerCase(java.util.Locale.ROOT), message.content(), false));
-            case ASSISTANT -> {
-                List<IrContentBlock> content = new ArrayList<>();
-                List<ObjectNode> extraItems = new ArrayList<>();
-                for (IrContentBlock block : message.content()) {
-                    switch (block) {
-                        case IrContentBlock.TextBlock ignored -> content.add(block);
-                        case IrContentBlock.RefusalBlock ignored2 -> content.add(block);
-                        case IrContentBlock.ToolCallBlock toolCall ->
-                                extraItems.add(writeFunctionCallItem(toolCall));
-                        case IrContentBlock.ThinkingBlock thinking ->
-                                extraItems.add(writeReasoningItem(thinking));
-                        default -> throw ProtocolException.invalidRequest(
-                                "responses does not support " + block.type()
-                                        + " in assistant input");
-                    }
-                }
-                if (!content.isEmpty()) {
-                    input.add(writeMessageItem("assistant", content, true));
-                }
-                extraItems.forEach(input::add);
-            }
+            case ASSISTANT -> writeAssistantItems(input, message.content(), null);
             case TOOL -> {
                 for (IrContentBlock block : message.content()) {
                     if (!(block instanceof IrContentBlock.ToolResultBlock result)) {
@@ -922,33 +902,56 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
     }
 
     private static void writeResponseOutput(ArrayNode output, IrResponse response) {
-        List<IrContentBlock> messageContent = new ArrayList<>();
+        writeAssistantItems(output, response.content(), response.id());
+    }
+
+    private static void writeAssistantItems(
+            ArrayNode output, List<IrContentBlock> blocks, String responseId
+    ) {
+        List<IrContentBlock> content = new ArrayList<>();
+        int messageIndex = 0;
         int toolIndex = 0;
         int reasoningIndex = 0;
-        for (IrContentBlock block : response.content()) {
+        for (IrContentBlock block : blocks) {
+            if (block instanceof IrContentBlock.TextBlock
+                    || block instanceof IrContentBlock.RefusalBlock) {
+                content.add(block);
+                continue;
+            }
+            if (!content.isEmpty()) {
+                appendAssistantMessage(output, content, responseId, messageIndex++);
+                content.clear();
+            }
             switch (block) {
-                case IrContentBlock.TextBlock ignored -> messageContent.add(block);
-                case IrContentBlock.RefusalBlock ignored2 -> messageContent.add(block);
                 case IrContentBlock.ToolCallBlock toolCall -> {
                     ObjectNode item = writeFunctionCallItem(toolCall);
-                    item.put("id", "fc_" + toolIndex++);
-                    item.put("status", "completed");
+                    if (responseId != null) {
+                        item.put("id", "fc_" + toolIndex++);
+                        item.put("status", "completed");
+                    }
                     output.add(item);
                 }
-                case IrContentBlock.ThinkingBlock thinking -> {
-                    ObjectNode item = writeOutputReasoningItem(thinking, "rs_" + reasoningIndex++);
-                    output.add(item);
-                }
+                case IrContentBlock.ThinkingBlock thinking -> output.add(responseId == null
+                        ? writeReasoningItem(thinking)
+                        : writeOutputReasoningItem(thinking, "rs_" + reasoningIndex++));
                 default -> throw ProtocolException.invalidRequest(
-                        "responses output does not support " + block.type());
+                        "responses assistant items do not support " + block.type());
             }
         }
-        if (!messageContent.isEmpty()) {
-            ObjectNode message = writeMessageItem("assistant", messageContent, true);
-            message.put("id", "msg_" + response.id());
-            message.put("status", "completed");
-            output.insert(0, message);
+        if (!content.isEmpty()) {
+            appendAssistantMessage(output, content, responseId, messageIndex);
         }
+    }
+
+    private static void appendAssistantMessage(
+            ArrayNode output, List<IrContentBlock> content, String responseId, int index
+    ) {
+        ObjectNode message = writeMessageItem("assistant", content, true);
+        if (responseId != null) {
+            message.put("id", "msg_" + responseId + (index == 0 ? "" : "_" + index));
+            message.put("status", "completed");
+        }
+        output.add(message);
     }
 
     private static String optionalNullableString(JsonNode node, String field, String context) {
@@ -1306,13 +1309,12 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         private long createdAt;
         private boolean started;
         private boolean terminal;
-        private int nextOutputIndex = 1;
+        private int nextOutputIndex;
+        private Integer messageOutputIndex;
         private int nextContentIndex;
         private int nextToolIndex;
         private int nextReasoningIndex;
         private IrUsage usage;
-        private final StringBuilder text = new StringBuilder();
-        private final StringBuilder refusal = new StringBuilder();
         private final Map<Integer, OutputBlock> outputBlocks = new LinkedHashMap<>();
 
         private ResponsesStreamWriter(IrRequest request) {
@@ -1330,10 +1332,13 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             }
             return switch (event) {
                 case IrStreamEvent.ResponseStart start -> start(start);
-                case IrStreamEvent.MessageStart ignored -> List.of();
+                case IrStreamEvent.MessageStart ignored -> {
+                    messageOutputIndex = null;
+                    yield List.of();
+                }
                 case IrStreamEvent.ContentBlockStart start -> contentBlockStart(start);
                 case IrStreamEvent.ContentBlockDelta delta -> contentBlockDelta(delta);
-                case IrStreamEvent.ContentBlockStop ignored -> List.of();
+                case IrStreamEvent.ContentBlockStop stop -> contentBlockStop(stop);
                 case IrStreamEvent.ToolInputDelta delta -> toolInputDelta(delta);
                 case IrStreamEvent.ThinkingSignatureDelta ignored ->
                         throw ProtocolException.invalidRequest(
@@ -1362,26 +1367,46 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             requireStarted();
             return switch (start.type()) {
                 case TEXT, REFUSAL -> {
+                    List<SseEvent> events = new ArrayList<>();
+                    if (messageOutputIndex == null) {
+                        messageOutputIndex = nextOutputIndex++;
+                        nextContentIndex = 0;
+                        ObjectNode message = JsonSupport.objectNode();
+                        message.put("type", "message");
+                        message.put("id", "msg_" + id + "_" + messageOutputIndex);
+                        message.put("role", "assistant");
+                        message.put("status", "in_progress");
+                        message.putArray("content");
+                        ObjectNode added = event("response.output_item.added", null);
+                        added.put("output_index", messageOutputIndex);
+                        added.set("item", message);
+                        events.add(sse("response.output_item.added", added));
+                    }
                     int contentIndex = nextContentIndex++;
-                    outputBlocks.put(start.index(), new OutputBlock(
-                            start.type(), 0, contentIndex, start.id(), start.name()));
-                    ObjectNode part = JsonSupport.objectNode();
-                    part.put("type", start.type() == TEXT ? "output_text" : "refusal");
-                    part.put("text", "");
+                    OutputBlock block = new OutputBlock(
+                            start.type(), messageOutputIndex, contentIndex, null, null);
+                    block.itemId = "msg_" + id + "_" + messageOutputIndex;
+                    outputBlocks.put(start.index(), block);
+                    ObjectNode part = writeContentPart(start.type() == TEXT
+                            ? new IrContentBlock.TextBlock("") : new IrContentBlock.RefusalBlock(""), true);
                     ObjectNode added = event("response.content_part.added", null);
-                    added.put("item_id", "msg_" + id);
-                    added.put("output_index", 0);
+                    added.put("item_id", block.itemId);
+                    added.put("output_index", block.outputIndex);
                     added.put("content_index", contentIndex);
                     added.set("part", part);
-                    yield List.of(sse("response.content_part.added", added));
+                    events.add(sse("response.content_part.added", added));
+                    yield events;
                 }
                 case TOOL_CALL -> {
+                    messageOutputIndex = null;
                     int outputIndex = nextOutputIndex++;
-                    outputBlocks.put(start.index(), new OutputBlock(
-                            TOOL_CALL, outputIndex, 0, start.id(), start.name()));
+                    OutputBlock block = new OutputBlock(
+                            TOOL_CALL, outputIndex, 0, start.id(), start.name());
+                    block.itemId = "fc_" + nextToolIndex++;
+                    outputBlocks.put(start.index(), block);
                     ObjectNode item = JsonSupport.objectNode();
                     item.put("type", "function_call");
-                    item.put("id", "fc_" + nextToolIndex++);
+                    item.put("id", block.itemId);
                     item.put("call_id", start.id());
                     item.put("name", start.name());
                     item.put("arguments", "");
@@ -1392,6 +1417,7 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     yield List.of(sse("response.output_item.added", added));
                 }
                 case THINKING -> {
+                    messageOutputIndex = null;
                     int outputIndex = nextOutputIndex++;
                     if (start.thinkingReplay() != null
                             && !(start.thinkingReplay() instanceof IrThinkingReplay.OpenAiResponses)) {
@@ -1426,18 +1452,18 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             OutputBlock block = requireBlock(delta.index());
             return switch (delta.type()) {
                 case TEXT -> {
-                    text.append(delta.delta());
+                    block.text.append(delta.delta());
                     ObjectNode event = event("response.output_text.delta", null);
-                    event.put("item_id", "msg_" + id);
+                    event.put("item_id", block.itemId);
                     event.put("output_index", block.outputIndex);
                     event.put("content_index", block.contentIndex);
                     event.put("delta", delta.delta());
                     yield List.of(sse("response.output_text.delta", event));
                 }
                 case REFUSAL -> {
-                    refusal.append(delta.delta());
+                    block.text.append(delta.delta());
                     ObjectNode event = event("response.refusal.delta", null);
-                    event.put("item_id", "msg_" + id);
+                    event.put("item_id", block.itemId);
                     event.put("output_index", block.outputIndex);
                     event.put("content_index", block.contentIndex);
                     event.put("delta", delta.delta());
@@ -1466,10 +1492,26 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             }
             block.arguments.append(delta.partialJson());
             ObjectNode event = event("response.function_call_arguments.delta", null);
-            event.put("item_id", "fc_" + block.outputIndex);
+            event.put("item_id", block.itemId);
             event.put("output_index", block.outputIndex);
             event.put("delta", delta.partialJson());
             return List.of(sse("response.function_call_arguments.delta", event));
+        }
+
+        private List<SseEvent> contentBlockStop(IrStreamEvent.ContentBlockStop stop) {
+            OutputBlock block = requireBlock(stop.index());
+            if (block.stopped || (block.type != TEXT && block.type != REFUSAL)) {
+                return List.of();
+            }
+            block.stopped = true;
+            ObjectNode done = event("response.content_part.done", null);
+            done.put("item_id", block.itemId);
+            done.put("output_index", block.outputIndex);
+            done.put("content_index", block.contentIndex);
+            done.set("part", writeContentPart(block.type == TEXT
+                    ? new IrContentBlock.TextBlock(block.text.toString())
+                    : new IrContentBlock.RefusalBlock(block.text.toString()), true));
+            return List.of(sse("response.content_part.done", done));
         }
 
         private List<SseEvent> thinkingCompleted(IrStreamEvent.ThinkingBlockCompleted completed) {
@@ -1489,7 +1531,6 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
 
         private List<SseEvent> complete(IrStreamEvent.ResponseCompleted completed) {
             requireStarted();
-            terminal = true;
             ObjectNode response = baseResponse(responseStatus(completed.finishReason()));
             ArrayNode output = response.putArray("output");
             writeStreamOutput(output);
@@ -1504,7 +1545,24 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             String eventName = completed.finishReason() == IrFinishReason.LENGTH
                     || completed.finishReason() == IrFinishReason.CONTENT_FILTER
                     ? "response.incomplete" : "response.completed";
-            return List.of(sse(eventName, event(eventName, response)));
+            List<SseEvent> events = new ArrayList<>();
+            for (int index : outputBlocks.keySet()) {
+                events.addAll(contentBlockStop(new IrStreamEvent.ContentBlockStop(index)));
+            }
+            for (int outputIndex = 0; outputIndex < output.size(); outputIndex++) {
+                final int current = outputIndex;
+                boolean alreadyDone = outputBlocks.values().stream().anyMatch(block ->
+                        block.outputIndex == current && block.thinkingCompleted);
+                if (!alreadyDone) {
+                    ObjectNode done = event("response.output_item.done", null);
+                    done.put("output_index", outputIndex);
+                    done.set("item", output.get(outputIndex));
+                    events.add(sse("response.output_item.done", done));
+                }
+            }
+            events.add(sse(eventName, event(eventName, response)));
+            terminal = true;
+            return events;
         }
 
         private List<SseEvent> failed(IrStreamEvent.ErrorEvent error) {
@@ -1518,47 +1576,42 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         }
 
         private void writeStreamOutput(ArrayNode output) {
-            if (!text.isEmpty() || !refusal.isEmpty()) {
-                ObjectNode message = JsonSupport.objectNode();
-                message.put("type", "message");
-                message.put("id", "msg_" + id);
-                message.put("status", "completed");
-                message.put("role", "assistant");
-                ArrayNode content = message.putArray("content");
-                if (!text.isEmpty()) {
-                    ObjectNode part = content.addObject();
-                    part.put("type", "output_text");
-                    part.put("text", text.toString());
-                    part.putArray("annotations");
-                }
-                if (!refusal.isEmpty()) {
-                    ObjectNode part = content.addObject();
-                    part.put("type", "refusal");
-                    part.put("refusal", refusal.toString());
-                }
-                output.add(message);
-            }
+            Map<Integer, ObjectNode> items = new LinkedHashMap<>();
             for (OutputBlock block : outputBlocks.values()) {
-                if (block.type == TOOL_CALL) {
+                if (block.type == TEXT || block.type == REFUSAL) {
+                    ObjectNode message = items.computeIfAbsent(block.outputIndex, ignored -> {
+                        ObjectNode item = JsonSupport.objectNode();
+                        item.put("type", "message");
+                        item.put("id", block.itemId);
+                        item.put("status", "completed");
+                        item.put("role", "assistant");
+                        item.putArray("content");
+                        return item;
+                    });
+                    ((ArrayNode) message.get("content")).add(writeContentPart(block.type == TEXT
+                            ? new IrContentBlock.TextBlock(block.text.toString())
+                            : new IrContentBlock.RefusalBlock(block.text.toString()), true));
+                } else if (block.type == TOOL_CALL) {
                     ObjectNode item = JsonSupport.objectNode();
                     item.put("type", "function_call");
-                    item.put("id", "fc_" + block.outputIndex);
+                    item.put("id", block.itemId);
                     item.put("call_id", block.callId);
                     item.put("name", block.name);
                     item.put("arguments", block.arguments.toString());
                     item.put("status", "completed");
-                    output.add(item);
+                    items.put(block.outputIndex, item);
                 } else if (block.type == THINKING) {
                     if (block.replay != null && !block.thinkingCompleted) {
                         throw ProtocolException.invalidRequest(
                                 "responses reasoning requires final replay data before completion");
                     }
-                    output.add(block.replay == null
+                    items.put(block.outputIndex, block.replay == null
                             ? writeOutputReasoningItem(new IrContentBlock.ThinkingBlock(
                                     block.thinking.toString(), null), block.itemId)
                             : writeReasoningItem(IrContentBlock.ThinkingBlock.responses(block.replay)));
                 }
             }
+            items.values().forEach(output::add);
         }
 
         private ObjectNode baseResponse(String status) {
@@ -1572,7 +1625,11 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         }
 
         private ObjectNode event(String type, ObjectNode payload) {
-            return payload == null ? JsonSupport.objectNode().put("type", type) : payload;
+            ObjectNode event = JsonSupport.objectNode().put("type", type);
+            if (payload != null) {
+                event.set("response", payload);
+            }
+            return event;
         }
 
         private SseEvent sse(String type, ObjectNode payload) {
@@ -1603,6 +1660,8 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         private final String callId;
         private final String name;
         private final StringBuilder arguments = new StringBuilder();
+        private final StringBuilder text = new StringBuilder();
+        private boolean stopped;
         private final StringBuilder thinking = new StringBuilder();
         private String itemId;
         private IrThinkingReplay.OpenAiResponses replay;
