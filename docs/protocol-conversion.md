@@ -1,0 +1,176 @@
+# IR 协议转换的语义与顺序约束
+
+本文面向协议适配器和 IR，说明下游请求经过 IR 转换为上游请求时的
+正确性要求。主要涉及 `backend/protocol` 中的 `readRequest`、IR 类型和
+`writeRequest`，响应及流式转换也需要遵守对应协议的顺序约束。
+
+## 1. 正确性目标
+
+**协议转换必须同时保持字段语义、消息与内容块的先后顺序、分组边界和关联关系，
+并满足目标协议的约束。字段完整性与顺序正确性需要分别验证。**
+
+一个请求包含参数和有序的会话历史。即使所有字段值都已写入目标请求，移动一段
+文本、拆开一组工具结果、合并不同角色的指令，也可能改变模型接收到的上下文，
+或使上游拒绝请求。
+
+对于下游接受的每个请求字段，都需要明确其在 IR 中的表示、目标协议的映射方式，
+以及不支持时的处理方式。无法保持语义的转换应明确拒绝，或遵循已经文档化的
+降级策略，不能静默丢弃字段或重排历史来凑出一个请求。
+
+JSON 标准将对象定义为无序的键值集合，将数组定义为有序序列 [1]。
+`messages`、`content`、`input` 等数组中元素的位置，以及工具调用与结果之间的
+依赖关系，都属于这里需要检查的顺序。对象键的序列化位置通常不承担这些语义。
+
+## 2. 需要保持的信息
+
+| 维度 | 开发时需要检查的内容 | 典型错误 |
+|---|---|---|
+| 字段语义 | 值、类型、默认值，以及缺省与显式设置的区别 | 丢失工具选择、状态字段或采样参数 |
+| 消息顺序 | 用户、助手、工具结果及指令在历史中的位置 | 把工具结果后的用户正文移到结果前面 |
+| 内容块顺序 | 文本、thinking、工具调用等内容的相对位置 | 按类型分类后统一先输出文本 |
+| 分组边界 | 一条消息或一个 item 包含哪些内容，何时允许拆分与合并 | 将一组并行工具结果拆成目标协议不接受的结构 |
+| 关联关系 | 调用 ID、结果 ID，以及目标协议要求的相邻关系 | 仅按列表位置配对结果，或在调用和结果之间插入正文 |
+| 回放信息 | 角色、item ID、签名、加密内容及其协议来源 | 丢失 reasoning ID，或把其他协议的加密内容作为签名发送 |
+
+转换可以按目标协议要求改变表示形式，包括一对多拆分和多对一合并。
+每一次拆分、合并或字段提升都需要说明如何保持上述信息，不能默认一个 IR
+消息总是对应一个目标协议消息。
+
+## 3. Reader、IR 与 writer 的职责
+
+### Reader 保留源协议中的语义
+
+`readRequest` 需要保留源消息和内容块的顺序，以及后续写出所需的边界和元数据。
+将混合内容拆成多个 IR 消息时，也要保留它们的先后关系。
+
+如果 reader 已经改变顺序或丢失边界，writer 可能无法恢复原始含义。
+因此，输出端发现顺序问题时，也要追查信息是否在进入 IR 时已经丢失。
+
+### IR 保留目标转换所需的信息
+
+IR 的有序列表需要承载有序语义。新增内容类型或归一化逻辑时，应检查信息是否
+足够支持写出及后续历史回放，包括消息角色、内容顺序、调用关联和必要的来源信息。
+
+签名与加密内容具有协议语义。不能仅因两者都能存入字符串，就把不同协议的
+回放数据视为可互换。需要原样回传的信息应保留原始结构和必要的标识。
+
+### Writer 满足目标协议的结构和顺序约束
+
+`writeRequest` 需要结合完整消息序列组织目标请求，检查跨消息的关联和分组。
+仅逐个转换字段、内容块或消息，无法覆盖全部约束。
+
+- 按原始顺序遍历内容。需要将连续文本合为一个目标 message 时，遇到独立的
+  reasoning 或工具调用 item 就结束当前文本段，再按当前位置输出对应 item。
+- 按目标协议要求拆分或合并工具结果，保留调用 ID 和结果之间的对应关系。
+- 提升指令到顶层字段前，确认角色、作用范围、消息边界和历史位置的语义仍成立。
+  多条指令直接拼接成字符串需要单独验证。
+- 目标协议无法表达的结构，应走明确的不支持处理，不能通过静默重排掩盖问题。
+- 顺序规则以目标协议、所用功能和相关模型的官方文档为准。不能为所有协议套用
+  一种固定的内容类型排序，也不能从单个示例推导出协议没有规定的限制。
+
+## 4. 必须覆盖的转换场景
+
+以下示意只展示顺序和分组，省略完整请求中的其他字段。
+
+### Anthropic 工具结果与用户正文
+
+对于普通客户端工具调用，Anthropic 要求工具结果紧接对应的助手工具调用消息，
+同一条用户消息中的全部 `tool_result` 排在正文之前 [2]。
+
+```text
+assistant [tool_use(A)]
+user      [tool_result(A), text("继续")]
+```
+
+经过 IR 拆分和重新写出后，需要保持这两个内容块的相对顺序。
+如果拆成 `USER(text)` 和 `TOOL(result)` 并按此顺序输出，就会使正文跑到工具
+结果前面。服务端工具混用等功能有额外约束，应分别查阅对应文档。
+
+### 并行工具结果的分组与拆分
+
+Anthropic 普通客户端并行工具调用要求在下一条用户消息中一起返回各调用的结果，
+并通过 `tool_use_id` 关联 [3]。Chat Completions 的官方示例则为每个工具调用
+分别追加一条带 `tool_call_id` 的 `tool` 消息 [4]。
+
+```text
+IR
+  TOOL [result(A), result(B)]
+
+Chat Completions
+  tool(call_id=A, result=A)
+  tool(call_id=B, result=B)
+
+Anthropic Messages
+  user [tool_result(A), tool_result(B)]
+```
+
+Chat writer 需要支持从一个 IR 消息展开多个目标消息。
+Anthropic writer 需要按同一轮调用组织工具结果。配对依据是调用 ID，具体的
+相邻关系和分组规则由目标协议决定。
+
+### Responses reasoning 与工具调用回放
+
+OpenAI 要求手动维护 Responses 历史时，保留原始 input 和各次响应 output item
+的顺序，再追加新 item。工具调用续接时，也需要带回相关 reasoning item [5]。
+
+```text
+reasoning → function_call → function_call_output → 后续内容
+```
+
+writer 在拆分 assistant 内容时，不能把所有文本提前输出，再补上 reasoning
+和 function call。没有可读摘要也不能作为丢弃加密 reasoning 的依据。
+回放所需的标识、摘要结构和加密内容需要一并保留。
+
+Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]。
+协议间转换这类内容时，需要明确目标支持范围和来源兼容性。
+
+## 5. 验证要求
+
+字段覆盖与序列约束应各有断言。测试需要直接检查最终写出的 JSON 结构和数组
+顺序，包括消息数量、角色、内容分组、调用 ID 和回放元数据。
+
+| 场景 | 需要验证的内容 |
+|---|---|
+| 字段映射 | 已接受字段在目标中的值、默认值和不支持处理 |
+| 混合 assistant 内容 | thinking、文本和工具调用转换后的相对顺序 |
+| 工具结果附带正文 | 结果与正文的顺序，以及目标消息分组 |
+| 多个工具调用 | 每个结果按 ID 关联，目标要求的拆分或合并正确 |
+| 多轮工具续接 | 各轮调用、结果和后续消息的边界保持正确 |
+| 多条指令 | 角色、作用范围、顺序和文本边界保持正确 |
+| reasoning 回放 | 空摘要但有加密内容、多个摘要片段和所需标识得到保留 |
+| 无法表达的输入 | 返回明确的不支持结果，或符合已有的降级策略 |
+
+自己的 writer 输出再交给自己的 reader 读回，可以作为补充测试。
+两个适配过程可能接受相同的错误结构，因此还需要依据官方协议和 fixture，
+直接断言目标请求。上游接受请求也只验证了接受性，语义是否保留仍需单独检查。
+
+## 6. 当前实现缺口
+
+截至 2026-10-23，已有本地最小复现确认下列问题，仍需实现修正和相应回归测试。
+本文件记录开发约束，不代表这些问题已经修复。
+
+- `OpenAiResponsesAdapter.writeMessage` 将文本与其他 item 分类收集后写出，
+  会改变混合 assistant 内容的顺序。
+- `AnthropicMessagesAdapter.readMessages` 拆分结果和正文时先生成用户正文，
+  writer 按此顺序写出，导致工具结果落在正文后面。
+- `OpenAiChatAdapter.writeMessage` 拒绝包含多个结果的 IR 工具消息，
+  尚未展开为多条 Chat 工具消息。
+- Responses 指令合并会丢失消息边界。当前 thinking 表示还会丢失 reasoning
+  回放信息，并将不同协议的加密内容与签名混用。
+
+## 7. 官方参考
+
+下列资料于 2026-10-23 核对。实现新增功能时，应继续核对相应协议与模型的约束。
+
+1. RFC 8259，第 1 节定义 JSON 对象和数组的语义。
+   `https://www.rfc-editor.org/rfc/rfc8259`
+2. Anthropic，Handle tool calls，包含客户端工具结果的格式与顺序要求。
+   `https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls`
+3. Anthropic，Parallel tool use，尤其是 Execution semantics。
+   `https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use`
+4. OpenAI，Function calling，包含 Chat Completions 工具结果的追加方式。
+   `https://developers.openai.com/api/docs/guides/function-calling`
+5. OpenAI，Reasoning models，尤其是 Keeping reasoning items in context。
+   `https://developers.openai.com/api/docs/guides/reasoning`
+6. Anthropic，Thinking，尤其是 Preserving thinking blocks。
+   `https://platform.claude.com/docs/en/build-with-claude/thinking`
