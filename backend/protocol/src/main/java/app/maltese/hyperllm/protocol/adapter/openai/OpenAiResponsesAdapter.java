@@ -140,16 +140,9 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
     public IrRequest readRequest(JsonNode wire) {
         JsonFields.requireOnly(wire, "responses request", REQUEST_FIELDS);
         String model = JsonFields.requireString(wire, "model", "responses request");
-        List<IrMessage> messages = new ArrayList<>();
-        if (wire.has("instructions")) {
-            String instructions = JsonFields.requireString(
-                    wire, "instructions", "responses request");
-            if (!instructions.isEmpty()) {
-                messages.add(IrMessage.text(IrRole.SYSTEM, instructions));
-            }
-        }
+        String instructions = optionalNullableString(wire, "instructions", "responses request");
         JsonNode input = JsonFields.requireField(wire, "input", "responses request");
-        messages.addAll(readInput(input));
+        List<IrMessage> messages = readInput(input);
 
         List<IrTool> tools = readTools(wire.get("tools"));
         IrToolChoice toolChoice = readToolChoice(wire.get("tool_choice"), tools);
@@ -172,7 +165,8 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                 tools,
                 toolChoice,
                 optionalNullableBoolean(wire, "parallel_tool_calls", "responses request"),
-                state);
+                state,
+                instructions);
     }
 
     @Override
@@ -189,33 +183,12 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         out.put("model", request.model());
         writeState(out, request.state());
 
-        List<IrMessage> inputMessages = new ArrayList<>();
-        StringBuilder instructions = new StringBuilder();
-        boolean sawNonSystem = false;
-        for (IrMessage message : request.messages()) {
-            if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
-                if (sawNonSystem) {
-                    throw ProtocolException.invalidRequest(
-                            "responses requires system/developer messages before other messages");
-                }
-                for (IrContentBlock block : message.content()) {
-                    if (!(block instanceof IrContentBlock.TextBlock text)) {
-                        throw ProtocolException.invalidRequest(
-                                "responses instructions only support text blocks");
-                    }
-                    instructions.append(text.text());
-                }
-            } else {
-                sawNonSystem = true;
-                inputMessages.add(message);
-            }
-        }
-        if (!instructions.isEmpty()) {
-            out.put("instructions", instructions.toString());
+        if (request.instructions() != null) {
+            out.put("instructions", request.instructions());
         }
 
         ArrayNode input = out.putArray("input");
-        for (IrMessage message : inputMessages) {
+        for (IrMessage message : request.messages()) {
             for (IrMessage part : message.splitToolResults()) {
                 writeMessage(input, part);
             }
@@ -745,7 +718,8 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
 
     private static void writeMessage(ArrayNode input, IrMessage message) {
         switch (message.role()) {
-            case USER -> input.add(writeMessageItem("user", message.content(), false));
+            case USER, SYSTEM, DEVELOPER -> input.add(writeMessageItem(
+                    message.role().name().toLowerCase(java.util.Locale.ROOT), message.content(), false));
             case ASSISTANT -> {
                 List<IrContentBlock> content = new ArrayList<>();
                 List<ObjectNode> extraItems = new ArrayList<>();
@@ -789,8 +763,6 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     input.add(item);
                 }
             }
-            case SYSTEM, DEVELOPER -> throw ProtocolException.invalidRequest(
-                    "responses system messages must be hoisted to instructions");
         }
     }
 

@@ -170,7 +170,7 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
 
         List<IrContentBlock> system = new ArrayList<>();
         boolean sawNonSystem = false;
-        for (IrMessage message : request.messages()) {
+        for (IrMessage message : request.messagesWithInstructions()) {
             if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
                 if (sawNonSystem) {
                     throw ProtocolException.invalidRequest(
@@ -195,7 +195,7 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         }
 
         ArrayNode messages = out.putArray("messages");
-        for (IrMessage message : IrConversation.groupToolTurns(request.messages())) {
+        for (IrMessage message : IrConversation.groupToolTurns(request.messagesWithInstructions())) {
             if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
                 continue;
             }

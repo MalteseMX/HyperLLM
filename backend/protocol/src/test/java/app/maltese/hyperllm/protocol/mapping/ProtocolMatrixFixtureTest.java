@@ -53,14 +53,14 @@ class ProtocolMatrixFixtureTest {
                 assertThat(decoded.tools()).as(source + " -> " + target).hasSize(1);
                 assertThat(decoded.toolChoice()).as(source + " -> " + target)
                         .isInstanceOf(IrToolChoice.Auto.class);
-                assertThat(decoded.messages()).as(source + " -> " + target)
+                assertThat(decoded.messagesWithInstructions()).as(source + " -> " + target)
                         .extracting(IrMessage::role)
                         .containsExactly(IrRole.SYSTEM, IrRole.USER,
                                 IrRole.ASSISTANT, IrRole.TOOL);
-                assertThat(decoded.messages().get(2).content().get(0).type())
+                assertThat(decoded.messagesWithInstructions().get(2).content().get(0).type())
                         .as(source + " -> " + target)
                         .isEqualTo(IrContentType.TOOL_CALL);
-                assertThat(decoded.messages().get(3).content().get(0).type())
+                assertThat(decoded.messagesWithInstructions().get(3).content().get(0).type())
                         .as(source + " -> " + target)
                         .isEqualTo(IrContentType.TOOL_RESULT);
             }

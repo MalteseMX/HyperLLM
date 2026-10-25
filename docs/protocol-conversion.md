@@ -153,7 +153,7 @@ Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]�
 | Anthropic 工具结果与正文分组 | 已修复。IR 保留完整混合用户消息，并统一定义工具结果片段的分组操作 |
 | Chat 多工具结果展开 | 已修复。IR 提供无损拆分操作，Chat 和 Responses 均按结果顺序展开，正文保留在最后 |
 | thinking 回放信息和来源混用 | 已修复。IR 区分 Claude 签名与 Responses reasoning 回放结构，保留空摘要加密项及流式最终数据 |
-| Responses 指令角色与边界丢失 | 待修复 |
+| Responses 指令角色与边界丢失 | 已修复。IR 独立保存请求级 instructions，历史 system/developer 消息保留角色、边界与位置 |
 | Responses 混合 assistant 内容重排 | 待修复 |
 
 ### IR 消息和工具回复
@@ -191,6 +191,20 @@ Responses 请求回放必须提供本协议数据，缺少元数据或跨协议�
 原生 Responses thinking 缺少最终数据时拒绝完成，避免回放中途的加密片段。
 Claude 的签名增量继续通过 `ThinkingSignatureDelta` 传递，不转换为 Responses
 加密字段。两种协议的 writer 均拒绝外来来源的回放数据。
+
+### 请求级指令与历史指令
+
+`IrRequest.instructions` 保存 Responses 顶层指令，与 `messages` 中的历史消息分开。
+顶层指令和 `previous_response_id` 同时出现时，只作用于本次请求，不能作为历史中的
+永久 system 消息保存。缺省或 null 表示没有请求级指令，空字符串仍作为显式值保留。
+
+Responses writer 只从这一字段生成顶层 instructions。历史中的 SYSTEM、DEVELOPER
+保持各自角色、内容块边界和消息位置，直接写入 input，直接保留所有内容和位置。usage 估算包含请求级指令文本。
+
+对无状态目标，IR 的 `messagesWithInstructions` 提供一个显式投影，在历史前添加
+一条 SYSTEM 指令，原始历史不变。Chat 使用这条消息，Anthropic 将其作为独立的
+system 文本块。该投影不能表达有 previous_response_id 的继承规则，因此拒绝这种
+续接，Chat 和 Anthropic writer 继续拒绝所有不支持的 state 字段。
 
 ## 7. 官方参考
 

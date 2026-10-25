@@ -27,6 +27,9 @@ public final class UsageEstimator {
         int outputCharacters = 0;
         if (request != null) {
             inputCharacters += estimateMessages(request.messages());
+            if (request.instructions() != null) {
+                inputCharacters += request.instructions().length();
+            }
             inputCharacters += estimateTools(request.tools());
         }
         if (response != null) {

@@ -62,10 +62,11 @@ class OpenAiResponsesAdapterTest {
         assertThat(request.stream()).isTrue();
         assertThat(request.includeUsage()).isTrue();
         assertThat(request.messages()).extracting(IrMessage::role)
-                .containsExactly(IrRole.SYSTEM, IrRole.USER, IrRole.ASSISTANT, IrRole.TOOL);
-        assertThat(request.messages().get(2).content().get(0).type())
+                .containsExactly(IrRole.USER, IrRole.ASSISTANT, IrRole.TOOL);
+        assertThat(request.instructions()).isEqualTo("be concise");
+        assertThat(request.messages().get(1).content().get(0).type())
                 .isEqualTo(IrContentType.TOOL_CALL);
-        assertThat(request.messages().get(3).content().get(0))
+        assertThat(request.messages().get(2).content().get(0))
                 .isInstanceOf(IrContentBlock.ToolResultBlock.class);
         assertThat(request.tools()).hasSize(1);
         assertThat(request.toolChoice()).isInstanceOf(IrToolChoice.Named.class);
@@ -75,7 +76,7 @@ class OpenAiResponsesAdapterTest {
     }
 
     @Test
-    void writesRequestWithInstructionsAndState() {
+    void writesHistoryInstructionsWithoutHoistingToRequestScope() {
         IrRequest request = new IrRequest(
                 "gpt-5",
                 List.of(
@@ -103,17 +104,76 @@ class OpenAiResponsesAdapterTest {
 
         JsonNode wire = adapter.writeRequest(request);
 
-        assertThat(wire.get("instructions").asString()).isEqualTo("be concise");
+        assertThat(wire.has("instructions")).isFalse();
+        assertThat(wire.get("input").get(0).get("role").asString()).isEqualTo("system");
         assertThat(wire.get("max_output_tokens").asInt()).isEqualTo(100);
         assertThat(wire.get("stream").asBoolean()).isTrue();
         assertThat(wire.get("store").asBoolean()).isFalse();
         assertThat(wire.get("previous_response_id").asString()).isEqualTo("resp_0");
         assertThat(wire.get("background").asBoolean()).isTrue();
-        assertThat(wire.get("input")).hasSize(3);
-        assertThat(wire.get("input").get(1).get("type").asString()).isEqualTo("function_call");
-        assertThat(wire.get("input").get(2).get("type").asString())
+        assertThat(wire.get("input")).hasSize(4);
+        assertThat(wire.get("input").get(2).get("type").asString()).isEqualTo("function_call");
+        assertThat(wire.get("input").get(3).get("type").asString())
                 .isEqualTo("function_call_output");
         assertThat(wire.get("tool_choice").get("name").asString()).isEqualTo("lookup");
+    }
+
+    @Test
+    void preservesRequestInstructionsAndOrderedHistoryIndependently() {
+        var wire = JsonSupport.parse("""
+                {"model":"gpt-5","instructions":"current request only",
+                 "previous_response_id":"resp_previous","input":[
+                  {"type":"message","role":"system","content":[
+                   {"type":"input_text","text":"one"},{"type":"input_text","text":"two"}]},
+                  {"type":"message","role":"developer","content":[{"type":"input_text","text":"dev"}]},
+                  {"type":"message","role":"user","content":[{"type":"input_text","text":"question"}]},
+                  {"type":"message","role":"system","content":[{"type":"input_text","text":"later"}]},
+                  {"type":"message","role":"developer","content":[{"type":"input_text","text":"last"}]}]}
+                """);
+        var request = adapter.readRequest(wire);
+        assertThat(request.instructions()).isEqualTo("current request only");
+        assertThat(request.messages()).extracting(IrMessage::role).containsExactly(
+                IrRole.SYSTEM, IrRole.DEVELOPER, IrRole.USER, IrRole.SYSTEM, IrRole.DEVELOPER);
+        var written = adapter.writeRequest(request);
+        assertThat(written.get("instructions")).isEqualTo(wire.get("instructions"));
+        assertThat(written.get("input")).isEqualTo(wire.get("input"));
+        assertThat(written.get("previous_response_id")).isEqualTo(wire.get("previous_response_id"));
+    }
+
+    @Test
+    void preservesExplicitEmptyRequestInstructions() {
+        var request = adapter.readRequest(JsonSupport.parse("""
+                {"model":"gpt-5","instructions":"","input":"hi"}
+                """));
+        assertThat(request.instructions()).isEmpty();
+        assertThat(request.messages()).hasSize(1);
+        assertThat(adapter.writeRequest(request).get("instructions").asString()).isEmpty();
+        var absent = adapter.readRequest(JsonSupport.parse("""
+                {"model":"gpt-5","instructions":null,"input":"hi"}
+                """));
+        assertThat(absent.instructions()).isNull();
+        assertThat(adapter.writeRequest(absent).has("instructions")).isFalse();
+    }
+
+    @Test
+    void projectsRequestInstructionsForStatelessTargetsAndRejectsContinuation() {
+        var request = adapter.readRequest(JsonSupport.parse("""
+                {"model":"gpt-5","instructions":"scope","input":"hi"}
+                """));
+        var chat = new OpenAiChatAdapter();
+        var anthropic = new app.maltese.hyperllm.protocol.adapter.anthropic.AnthropicMessagesAdapter();
+        var chatWire = chat.writeRequest(request);
+        assertThat(chatWire.get("messages").get(0).get("role").asString()).isEqualTo("system");
+        assertThat(chatWire.get("messages").get(0).get("content").asString()).isEqualTo("scope");
+        var anthropicWire = anthropic.writeRequest(request);
+        assertThat(anthropicWire.get("system").get(0).get("text").asString()).isEqualTo("scope");
+        assertThat(request.messages()).hasSize(1);
+        var continued = adapter.readRequest(JsonSupport.parse("""
+                {"model":"gpt-5","instructions":"scope","previous_response_id":"resp_0","input":"hi"}
+                """));
+        assertThatThrownBy(() -> chat.writeRequest(continued)).isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> anthropic.writeRequest(continued)).isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(continued::messagesWithInstructions).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

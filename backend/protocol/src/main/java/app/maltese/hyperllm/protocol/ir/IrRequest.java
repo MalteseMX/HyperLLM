@@ -1,9 +1,14 @@
 package app.maltese.hyperllm.protocol.ir;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * A canonical IR request.
+ *
+ * <p>{@code instructions} contains request-scoped directives, separate from ordered
+ * history messages. In Responses these replace previous-response instructions.
+ * Null means absent, while an empty string remains an explicit instruction value.</p>
  *
  * <p>{@code includeUsage} records whether the downstream client asked for
  * usage. Upstream requests that require an explicit usage flag are forced on
@@ -21,7 +26,8 @@ public record IrRequest(
         List<IrTool> tools,
         IrToolChoice toolChoice,
         Boolean parallelToolCalls,
-        IrState state
+        IrState state,
+        String instructions
 ) {
 
     public IrRequest {
@@ -48,6 +54,42 @@ public record IrRequest(
         if (tools.isEmpty() && !(toolChoice instanceof IrToolChoice.Auto)) {
             throw new IllegalArgumentException("toolChoice requires at least one tool");
         }
+    }
+
+    /** Compatibility constructor for callers without request-scoped instructions. */
+    public IrRequest(
+            String model,
+            List<IrMessage> messages,
+            boolean stream,
+            boolean includeUsage,
+            Integer maxTokens,
+            Double temperature,
+            Double topP,
+            List<String> stop,
+            List<IrTool> tools,
+            IrToolChoice toolChoice,
+            Boolean parallelToolCalls,
+            IrState state
+    ) {
+        this(model, messages, stream, includeUsage, maxTokens, temperature, topP, stop,
+                tools, toolChoice, parallelToolCalls, state, null);
+    }
+
+    /**
+     * Projects request instructions to a leading system message for stateless protocols.
+     * The canonical history stays unchanged. Stateful continuation cannot use this projection.
+     */
+    public List<IrMessage> messagesWithInstructions() {
+        if (instructions == null) {
+            return messages;
+        }
+        if (state.previousResponseId() != null) {
+            throw new IllegalArgumentException("stateful instructions require their native scope");
+        }
+        List<IrMessage> projected = new ArrayList<>();
+        projected.add(IrMessage.text(IrRole.SYSTEM, instructions));
+        projected.addAll(messages);
+        return List.copyOf(projected);
     }
 
     public IrRequest(
