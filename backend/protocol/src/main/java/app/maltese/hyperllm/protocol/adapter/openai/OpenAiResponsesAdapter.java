@@ -8,6 +8,7 @@ import app.maltese.hyperllm.protocol.capability.CapabilityRegistry;
 import app.maltese.hyperllm.protocol.capability.Protocol;
 import app.maltese.hyperllm.protocol.error.ProtocolException;
 import app.maltese.hyperllm.protocol.ir.IrContentBlock;
+import app.maltese.hyperllm.protocol.ir.IrThinkingReplay;
 import app.maltese.hyperllm.protocol.ir.IrContentType;
 import app.maltese.hyperllm.protocol.ir.IrError;
 import app.maltese.hyperllm.protocol.ir.IrErrorType;
@@ -420,43 +421,34 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
 
     private static IrMessage readReasoningItem(JsonNode item, String context) {
         JsonFields.requireOnly(item, context, REASONING_ITEM_FIELDS);
-        StringBuilder text = new StringBuilder();
-        if (item.has("summary")) {
-            JsonNode summary = item.get("summary");
-            if (!summary.isArray()) {
-                throw ProtocolException.invalidRequest(context + " summary must be an array");
-            }
-            for (JsonNode part : summary) {
-                JsonFields.requireOnly(part, context + " summary", SUMMARY_TEXT_FIELDS);
-                if (!"summary_text".equals(
-                        JsonFields.requireString(part, "type", context + " summary"))) {
-                    throw ProtocolException.invalidRequest(
-                            context + " summary type must be 'summary_text'");
-                }
-                text.append(JsonFields.requireString(part, "text", context + " summary"));
-            }
+        String id = JsonFields.requireString(item, "id", context);
+        List<String> summary = readReasoningParts(
+                JsonFields.requireArray(item, "summary", context), "summary_text", context);
+        List<String> content = item.has("content")
+                ? readReasoningParts(JsonFields.requireArray(item, "content", context),
+                        "reasoning_text", context) : null;
+        try {
+            IrThinkingReplay.OpenAiResponses replay = new IrThinkingReplay.OpenAiResponses(
+                    id, summary, content,
+                    optionalNullableString(item, "encrypted_content", context),
+                    optionalNullableString(item, "status", context));
+            return new IrMessage(IrRole.ASSISTANT,
+                    List.of(IrContentBlock.ThinkingBlock.responses(replay)));
+        } catch (IllegalArgumentException e) {
+            throw ProtocolException.invalidRequest(context + " " + e.getMessage());
         }
-        if (item.has("content")) {
-            JsonNode content = item.get("content");
-            if (!content.isArray()) {
-                throw ProtocolException.invalidRequest(context + " content must be an array");
+    }
+
+    private static List<String> readReasoningParts(JsonNode parts, String type, String context) {
+        List<String> text = new ArrayList<>();
+        for (JsonNode part : parts) {
+            JsonFields.requireOnly(part, context + " " + type, SUMMARY_TEXT_FIELDS);
+            if (!type.equals(JsonFields.requireString(part, "type", context))) {
+                throw ProtocolException.invalidRequest(context + " expected " + type);
             }
-            for (JsonNode part : content) {
-                JsonFields.requireOnly(part, context + " content", REASONING_TEXT_FIELDS);
-                if (!"reasoning_text".equals(
-                        JsonFields.requireString(part, "type", context + " content"))) {
-                    throw ProtocolException.invalidRequest(
-                            context + " content type must be 'reasoning_text'");
-                }
-                text.append(JsonFields.requireString(part, "text", context + " content"));
-            }
+            text.add(JsonFields.requireString(part, "text", context));
         }
-        if (text.isEmpty()) {
-            return null;
-        }
-        String signature = optionalNullableString(item, "encrypted_content", context);
-        return new IrMessage(IrRole.ASSISTANT, List.of(
-                new IrContentBlock.ThinkingBlock(text.toString(), signature)));
+        return List.copyOf(text);
     }
 
     private static List<IrContentBlock> readContent(JsonNode content, String context) {
@@ -870,16 +862,40 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
     }
 
     private static ObjectNode writeReasoningItem(IrContentBlock.ThinkingBlock thinking) {
+        if (!(thinking.replay() instanceof IrThinkingReplay.OpenAiResponses replay)) {
+            throw ProtocolException.invalidRequest(
+                    "responses reasoning replay requires OpenAI Responses replay data");
+        }
         ObjectNode item = JsonSupport.objectNode();
         item.put("type", "reasoning");
-        ArrayNode summary = item.putArray("summary");
-        ObjectNode text = summary.addObject();
-        text.put("type", "summary_text");
-        text.put("text", thinking.thinking());
-        if (thinking.signature() != null) {
-            item.put("encrypted_content", thinking.signature());
+        item.put("id", replay.id());
+        writeReasoningParts(item.putArray("summary"), replay.summary(), "summary_text");
+        if (replay.content() != null) {
+            writeReasoningParts(item.putArray("content"), replay.content(), "reasoning_text");
+        }
+        if (replay.encryptedContent() != null) {
+            item.put("encrypted_content", replay.encryptedContent());
+        }
+        if (replay.status() != null) {
+            item.put("status", replay.status());
         }
         return item;
+    }
+
+    private static void writeReasoningParts(ArrayNode parts, List<String> text, String type) {
+        for (String value : text) {
+            parts.addObject().put("type", type).put("text", value);
+        }
+    }
+
+    private static ObjectNode writeOutputReasoningItem(
+            IrContentBlock.ThinkingBlock thinking, String generatedId
+    ) {
+        if (thinking.replay() == null) {
+            thinking = IrContentBlock.ThinkingBlock.responses(new IrThinkingReplay.OpenAiResponses(
+                    generatedId, List.of(thinking.thinking()), null, null, "completed"));
+        }
+        return writeReasoningItem(thinking);
     }
 
     private static ObjectNode writeTool(IrTool tool) {
@@ -948,9 +964,7 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     output.add(item);
                 }
                 case IrContentBlock.ThinkingBlock thinking -> {
-                    ObjectNode item = writeReasoningItem(thinking);
-                    item.put("id", "rs_" + reasoningIndex++);
-                    item.put("status", "completed");
+                    ObjectNode item = writeOutputReasoningItem(thinking, "rs_" + reasoningIndex++);
                     output.add(item);
                 }
                 default -> throw ProtocolException.invalidRequest(
@@ -1120,7 +1134,8 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                             OUTPUT_REASONING_FIELDS);
                     OpenBlock block = open(outputIndex, 0, THINKING);
                     yield List.of(new IrStreamEvent.ContentBlockStart(
-                            block.irIndex, THINKING));
+                            block.irIndex, THINKING, null, null,
+                            ((IrContentBlock.ThinkingBlock) readReasoningItem(item, "responses reasoning item").content().getFirst()).replay()));
                 }
                 default -> throw unsupportedHostedType(type, "responses output item");
             };
@@ -1215,7 +1230,18 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     OUTPUT_ITEM_DONE_FIELDS);
             int outputIndex = JsonFields.requireInt(
                     node, "output_index", "responses output_item.done");
-            return closeOutput(outputIndex);
+            JsonNode item = JsonFields.requireField(node, "item", "responses output_item.done");
+            List<IrStreamEvent> events = new ArrayList<>();
+            if ("reasoning".equals(JsonFields.requireString(item, "type", "responses output item"))) {
+                OpenBlock block = blocks.get(new BlockKey(outputIndex, 0));
+                if (block == null || block.type != THINKING || !block.open) {
+                    throw ProtocolException.invalidRequest("reasoning completion has no open block");
+                }
+                events.add(new IrStreamEvent.ThinkingBlockCompleted(block.irIndex,
+                        (IrContentBlock.ThinkingBlock) readReasoningItem(item, "responses reasoning item").content().getFirst()));
+            }
+            events.addAll(closeOutput(outputIndex));
+            return events;
         }
 
         private List<IrStreamEvent> readCompleted(JsonNode node, boolean incomplete) {
@@ -1315,7 +1341,6 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         private IrUsage usage;
         private final StringBuilder text = new StringBuilder();
         private final StringBuilder refusal = new StringBuilder();
-        private final StringBuilder thinking = new StringBuilder();
         private final Map<Integer, OutputBlock> outputBlocks = new LinkedHashMap<>();
 
         private ResponsesStreamWriter(IrRequest request) {
@@ -1338,7 +1363,10 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                 case IrStreamEvent.ContentBlockDelta delta -> contentBlockDelta(delta);
                 case IrStreamEvent.ContentBlockStop ignored -> List.of();
                 case IrStreamEvent.ToolInputDelta delta -> toolInputDelta(delta);
-                case IrStreamEvent.ThinkingSignatureDelta ignored -> List.of();
+                case IrStreamEvent.ThinkingSignatureDelta ignored ->
+                        throw ProtocolException.invalidRequest(
+                                "responses cannot replay anthropic thinking signatures");
+                case IrStreamEvent.ThinkingBlockCompleted completed -> thinkingCompleted(completed);
                 case IrStreamEvent.UsageEvent usageEvent -> {
                     usage = usageEvent.usage();
                     yield List.of();
@@ -1393,13 +1421,24 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                 }
                 case THINKING -> {
                     int outputIndex = nextOutputIndex++;
-                    outputBlocks.put(start.index(), new OutputBlock(
-                            THINKING, outputIndex, 0, null, null));
-                    ObjectNode item = JsonSupport.objectNode();
+                    if (start.thinkingReplay() != null
+                            && !(start.thinkingReplay() instanceof IrThinkingReplay.OpenAiResponses)) {
+                        throw ProtocolException.invalidRequest(
+                                "responses cannot replay foreign thinking data");
+                    }
+                    OutputBlock block = new OutputBlock(THINKING, outputIndex, 0, null, null);
+                    block.replay = (IrThinkingReplay.OpenAiResponses) start.thinkingReplay();
+                    block.itemId = block.replay == null
+                            ? "rs_" + nextReasoningIndex++ : block.replay.id();
+                    outputBlocks.put(start.index(), block);
+                    ObjectNode item = block.replay == null ? JsonSupport.objectNode()
+                            : writeReasoningItem(IrContentBlock.ThinkingBlock.responses(block.replay));
                     item.put("type", "reasoning");
-                    item.put("id", "rs_" + nextReasoningIndex++);
+                    item.put("id", block.itemId);
                     item.put("status", "in_progress");
-                    item.putArray("summary");
+                    if (block.replay == null) {
+                        item.putArray("summary");
+                    }
                     ObjectNode added = event("response.output_item.added", null);
                     added.put("output_index", outputIndex);
                     added.set("item", item);
@@ -1433,9 +1472,9 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     yield List.of(sse("response.refusal.delta", event));
                 }
                 case THINKING -> {
-                    thinking.append(delta.delta());
+                    block.thinking.append(delta.delta());
                     ObjectNode event = event("response.reasoning_summary_text.delta", null);
-                    event.put("item_id", "rs_" + block.outputIndex);
+                    event.put("item_id", block.itemId);
                     event.put("output_index", block.outputIndex);
                     event.put("summary_index", 0);
                     event.put("delta", delta.delta());
@@ -1459,6 +1498,21 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             event.put("output_index", block.outputIndex);
             event.put("delta", delta.partialJson());
             return List.of(sse("response.function_call_arguments.delta", event));
+        }
+
+        private List<SseEvent> thinkingCompleted(IrStreamEvent.ThinkingBlockCompleted completed) {
+            OutputBlock block = requireBlock(completed.index());
+            if (block.type != THINKING
+                    || !(completed.block().replay() instanceof IrThinkingReplay.OpenAiResponses replay)
+                    || !replay.id().equals(block.itemId)) {
+                throw ProtocolException.invalidRequest("responses thinking completion has incompatible replay data");
+            }
+            block.replay = replay;
+            block.thinkingCompleted = true;
+            ObjectNode done = event("response.output_item.done", null);
+            done.put("output_index", block.outputIndex);
+            done.set("item", writeReasoningItem(completed.block()));
+            return List.of(sse("response.output_item.done", done));
         }
 
         private List<SseEvent> complete(IrStreamEvent.ResponseCompleted completed) {
@@ -1523,14 +1577,14 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     item.put("status", "completed");
                     output.add(item);
                 } else if (block.type == THINKING) {
-                    ObjectNode item = JsonSupport.objectNode();
-                    item.put("type", "reasoning");
-                    item.put("id", "rs_" + block.outputIndex);
-                    item.put("status", "completed");
-                    ObjectNode summary = item.putArray("summary").addObject();
-                    summary.put("type", "summary_text");
-                    summary.put("text", thinking.toString());
-                    output.add(item);
+                    if (block.replay != null && !block.thinkingCompleted) {
+                        throw ProtocolException.invalidRequest(
+                                "responses reasoning requires final replay data before completion");
+                    }
+                    output.add(block.replay == null
+                            ? writeOutputReasoningItem(new IrContentBlock.ThinkingBlock(
+                                    block.thinking.toString(), null), block.itemId)
+                            : writeReasoningItem(IrContentBlock.ThinkingBlock.responses(block.replay)));
                 }
             }
         }
@@ -1577,6 +1631,10 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         private final String callId;
         private final String name;
         private final StringBuilder arguments = new StringBuilder();
+        private final StringBuilder thinking = new StringBuilder();
+        private String itemId;
+        private IrThinkingReplay.OpenAiResponses replay;
+        private boolean thinkingCompleted;
 
         private OutputBlock(
                 IrContentType type,

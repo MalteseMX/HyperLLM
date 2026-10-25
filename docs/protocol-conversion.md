@@ -152,7 +152,7 @@ Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]�
 |---|---|
 | Anthropic 工具结果与正文分组 | 已修复。IR 保留完整混合用户消息，并统一定义工具结果片段的分组操作 |
 | Chat 多工具结果展开 | 已修复。IR 提供无损拆分操作，Chat 和 Responses 均按结果顺序展开，正文保留在最后 |
-| thinking 回放信息和来源混用 | 待修复 |
+| thinking 回放信息和来源混用 | 已修复。IR 区分 Claude 签名与 Responses reasoning 回放结构，保留空摘要加密项及流式最终数据 |
 | Responses 指令角色与边界丢失 | 待修复 |
 | Responses 混合 assistant 内容重排 | 待修复 |
 
@@ -172,6 +172,25 @@ Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]�
 `TOOL` 消息被拆成按 ID 关联的独立结果和可选的后续用户正文，原 IR 不变。
 Chat writer 为每个结果生成独立 `tool` 消息，Responses writer 为每个结果
 生成独立 `function_call_output`。适配器不再自行推断结果与正文的顺序。
+
+### Thinking 回放数据
+
+`ThinkingBlock` 的 `replay` 使用 `IrThinkingReplay` 区分来源。Anthropic 变体只保存
+Claude 签名，Responses 变体保存原始 reasoning ID、有序 summary、可选 content、
+encrypted_content 和 status。无摘要但有加密内容的 item 仍保留为一个块。
+Responses 可读文本由结构化字段派生，构造器拒绝文本与回放数据不一致。
+
+IR JSON 写出 typed replay。读取旧版顶层 signature 时只按 Claude 签名解释，
+同时提供 signature 和 replay 会被拒绝。encrypted_content 的 null 与缺省归一为缺省。
+Responses 请求回放必须提供本协议数据，缺少元数据或跨协议不透明数据会明确报错。
+新生成的无来源 thinking 可用于响应输出，不能据此伪造可回放的请求项。
+
+流式 `ContentBlockStart` 可携带来源和初始回放数据，`ThinkingBlockCompleted`
+携带完整块并替换初始数据。Responses reader 从 `response.output_item.done`
+取得最终加密数据，writer 保留 ID，并在完成事件及最终 output 中写出完整结构。
+原生 Responses thinking 缺少最终数据时拒绝完成，避免回放中途的加密片段。
+Claude 的签名增量继续通过 `ThinkingSignatureDelta` 传递，不转换为 Responses
+加密字段。两种协议的 writer 均拒绝外来来源的回放数据。
 
 ## 7. 官方参考
 

@@ -13,6 +13,7 @@ public sealed interface IrStreamEvent permits
         IrStreamEvent.ContentBlockStop,
         IrStreamEvent.ToolInputDelta,
         IrStreamEvent.ThinkingSignatureDelta,
+        IrStreamEvent.ThinkingBlockCompleted,
         IrStreamEvent.UsageEvent,
         IrStreamEvent.ResponseCompleted,
         IrStreamEvent.ErrorEvent {
@@ -44,7 +45,8 @@ public sealed interface IrStreamEvent permits
         }
     }
 
-    record ContentBlockStart(int index, IrContentType type, String id, String name)
+    record ContentBlockStart(
+            int index, IrContentType type, String id, String name, IrThinkingReplay thinkingReplay)
             implements IrStreamEvent {
 
         public ContentBlockStart {
@@ -53,6 +55,9 @@ public sealed interface IrStreamEvent permits
             }
             if (type == null) {
                 throw new IllegalArgumentException("type must not be null");
+            }
+            if (thinkingReplay != null && type != IrContentType.THINKING) {
+                throw new IllegalArgumentException("thinking replay requires a thinking block");
             }
             if (type == IrContentType.TOOL_CALL) {
                 if (id == null || id.isBlank() || name == null || name.isBlank()) {
@@ -65,8 +70,12 @@ public sealed interface IrStreamEvent permits
             }
         }
 
+        public ContentBlockStart(int index, IrContentType type, String id, String name) {
+            this(index, type, id, name, null);
+        }
+
         public ContentBlockStart(int index, IrContentType type) {
-            this(index, type, null, null);
+            this(index, type, null, null, null);
         }
     }
 
@@ -117,6 +126,17 @@ public sealed interface IrStreamEvent permits
             }
             if (signature == null) {
                 throw new IllegalArgumentException("signature must not be null");
+            }
+        }
+    }
+
+    /** Final replay data replaces the provisional data from ContentBlockStart. */
+    record ThinkingBlockCompleted(int index, IrContentBlock.ThinkingBlock block)
+            implements IrStreamEvent {
+
+        public ThinkingBlockCompleted {
+            if (index < 0 || block == null) {
+                throw new IllegalArgumentException("thinking completion requires index and block");
             }
         }
     }

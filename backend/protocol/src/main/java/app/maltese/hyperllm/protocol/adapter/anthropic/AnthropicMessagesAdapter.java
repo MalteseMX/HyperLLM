@@ -7,6 +7,7 @@ import app.maltese.hyperllm.protocol.capability.CapabilityRegistry;
 import app.maltese.hyperllm.protocol.capability.Protocol;
 import app.maltese.hyperllm.protocol.error.ProtocolException;
 import app.maltese.hyperllm.protocol.ir.IrContentBlock;
+import app.maltese.hyperllm.protocol.ir.IrThinkingReplay;
 import app.maltese.hyperllm.protocol.ir.IrContentType;
 import app.maltese.hyperllm.protocol.ir.IrConversation;
 import app.maltese.hyperllm.protocol.ir.IrError;
@@ -433,7 +434,8 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
                 JsonFields.requireOnly(node, context, THINKING_BLOCK_FIELDS);
                 yield new IrContentBlock.ThinkingBlock(
                         JsonFields.requireString(node, "thinking", context),
-                        JsonFields.optionalString(node, "signature", context));
+                        new IrThinkingReplay.Anthropic(
+                                JsonFields.optionalString(node, "signature", context)));
             }
             case "redacted_thinking" -> throw ProtocolException.invalidRequest(
                     context + " redacted_thinking is not supported by ir-v1");
@@ -638,8 +640,13 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
             case IrContentBlock.ThinkingBlock thinking -> {
                 out.put("type", "thinking");
                 out.put("thinking", thinking.thinking());
-                if (thinking.signature() != null) {
-                    out.put("signature", thinking.signature());
+                if (thinking.replay() instanceof IrThinkingReplay.OpenAiResponses) {
+                    throw ProtocolException.invalidRequest(
+                            "anthropic cannot replay OpenAI Responses reasoning");
+                }
+                if (thinking.replay() instanceof IrThinkingReplay.Anthropic replay
+                        && replay.signature() != null) {
+                    out.put("signature", replay.signature());
                 }
             }
             case IrContentBlock.RefusalBlock ignored -> throw ProtocolException.invalidRequest(
@@ -850,7 +857,8 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
                 case "thinking" -> {
                     JsonFields.requireOnly(block, "anthropic thinking block",
                             THINKING_BLOCK_FIELDS);
-                    yield new IrStreamEvent.ContentBlockStart(index, THINKING);
+                    yield new IrStreamEvent.ContentBlockStart(index, THINKING, null, null,
+                            new IrThinkingReplay.Anthropic(null));
                 }
                 case "image" -> {
                     JsonFields.requireOnly(block, "anthropic image block",
@@ -1004,6 +1012,12 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
                                 .put("index", delta.index())
                                 .set("delta", object("type", "signature_delta")
                                         .put("signature", delta.signature()))));
+                case IrStreamEvent.ThinkingBlockCompleted completed -> {
+                    if (!(completed.block().replay() instanceof IrThinkingReplay.Anthropic)) {
+                        throw ProtocolException.invalidRequest("anthropic cannot replay foreign thinking data");
+                    }
+                    yield List.of();
+                }
                 case IrStreamEvent.UsageEvent usageEvent -> {
                     usage = usageEvent.usage();
                     yield List.of();
@@ -1028,6 +1042,10 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         }
 
         private List<SseEvent> writeContentBlockStart(IrStreamEvent.ContentBlockStart start) {
+            if (start.thinkingReplay() != null
+                    && !(start.thinkingReplay() instanceof IrThinkingReplay.Anthropic)) {
+                throw ProtocolException.invalidRequest("anthropic cannot replay foreign thinking data");
+            }
             ObjectNode block = switch (start.type()) {
                 case TEXT -> object("type", "text").put("text", "");
                 case THINKING -> object("type", "thinking")

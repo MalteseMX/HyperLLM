@@ -2,6 +2,7 @@ package app.maltese.hyperllm.protocol.json;
 
 import app.maltese.hyperllm.protocol.error.ProtocolException;
 import app.maltese.hyperllm.protocol.ir.IrContentBlock;
+import app.maltese.hyperllm.protocol.ir.IrThinkingReplay;
 import app.maltese.hyperllm.protocol.ir.IrMediaSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
@@ -28,7 +29,7 @@ public final class IrContentBlockCodec {
     private static final Set<String> TOOL_RESULT_FIELDS =
             Set.of("type", "tool_call_id", "content", "is_error");
     private static final Set<String> THINKING_FIELDS =
-            Set.of("type", "thinking", "signature");
+            Set.of("type", "thinking", "signature", "replay");
     private static final Set<String> REFUSAL_FIELDS = Set.of("type", "refusal");
 
     private static final Set<String> SOURCE_BASE64_FIELDS =
@@ -90,7 +91,7 @@ public final class IrContentBlockCodec {
                 JsonFields.requireOnly(node, "thinking block", THINKING_FIELDS);
                 yield new IrContentBlock.ThinkingBlock(
                         JsonFields.requireString(node, "thinking", "thinking block"),
-                        JsonFields.optionalString(node, "signature", "thinking block"));
+                        readThinkingReplay(node));
             }
             case "refusal" -> {
                 JsonFields.requireOnly(node, "refusal block", REFUSAL_FIELDS);
@@ -161,8 +162,8 @@ public final class IrContentBlockCodec {
             case IrContentBlock.ThinkingBlock thinking -> {
                 node.put("type", "thinking");
                 node.put("thinking", thinking.thinking());
-                if (thinking.signature() != null) {
-                    node.put("signature", thinking.signature());
+                if (thinking.replay() != null) {
+                    node.set("replay", writeThinkingReplay(thinking.replay()));
                 }
             }
             case IrContentBlock.RefusalBlock refusal -> {
@@ -179,6 +180,74 @@ public final class IrContentBlockCodec {
             array.add(write(block));
         }
         return array;
+    }
+
+    private static IrThinkingReplay readThinkingReplay(JsonNode block) {
+        if (!block.has("replay")) {
+            String signature = JsonFields.optionalString(block, "signature", "thinking block");
+            return signature == null ? null : new IrThinkingReplay.Anthropic(signature);
+        }
+        if (block.has("signature")) {
+            throw ProtocolException.invalidRequest("thinking signature and replay cannot both be set");
+        }
+        JsonNode node = block.get("replay");
+        String source = JsonFields.requireString(node, "source", "thinking replay");
+        return switch (source) {
+            case "anthropic" -> {
+                JsonFields.requireOnly(node, "thinking replay", Set.of("source", "signature"));
+                yield new IrThinkingReplay.Anthropic(
+                        JsonFields.optionalString(node, "signature", "thinking replay"));
+            }
+            case "openai_responses" -> {
+                JsonFields.requireOnly(node, "thinking replay", Set.of(
+                        "source", "id", "summary", "content", "encrypted_content", "status"));
+                yield new IrThinkingReplay.OpenAiResponses(
+                        JsonFields.requireString(node, "id", "thinking replay"),
+                        readReplayText(node, "summary"),
+                        node.has("content") ? readReplayText(node, "content") : null,
+                        JsonFields.optionalString(node, "encrypted_content", "thinking replay"),
+                        JsonFields.optionalString(node, "status", "thinking replay"));
+            }
+            default -> throw ProtocolException.invalidRequest("unknown thinking replay source " + source);
+        };
+    }
+
+    private static List<String> readReplayText(JsonNode node, String field) {
+        List<String> text = new ArrayList<>();
+        for (JsonNode part : JsonFields.requireArray(node, field, "thinking replay")) {
+            if (!part.isString()) {
+                throw ProtocolException.invalidRequest("thinking replay " + field + " must contain strings");
+            }
+            text.add(part.asString());
+        }
+        return List.copyOf(text);
+    }
+
+    private static ObjectNode writeThinkingReplay(IrThinkingReplay replay) {
+        ObjectNode node = JsonSupport.objectNode();
+        switch (replay) {
+            case IrThinkingReplay.Anthropic anthropic -> {
+                node.put("source", "anthropic");
+                if (anthropic.signature() != null) {
+                    node.put("signature", anthropic.signature());
+                }
+            }
+            case IrThinkingReplay.OpenAiResponses responses -> {
+                node.put("source", "openai_responses");
+                node.put("id", responses.id());
+                responses.summary().forEach(node.putArray("summary")::add);
+                if (responses.content() != null) {
+                    responses.content().forEach(node.putArray("content")::add);
+                }
+                if (responses.encryptedContent() != null) {
+                    node.put("encrypted_content", responses.encryptedContent());
+                }
+                if (responses.status() != null) {
+                    node.put("status", responses.status());
+                }
+            }
+        }
+        return node;
     }
 
     private static IrMediaSource readSource(

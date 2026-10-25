@@ -1189,6 +1189,8 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
                 case IrStreamEvent.ThinkingSignatureDelta ignored ->
                         throw ProtocolException.invalidRequest(
                                 "chat does not support thinking signatures");
+                case IrStreamEvent.ThinkingBlockCompleted ignored ->
+                        throw ProtocolException.invalidRequest("chat does not support thinking replay");
                 case IrStreamEvent.UsageEvent usageEvent -> {
                     usage = usageEvent.usage();
                     yield List.of();

@@ -2,6 +2,7 @@ package app.maltese.hyperllm.protocol.adapter.openai;
 
 import app.maltese.hyperllm.protocol.error.ProtocolException;
 import app.maltese.hyperllm.protocol.ir.IrContentBlock;
+import app.maltese.hyperllm.protocol.ir.IrThinkingReplay;
 import app.maltese.hyperllm.protocol.ir.IrContentType;
 import app.maltese.hyperllm.protocol.ir.IrErrorType;
 import app.maltese.hyperllm.protocol.ir.IrFinishReason;
@@ -166,6 +167,107 @@ class OpenAiResponsesAdapterTest {
         assertThat(wire.get("output").get(1).get("type").asString()).isEqualTo("function_call");
         assertThat(wire.get("output").get(2).get("type").asString()).isEqualTo("reasoning");
         assertThat(wire.get("usage").get("input_tokens").asInt()).isEqualTo(10);
+    }
+
+    @Test
+    void preservesReasoningReplayStructureIncludingEncryptedOnlyItems() {
+        JsonNode input = JsonSupport.parse("""
+                [{"type":"reasoning","id":"rs_1","summary":[
+                   {"type":"summary_text","text":"one"},
+                   {"type":"summary_text","text":"two"}],
+                  "content":[{"type":"reasoning_text","text":"raw"}],
+                  "encrypted_content":"opaque","status":"completed"},
+                 {"type":"reasoning","id":"rs_2","summary":[],
+                  "encrypted_content":"encrypted-only"}]
+                """);
+        var request = JsonSupport.objectNode().put("model", "gpt-5");
+        request.set("input", input);
+
+        IrRequest ir = adapter.readRequest(request);
+
+        assertThat(ir.messages()).hasSize(2);
+        assertThat(((IrContentBlock.ThinkingBlock) ir.messages().get(1).content().get(0))
+                .thinking()).isEmpty();
+        assertThat(adapter.writeRequest(ir).get("input")).isEqualTo(input);
+        IrResponse response = new IrResponse("resp_1", "gpt-5", 1,
+                ir.messages().stream().flatMap(message -> message.content().stream()).toList(),
+                IrUsage.empty(UsageSource.UPSTREAM), IrFinishReason.STOP);
+        assertThat(adapter.writeResponse(response).get("output")).isEqualTo(input);
+    }
+
+    @Test
+    void rejectsForeignOrMissingReasoningReplayData() {
+        for (IrContentBlock.ThinkingBlock block : List.of(
+                new IrContentBlock.ThinkingBlock("thought", null),
+                new IrContentBlock.ThinkingBlock("thought", new IrThinkingReplay.Anthropic("sig")))) {
+            IrRequest request = new IrRequest("gpt-5",
+                    List.of(new IrMessage(IrRole.ASSISTANT, List.of(block))),
+                    false, true, null, null, null, List.of());
+            assertThatThrownBy(() -> adapter.writeRequest(request))
+                    .isInstanceOf(ProtocolException.class)
+                    .hasMessageContaining("requires OpenAI Responses replay data");
+        }
+    }
+
+    @Test
+    void preservesFinalReasoningReplayAcrossStreaming() {
+        var reader = adapter.streamReader();
+        var request = new IrRequest("gpt-5", List.of(), true, true,
+                null, null, null, List.of());
+        var writer = adapter.streamWriter(request);
+        List<SseEvent> wire = new ArrayList<>();
+        reader.read(SseEvent.event("response.created", """
+                {"type":"response.created","response":{"id":"resp_1",
+                 "model":"gpt-5","created_at":1,"status":"in_progress","output":[]}}
+                """)).forEach(event -> wire.addAll(writer.write(event)));
+        var expected = JsonSupport.parse("""
+                [{"type":"reasoning","id":"rs_original","summary":[
+                    {"type":"summary_text","text":"first"},
+                    {"type":"summary_text","text":"second"}],
+                  "content":[{"type":"reasoning_text","text":"raw"}],
+                  "encrypted_content":"final_cipher","status":"completed"},
+                 {"type":"reasoning","id":"rs_empty","summary":[],
+                  "encrypted_content":"opaque_only","status":"completed"}]
+                """);
+        for (int i = 0; i < expected.size(); i++) {
+            var finalItem = expected.get(i);
+            var addedItem = finalItem.deepCopy();
+            ((tools.jackson.databind.node.ObjectNode) addedItem).putArray("summary");
+            ((tools.jackson.databind.node.ObjectNode) addedItem).put("encrypted_content", "provisional");
+            ((tools.jackson.databind.node.ObjectNode) addedItem).put("status", "in_progress");
+            var added = JsonSupport.objectNode().put("type", "response.output_item.added")
+                    .put("output_index", i);
+            added.set("item", addedItem);
+            reader.read(SseEvent.event("response.output_item.added", JsonSupport.write(added)))
+                    .forEach(event -> wire.addAll(writer.write(event)));
+            var done = JsonSupport.objectNode().put("type", "response.output_item.done")
+                    .put("output_index", i);
+            done.set("item", finalItem);
+            var events = reader.read(SseEvent.event("response.output_item.done", JsonSupport.write(done)));
+            assertThat(events.getFirst()).isInstanceOf(IrStreamEvent.ThinkingBlockCompleted.class);
+            events.forEach(event -> wire.addAll(writer.write(event)));
+        }
+        wire.addAll(writer.write(new IrStreamEvent.ResponseCompleted(IrFinishReason.STOP)));
+        assertThat(JsonSupport.parse(wire.getLast().data()).get("output")).isEqualTo(expected);
+        assertThat(wire.stream().filter(event -> "response.output_item.done".equals(event.event()))
+                .map(event -> JsonSupport.parse(event.data()).get("item")).toList())
+                .containsExactly(expected.get(0), expected.get(1));
+    }
+
+    @Test
+    void rejectsForeignOrUnfinishedStreamReplay() {
+        var request = new IrRequest("gpt-5", List.of(), true, true,
+                null, null, null, List.of());
+        var writer = adapter.streamWriter(request);
+        writer.write(new IrStreamEvent.ResponseStart("resp_1", "gpt-5", 1));
+        assertThatThrownBy(() -> writer.write(new IrStreamEvent.ContentBlockStart(
+                0, IrContentType.THINKING, null, null, new IrThinkingReplay.Anthropic("sig"))))
+                .isInstanceOf(ProtocolException.class);
+        writer.write(new IrStreamEvent.ContentBlockStart(1, IrContentType.THINKING, null, null,
+                new IrThinkingReplay.OpenAiResponses("rs_1", List.of(), null, "partial", "in_progress")));
+        assertThatThrownBy(() -> writer.write(new IrStreamEvent.ResponseCompleted(IrFinishReason.STOP)))
+                .isInstanceOf(ProtocolException.class)
+                .hasMessageContaining("final replay data");
     }
 
     @Test

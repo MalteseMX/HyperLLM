@@ -112,12 +112,20 @@ public sealed interface IrContentBlock permits
         }
     }
 
-    record ThinkingBlock(String thinking, String signature) implements IrContentBlock {
+    record ThinkingBlock(String thinking, IrThinkingReplay replay) implements IrContentBlock {
 
         public ThinkingBlock {
             if (thinking == null) {
                 throw new IllegalArgumentException("thinking must not be null");
             }
+            if (replay instanceof IrThinkingReplay.OpenAiResponses responses
+                    && !thinking.equals(responses.text())) {
+                throw new IllegalArgumentException("thinking text must match reasoning replay data");
+            }
+        }
+
+        public static ThinkingBlock responses(IrThinkingReplay.OpenAiResponses replay) {
+            return new ThinkingBlock(replay.text(), replay);
         }
 
         @Override

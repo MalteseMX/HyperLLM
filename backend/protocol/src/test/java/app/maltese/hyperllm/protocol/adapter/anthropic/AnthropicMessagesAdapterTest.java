@@ -2,6 +2,7 @@ package app.maltese.hyperllm.protocol.adapter.anthropic;
 
 import app.maltese.hyperllm.protocol.error.ProtocolException;
 import app.maltese.hyperllm.protocol.ir.IrContentBlock;
+import app.maltese.hyperllm.protocol.ir.IrThinkingReplay;
 import app.maltese.hyperllm.protocol.ir.IrContentType;
 import app.maltese.hyperllm.protocol.ir.IrErrorType;
 import app.maltese.hyperllm.protocol.ir.IrFinishReason;
@@ -219,6 +220,25 @@ class AnthropicMessagesAdapterTest {
         assertThat(wire.get("stop_reason").asString()).isEqualTo("end_turn");
         assertThat(wire.get("content").get(0).get("text").asString()).isEqualTo("hello");
         assertThat(wire.get("usage").get("input_tokens").asInt()).isEqualTo(10);
+    }
+
+    @Test
+    void preservesNativeThinkingAndRejectsForeignReplay() {
+        JsonNode wire = JsonSupport.parse("""
+                {"model":"claude-test","max_tokens":100,"messages":[
+                  {"role":"assistant","content":[
+                    {"type":"thinking","thinking":"thought","signature":"sig"}]}]}
+                """);
+        assertThat(adapter.writeRequest(adapter.readRequest(wire)).get("messages"))
+                .isEqualTo(wire.get("messages"));
+        var block = IrContentBlock.ThinkingBlock.responses(new IrThinkingReplay.OpenAiResponses(
+                "rs_1", List.of(), null, "encrypted", "completed"));
+        var request = new IrRequest("claude-test",
+                List.of(new IrMessage(IrRole.ASSISTANT, List.of(block))),
+                false, true, 100, null, null, List.of());
+        assertThatThrownBy(() -> adapter.writeRequest(request))
+                .isInstanceOf(ProtocolException.class)
+                .hasMessageContaining("cannot replay OpenAI Responses reasoning");
     }
 
     @Test

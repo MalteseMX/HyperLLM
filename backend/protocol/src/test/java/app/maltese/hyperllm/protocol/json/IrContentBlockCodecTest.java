@@ -2,6 +2,7 @@ package app.maltese.hyperllm.protocol.json;
 
 import app.maltese.hyperllm.protocol.error.ProtocolException;
 import app.maltese.hyperllm.protocol.ir.IrContentBlock;
+import app.maltese.hyperllm.protocol.ir.IrThinkingReplay;
 import app.maltese.hyperllm.protocol.ir.IrMediaSource;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -27,7 +28,11 @@ class IrContentBlockCodecTest {
                         "call-1",
                         List.of(new IrContentBlock.TextBlock("result")),
                         true),
-                new IrContentBlock.ThinkingBlock("thinking", "sig"),
+                new IrContentBlock.ThinkingBlock("thinking", new IrThinkingReplay.Anthropic("sig")),
+                IrContentBlock.ThinkingBlock.responses(new IrThinkingReplay.OpenAiResponses(
+                        "rs_1", List.of("one", "two"), List.of("raw"), "encrypted", "completed")),
+                IrContentBlock.ThinkingBlock.responses(new IrThinkingReplay.OpenAiResponses(
+                        "rs_2", List.of(), null, "encrypted-only", null)),
                 new IrContentBlock.RefusalBlock("cannot comply")
         );
 
@@ -35,6 +40,30 @@ class IrContentBlockCodecTest {
         List<IrContentBlock> decoded = IrContentBlockCodec.readArray(encoded, "content");
 
         assertThat(decoded).containsExactlyElementsOf(blocks);
+    }
+
+    @Test
+    void readsLegacySignatureAsAnthropicOnly() {
+        var block = IrContentBlockCodec.read(JsonSupport.parse("""
+                {"type":"thinking","thinking":"thought","signature":"sig"}
+                """));
+        assertThat(block).isEqualTo(new IrContentBlock.ThinkingBlock(
+                "thought", new IrThinkingReplay.Anthropic("sig")));
+        assertThat(IrContentBlockCodec.write(block).has("signature")).isFalse();
+        assertThatThrownBy(() -> IrContentBlockCodec.read(JsonSupport.parse("""
+                {"type":"thinking","thinking":"thought","signature":"sig",
+                 "replay":{"source":"anthropic","signature":"sig"}}
+                """))).isInstanceOf(ProtocolException.class);
+    }
+
+    @Test
+    void rejectsUnknownReplaySourceAndInconsistentText() {
+        assertThatThrownBy(() -> IrContentBlockCodec.read(JsonSupport.parse("""
+                {"type":"thinking","thinking":"thought","replay":{"source":"other"}}
+                """))).isInstanceOf(ProtocolException.class);
+        assertThatThrownBy(() -> new IrContentBlock.ThinkingBlock("different",
+                new IrThinkingReplay.OpenAiResponses("rs_1", List.of("summary"), null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
