@@ -101,6 +101,77 @@ class AnthropicMessagesAdapterTest {
     }
 
     @Test
+    void preservesToolResultsBeforeUserText() {
+        JsonNode wire = JsonSupport.parse("""
+                {"model":"claude-test","max_tokens":100,"messages":[
+                  {"role":"assistant","content":[
+                    {"type":"tool_use","id":"call_1","name":"lookup","input":{}}]},
+                  {"role":"user","content":[
+                    {"type":"tool_result","tool_use_id":"call_1","content":"ok"},
+                    {"type":"text","text":"continue"}]}]}
+                """);
+
+        IrRequest request = adapter.readRequest(wire);
+
+        assertThat(request.messages()).extracting(IrMessage::role)
+                .containsExactly(IrRole.ASSISTANT, IrRole.USER);
+        assertThat(request.messages().get(1).content()).extracting(IrContentBlock::type)
+                .containsExactly(IrContentType.TOOL_RESULT, IrContentType.TEXT);
+        JsonNode messages = adapter.writeRequest(request).get("messages");
+        assertThat(messages).hasSize(2);
+        assertThat(messages.get(1).get("role").asString()).isEqualTo("user");
+        assertThat(messages.get(1).get("content")).hasSize(2);
+        assertThat(messages.get(1).get("content").get(0).get("tool_use_id").asString())
+                .isEqualTo("call_1");
+        assertThat(messages.get(1).get("content").get(1).get("text").asString())
+                .isEqualTo("continue");
+    }
+
+    @Test
+    void groupsParallelResultsAndKeepsToolTurnsSeparate() {
+        IrRequest request = new IrRequest("claude-test", List.of(
+                new IrMessage(IrRole.ASSISTANT, List.of(
+                        new IrContentBlock.ToolCallBlock("call_1", "lookup", JsonSupport.parse("{}")),
+                        new IrContentBlock.ToolCallBlock("call_2", "lookup", JsonSupport.parse("{}")))),
+                toolResult("call_2", "second"),
+                toolResult("call_1", "first"),
+                IrMessage.text(IrRole.USER, "continue"),
+                new IrMessage(IrRole.ASSISTANT, List.of(
+                        new IrContentBlock.ToolCallBlock("call_3", "lookup", JsonSupport.parse("{}")))),
+                toolResult("call_3", "third")),
+                false, true, 100, null, null, List.of());
+
+        JsonNode messages = adapter.writeRequest(request).get("messages");
+
+        assertThat(messages).hasSize(4);
+        JsonNode results = messages.get(1).get("content");
+        assertThat(results).hasSize(3);
+        assertThat(results.get(0).get("tool_use_id").asString()).isEqualTo("call_2");
+        assertThat(results.get(1).get("tool_use_id").asString()).isEqualTo("call_1");
+        assertThat(results.get(2).get("text").asString()).isEqualTo("continue");
+        assertThat(messages.get(2).get("role").asString()).isEqualTo("assistant");
+        assertThat(messages.get(3).get("content")).hasSize(1);
+        assertThat(messages.get(3).get("content").get(0).get("tool_use_id").asString())
+                .isEqualTo("call_3");
+    }
+
+    @Test
+    void rejectsToolResultsAfterUserText() {
+        assertThatThrownBy(() -> adapter.readRequest(JsonSupport.parse("""
+                {"model":"claude-test","messages":[{"role":"user","content":[
+                  {"type":"text","text":"continue"},
+                  {"type":"tool_result","tool_use_id":"call_1","content":"ok"}]}]}
+                """)))
+                .isInstanceOf(ProtocolException.class)
+                .hasMessageContaining("tool_result blocks must precede");
+    }
+
+    private static IrMessage toolResult(String id, String text) {
+        return new IrMessage(IrRole.TOOL, List.of(new IrContentBlock.ToolResultBlock(
+                id, List.of(new IrContentBlock.TextBlock(text)), false)));
+    }
+
+    @Test
     void readsResponseWithTextToolUseAndThinking() {
         JsonNode wire = JsonSupport.parse("""
                 {

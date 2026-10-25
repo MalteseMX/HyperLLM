@@ -8,6 +8,7 @@ import app.maltese.hyperllm.protocol.capability.Protocol;
 import app.maltese.hyperllm.protocol.error.ProtocolException;
 import app.maltese.hyperllm.protocol.ir.IrContentBlock;
 import app.maltese.hyperllm.protocol.ir.IrContentType;
+import app.maltese.hyperllm.protocol.ir.IrConversation;
 import app.maltese.hyperllm.protocol.ir.IrError;
 import app.maltese.hyperllm.protocol.ir.IrErrorType;
 import app.maltese.hyperllm.protocol.ir.IrFinishReason;
@@ -193,7 +194,7 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         }
 
         ArrayNode messages = out.putArray("messages");
-        for (IrMessage message : request.messages()) {
+        for (IrMessage message : IrConversation.groupToolResults(request.messages())) {
             if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
                 continue;
             }
@@ -357,24 +358,14 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
                     context + " has unsupported role '" + role + "'");
         }
 
-        List<IrContentBlock> toolResults = new ArrayList<>();
-        List<IrContentBlock> userContent = new ArrayList<>();
-        for (IrContentBlock block : content) {
-            if (block instanceof IrContentBlock.ToolResultBlock) {
-                toolResults.add(block);
-            } else {
-                userContent.add(block);
-            }
+        IrRole irRole = !content.isEmpty() && content.stream()
+                .allMatch(IrContentBlock.ToolResultBlock.class::isInstance)
+                ? IrRole.TOOL : IrRole.USER;
+        try {
+            return List.of(new IrMessage(irRole, content));
+        } catch (IllegalArgumentException e) {
+            throw ProtocolException.invalidRequest(context + " " + e.getMessage());
         }
-        if (toolResults.isEmpty()) {
-            return List.of(new IrMessage(IrRole.USER, content));
-        }
-        List<IrMessage> messages = new ArrayList<>();
-        if (!userContent.isEmpty()) {
-            messages.add(new IrMessage(IrRole.USER, userContent));
-        }
-        messages.add(new IrMessage(IrRole.TOOL, toolResults));
-        return List.copyOf(messages);
     }
 
     private static List<IrContentBlock> readContent(JsonNode content, String context) {

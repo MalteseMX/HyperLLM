@@ -146,17 +146,26 @@ Claude 的 thinking 在工具调用续接时也需要完整、原样回传 [6]�
 
 ## 6. 当前实现缺口
 
-截至 2026-10-23，已有本地最小复现确认下列问题，仍需实现修正和相应回归测试。
-本文件记录开发约束，不代表这些问题已经修复。
+以下状态更新于 2026-10-23。
 
-- `OpenAiResponsesAdapter.writeMessage` 将文本与其他 item 分类收集后写出，
-  会改变混合 assistant 内容的顺序。
-- `AnthropicMessagesAdapter.readMessages` 拆分结果和正文时先生成用户正文，
-  writer 按此顺序写出，导致工具结果落在正文后面。
-- `OpenAiChatAdapter.writeMessage` 拒绝包含多个结果的 IR 工具消息，
-  尚未展开为多条 Chat 工具消息。
-- Responses 指令合并会丢失消息边界。当前 thinking 表示还会丢失 reasoning
-  回放信息，并将不同协议的加密内容与签名混用。
+| 缺陷 | 状态 |
+|---|---|
+| Anthropic 工具结果与正文分组 | 已修复。IR 保留完整混合用户消息，并统一定义工具结果片段的分组操作 |
+| Chat 多工具结果展开 | 待修复 |
+| thinking 回放信息和来源混用 | 待修复 |
+| Responses 指令角色与边界丢失 | 待修复 |
+| Responses 混合 assistant 内容重排 | 待修复 |
+
+### IR 消息和工具回复
+
+`IrMessage.content` 是不可重排的有序内容。一条 `USER` 消息可以包含工具结果
+前缀和随后的正文，两者必须保存在同一条 IR 消息中。构造器拒绝正文后的结果、
+其他角色中的结果，以及空的或包含普通正文的 `TOOL` 消息。
+
+`TOOL` 表示独立工具角色协议产生的结果片段。`IrConversation.groupToolResults`
+将连续片段和紧随其后的普通用户消息组成一次工具回复，保留结果 ID 和块顺序，
+不跨越 assistant 边界，也不合并已有混合用户消息的边界。Anthropic writer
+使用这一操作适配单条用户消息的结构，reader 保留原始混合消息。
 
 ## 7. 官方参考
 
