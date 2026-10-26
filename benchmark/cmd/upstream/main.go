@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -28,6 +30,7 @@ type config struct {
 type server struct {
 	config                                                              config
 	active, peak, started, completed, failed, frames, tokens, lateNanos atomic.Int64
+	requestBuffers                                                      sync.Pool
 }
 
 func main() {
@@ -89,12 +92,22 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 			IncludeUsage bool `json:"include_usage"`
 		} `json:"stream_options"`
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.config.maxBody))
-	if err != nil || json.Unmarshal(body, &request) != nil || !request.Stream || request.Model == "" {
+	buffer, ok := s.requestBuffers.Get().(*bytes.Buffer)
+	if !ok {
+		buffer = new(bytes.Buffer)
+	}
+	buffer.Reset()
+	_, err := io.Copy(buffer, http.MaxBytesReader(w, r.Body, s.config.maxBody))
+	if err == nil {
+		err = json.Unmarshal(buffer.Bytes(), &request)
+	}
+	buffer.Reset()
+	s.requestBuffers.Put(buffer)
+	if err != nil || !request.Stream || request.Model == "" {
 		http.Error(w, "invalid streaming request", http.StatusBadRequest)
 		return
 	}
-	_, ok := w.(http.Flusher)
+	_, ok = w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
@@ -105,38 +118,85 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	id := fmt.Sprintf("chatcmpl-bench-%d", s.started.Add(1))
 	created := time.Now().Unix()
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	write := func(choices any, usage any) error {
+	encode := func(choices any, usage any) ([]byte, error) {
 		chunk := map[string]any{"id": id, "object": "chat.completion.chunk", "created": created, "model": request.Model, "choices": choices}
 		if usage != nil {
 			chunk["usage"] = usage
 		}
 		data, err := json.Marshal(chunk)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if _, err = fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-			return err
-		}
-		return http.NewResponseController(w).Flush()
+		return append(append([]byte("data: "), data...), '\n', '\n'), nil
 	}
 	choice := func(delta any, reason any) []any {
 		return []any{map[string]any{"index": 0, "delta": delta, "finish_reason": reason}}
 	}
+	roleFrame, err := encode(choice(map[string]string{"role": "assistant"}, nil), nil)
+	if err != nil {
+		s.failed.Add(1)
+		http.Error(w, "cannot encode stream", http.StatusInternalServerError)
+		return
+	}
+	frameTokens := min(s.config.tokensPerFrame, s.config.outputTokens)
+	contentFrame, err := encode(choice(map[string]string{"content": strings.Repeat("word ", frameTokens)}, nil), nil)
+	if err != nil {
+		s.failed.Add(1)
+		http.Error(w, "cannot encode stream", http.StatusInternalServerError)
+		return
+	}
+	remainder := s.config.outputTokens % frameTokens
+	lastFrame := contentFrame
+	if remainder != 0 {
+		lastFrame, err = encode(choice(map[string]string{"content": strings.Repeat("word ", remainder)}, nil), nil)
+		if err != nil {
+			s.failed.Add(1)
+			http.Error(w, "cannot encode stream", http.StatusInternalServerError)
+			return
+		}
+	}
+	endFrame, err := encode(choice(map[string]string{}, "stop"), nil)
+	if err != nil {
+		s.failed.Add(1)
+		http.Error(w, "cannot encode stream", http.StatusInternalServerError)
+		return
+	}
+	var usageFrame []byte
+	if request.StreamOptions.IncludeUsage {
+		usage := map[string]int{"prompt_tokens": s.config.inputTokens, "completion_tokens": s.config.outputTokens, "total_tokens": s.config.inputTokens + s.config.outputTokens}
+		usageFrame, err = encode([]any{}, usage)
+		if err != nil {
+			s.failed.Add(1)
+			http.Error(w, "cannot encode stream", http.StatusInternalServerError)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	controller := http.NewResponseController(w)
+	write := func(frame []byte) error {
+		if _, err := w.Write(frame); err != nil {
+			return err
+		}
+		return controller.Flush()
+	}
 	fail := func() { s.failed.Add(1) }
-	if err := write(choice(map[string]string{"role": "assistant"}, nil), nil); err != nil {
+	if err := write(roleFrame); err != nil {
 		fail()
 		return
 	}
 	start := time.Now().Add(s.config.firstDelay)
+	timer := time.NewTimer(time.Hour)
+	if !timer.Stop() {
+		<-timer.C
+	}
+	defer timer.Stop()
 	for sent := 0; sent < s.config.outputTokens; {
-		count := min(s.config.tokensPerFrame, s.config.outputTokens-sent)
+		count := min(frameTokens, s.config.outputTokens-sent)
 		due := start.Add(time.Duration(float64(time.Second) * float64(sent+count) / s.config.rate))
-		timer := time.NewTimer(time.Until(due))
+		timer.Reset(time.Until(due))
 		select {
 		case <-r.Context().Done():
-			timer.Stop()
 			fail()
 			return
 		case <-timer.C:
@@ -144,7 +204,11 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		if late := time.Since(due); late > 0 {
 			s.lateNanos.Add(int64(late))
 		}
-		if err := write(choice(map[string]string{"content": strings.Repeat("word ", count)}, nil), nil); err != nil {
+		frame := contentFrame
+		if count != frameTokens {
+			frame = lastFrame
+		}
+		if err := write(frame); err != nil {
 			fail()
 			return
 		}
@@ -152,22 +216,17 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		s.frames.Add(1)
 		s.tokens.Add(int64(count))
 	}
-	if err := write(choice(map[string]string{}, "stop"), nil); err != nil {
+	if err := write(endFrame); err != nil {
 		fail()
 		return
 	}
-	if request.StreamOptions.IncludeUsage {
-		usage := map[string]int{"prompt_tokens": s.config.inputTokens, "completion_tokens": s.config.outputTokens, "total_tokens": s.config.inputTokens + s.config.outputTokens}
-		if err := write([]any{}, usage); err != nil {
+	if usageFrame != nil {
+		if err := write(usageFrame); err != nil {
 			fail()
 			return
 		}
 	}
-	if _, err := fmt.Fprint(w, "data: [DONE]\n\n"); err != nil {
-		fail()
-		return
-	}
-	if err := http.NewResponseController(w).Flush(); err != nil {
+	if err := write([]byte("data: [DONE]\n\n")); err != nil {
 		fail()
 		return
 	}
