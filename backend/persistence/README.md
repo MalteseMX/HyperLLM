@@ -24,5 +24,4 @@ PostgreSQL 反向工程。
 
 - `domain` 不依赖本模块。
 - `admin`、`console`、`worker` 使用完整 repository。
-- `gateway` 目前也依赖本模块，但只允许使用 `LedgerRepository`；阻塞调用必须放在
-  专用有界 executor 上。
+- `gateway` 依赖本模块用于只读快照、鉴权与冷钱包余额回源，结算走 Kafka 不直接写库。

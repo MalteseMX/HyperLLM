@@ -4,8 +4,7 @@ public enum EventProducer {
     GATEWAY("gateway"),
     WORKER("worker"),
     ADMIN("admin"),
-    CONSOLE("console"),
-    DEBEZIUM("debezium");
+    CONSOLE("console");
 
     private final String wireValue;
 

@@ -22,6 +22,7 @@ public class HoldService {
 
     private final ReactiveStringRedisTemplate redis;
     private final RedisKeys keys;
+    private final Duration availableTtl;
     private final RedisScript<Long> reserve;
     private final RedisScript<Long> settle;
     private final RedisScript<Long> release;
@@ -32,6 +33,7 @@ public class HoldService {
     ) {
         this.redis = redis;
         this.keys = RedisKeys.of(runtime.getRedisEnv());
+        this.availableTtl = runtime.getAvailableTtl();
         this.reserve = script("hold_reserve.lua");
         this.settle = script("hold_settle.lua");
         this.release = script("hold_release.lua");
@@ -50,7 +52,8 @@ public class HoldService {
                         List.of(
                                 Long.toString(estimatedUnits),
                                 Long.toString(systemLimitUnits),
-                                Long.toString(ttl.toSeconds())))
+                                Long.toString(ttl.toSeconds()),
+                                Long.toString(availableTtl.toSeconds())))
                 .next()
                 .defaultIfEmpty(-1L)
                 .map(ReserveResult::new)
@@ -62,7 +65,9 @@ public class HoldService {
         return redis.execute(
                         settle,
                         List.of(keys.walletAvailable(workspaceId), keys.hold(requestId)),
-                        List.of(Long.toString(actualUnits)))
+                        List.of(
+                                Long.toString(actualUnits),
+                                Long.toString(availableTtl.toSeconds())))
                 .next()
                 .defaultIfEmpty(0L)
                 .then()
@@ -74,7 +79,7 @@ public class HoldService {
         return redis.execute(
                         release,
                         List.of(keys.walletAvailable(workspaceId), keys.hold(requestId)),
-                        List.of())
+                        List.of(Long.toString(availableTtl.toSeconds())))
                 .next()
                 .defaultIfEmpty(0L)
                 .then()

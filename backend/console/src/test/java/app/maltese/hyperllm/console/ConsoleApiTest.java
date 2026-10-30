@@ -1,6 +1,7 @@
 package app.maltese.hyperllm.console;
 
 import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
+import app.maltese.hyperllm.common.redis.RedisKeys;
 import app.maltese.hyperllm.console.web.RequestIdFilter;
 import app.maltese.hyperllm.console.security.UserPrincipal;
 import app.maltese.hyperllm.domain.account.NewUserAccount;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -35,10 +37,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.time.Duration;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,11 +60,16 @@ class ConsoleApiTest {
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18");
 
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>("redis").withExposedPorts(6379);
+
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
     }
 
     @Autowired
@@ -77,6 +86,8 @@ class ConsoleApiTest {
     private WalletRepository wallets;
     @Autowired
     private AuditLogRepository auditLogs;
+    @Autowired
+    private StringRedisTemplate redis;
 
     private MockMvc mvc;
     private UserAccount owner;
@@ -206,6 +217,15 @@ class ConsoleApiTest {
                         .header(UserPrincipal.HEADER, owner.id()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.balance").value("0.00000000"));
+
+        redis.opsForValue().set(
+                RedisKeys.of("local").walletAvailable(workspace.id()),
+                "4250000000",
+                Duration.ofHours(24));
+        mvc.perform(get("/v1/console/workspaces/{id}/wallet", workspace.id())
+                        .header(UserPrincipal.HEADER, owner.id()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.balance").value("42.50000000"));
 
         mvc.perform(post("/v1/console/workspaces")
                         .header(UserPrincipal.HEADER, owner.id())

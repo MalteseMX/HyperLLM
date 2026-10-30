@@ -16,16 +16,16 @@ class EventEnvelopeTest {
         UUID eventId = UUID.randomUUID();
         EventEnvelope<Map<String, String>> envelope = new EventEnvelope<>(
                 eventId,
-                EventType.BILLING_LEDGER_APPENDED,
+                EventType.BILLING_SETTLED,
                 SchemaVersion.V1,
                 Instant.parse("2026-10-14T00:00:00Z"),
-                EventProducer.DEBEZIUM,
+                EventProducer.GATEWAY,
                 UUID.randomUUID(),
                 UUID.randomUUID(),
                 Map.of("amount", "1.00"));
 
-        assertThat(envelope.eventType().wireValue()).isEqualTo("billing.ledger.appended");
-        assertThat(envelope.producer().wireValue()).isEqualTo("debezium");
+        assertThat(envelope.eventType().wireValue()).isEqualTo("billing.settled");
+        assertThat(envelope.producer().wireValue()).isEqualTo("gateway");
         assertThat(envelope.payload()).containsEntry("amount", "1.00");
     }
 

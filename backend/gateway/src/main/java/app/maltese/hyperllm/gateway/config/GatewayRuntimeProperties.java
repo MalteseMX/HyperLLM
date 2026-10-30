@@ -11,10 +11,13 @@ public class GatewayRuntimeProperties {
     private String redisEnv = "local";
     private BigDecimal systemAdmissionLimit = BigDecimal.ZERO;
     private Duration holdTtl = Duration.ofHours(1);
-    private Duration availableTtl = Duration.ofMinutes(10);
+    private Duration availableTtl = Duration.ofHours(24);
     private Duration authCacheTtl = Duration.ofMinutes(5);
     private Duration requestTimeout = Duration.ofSeconds(180);
     private int maxUpstreamAttempts = 3;
+    private String billingWalPath = System.getProperty("java.io.tmpdir") + "/hyperllm-gateway-billing.wal";
+    private int billingWalMaxPending = 10_000;
+    private Duration billingWalReplayInterval = Duration.ofSeconds(5);
 
     public String getRedisEnv() {
         return redisEnv;
@@ -70,5 +73,29 @@ public class GatewayRuntimeProperties {
 
     public void setMaxUpstreamAttempts(int maxUpstreamAttempts) {
         this.maxUpstreamAttempts = maxUpstreamAttempts;
+    }
+
+    public String getBillingWalPath() {
+        return billingWalPath;
+    }
+
+    public void setBillingWalPath(String billingWalPath) {
+        this.billingWalPath = billingWalPath;
+    }
+
+    public int getBillingWalMaxPending() {
+        return billingWalMaxPending;
+    }
+
+    public void setBillingWalMaxPending(int billingWalMaxPending) {
+        this.billingWalMaxPending = billingWalMaxPending;
+    }
+
+    public Duration getBillingWalReplayInterval() {
+        return billingWalReplayInterval;
+    }
+
+    public void setBillingWalReplayInterval(Duration billingWalReplayInterval) {
+        this.billingWalReplayInterval = billingWalReplayInterval;
     }
 }

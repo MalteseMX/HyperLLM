@@ -4,10 +4,11 @@
 package app.maltese.hyperllm.persistence.jooq;
 
 
+import app.maltese.hyperllm.persistence.jooq.tables.AdminSession;
 import app.maltese.hyperllm.persistence.jooq.tables.ApiKey;
 import app.maltese.hyperllm.persistence.jooq.tables.AuditLog;
-import app.maltese.hyperllm.persistence.jooq.tables.Ledger;
 import app.maltese.hyperllm.persistence.jooq.tables.PriceVersion;
+import app.maltese.hyperllm.persistence.jooq.tables.UserSession;
 import app.maltese.hyperllm.persistence.jooq.tables.WorkspaceMember;
 
 import org.jooq.Index;
@@ -26,13 +27,13 @@ public class Indexes {
     // INDEX definitions
     // -------------------------------------------------------------------------
 
+    public static final Index ADMIN_SESSION_ACCOUNT_IDX = Internal.createIndex(DSL.name("admin_session_account_idx"), AdminSession.ADMIN_SESSION, new OrderField[] { AdminSession.ADMIN_SESSION.ADMIN_ACCOUNT_ID }, false);
     public static final Index API_KEY_PROJECT_IDX = Internal.createIndex(DSL.name("api_key_project_idx"), ApiKey.API_KEY, new OrderField[] { ApiKey.API_KEY.PROJECT_ID }, false);
     public static final Index AUDIT_LOG_ACTOR_ADMIN_CREATED_IDX = Internal.createIndex(DSL.name("audit_log_actor_admin_created_idx"), AuditLog.AUDIT_LOG, new OrderField[] { AuditLog.AUDIT_LOG.ACTOR_ADMIN_ID, AuditLog.AUDIT_LOG.CREATED_AT.desc() }, false);
     public static final Index AUDIT_LOG_ACTOR_USER_CREATED_IDX = Internal.createIndex(DSL.name("audit_log_actor_user_created_idx"), AuditLog.AUDIT_LOG, new OrderField[] { AuditLog.AUDIT_LOG.ACTOR_USER_ID, AuditLog.AUDIT_LOG.CREATED_AT.desc() }, false);
     public static final Index AUDIT_LOG_WORKSPACE_CREATED_IDX = Internal.createIndex(DSL.name("audit_log_workspace_created_idx"), AuditLog.AUDIT_LOG, new OrderField[] { AuditLog.AUDIT_LOG.WORKSPACE_ID, AuditLog.AUDIT_LOG.CREATED_AT.desc() }, false);
-    public static final Index LEDGER_CREATED_AT_IDX = Internal.createIndex(DSL.name("ledger_created_at_idx"), Ledger.LEDGER, new OrderField[] { Ledger.LEDGER.CREATED_AT }, false);
-    public static final Index LEDGER_WALLET_SEQ_IDX = Internal.createIndex(DSL.name("ledger_wallet_seq_idx"), Ledger.LEDGER, new OrderField[] { Ledger.LEDGER.WALLET_ID, Ledger.LEDGER.SEQ }, false);
     public static final Index PRICE_VERSION_DOWNSTREAM_IDX = Internal.createIndex(DSL.name("price_version_downstream_idx"), PriceVersion.PRICE_VERSION, new OrderField[] { PriceVersion.PRICE_VERSION.DOWNSTREAM_MODEL_ID, PriceVersion.PRICE_VERSION.EFFECTIVE_AT.desc() }, false);
     public static final Index PRICE_VERSION_PROVIDER_IDX = Internal.createIndex(DSL.name("price_version_provider_idx"), PriceVersion.PRICE_VERSION, new OrderField[] { PriceVersion.PRICE_VERSION.PROVIDER_MODEL_ID, PriceVersion.PRICE_VERSION.EFFECTIVE_AT.desc() }, false);
+    public static final Index USER_SESSION_ACCOUNT_IDX = Internal.createIndex(DSL.name("user_session_account_idx"), UserSession.USER_SESSION, new OrderField[] { UserSession.USER_SESSION.USER_ACCOUNT_ID }, false);
     public static final Index WORKSPACE_MEMBER_USER_ACCOUNT_IDX = Internal.createIndex(DSL.name("workspace_member_user_account_idx"), WorkspaceMember.WORKSPACE_MEMBER, new OrderField[] { WorkspaceMember.WORKSPACE_MEMBER.USER_ACCOUNT_ID }, false);
 }

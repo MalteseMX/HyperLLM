@@ -1,15 +1,15 @@
 package app.maltese.hyperllm.console.billing;
 
-import app.maltese.hyperllm.console.web.ConsoleResponses;
 import app.maltese.hyperllm.console.response.ApiResponse;
 import app.maltese.hyperllm.console.security.UserPrincipal;
+import app.maltese.hyperllm.console.web.ConsoleResponses;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
 import java.util.UUID;
 
 @RestController
@@ -28,15 +28,5 @@ public class WalletController {
             @PathVariable UUID workspaceId
     ) {
         return ConsoleResponses.ok(service.get(principal, workspaceId));
-    }
-
-    @GetMapping("/ledger")
-    public ResponseEntity<ApiResponse<WalletDtos.LedgerSliceResponse>> ledger(
-            @RequestAttribute(UserPrincipal.ATTRIBUTE) UserPrincipal principal,
-            @PathVariable UUID workspaceId,
-            @RequestParam(required = false) Long after_seq,
-            @RequestParam(required = false) Integer limit
-    ) {
-        return ConsoleResponses.ok(service.ledger(principal, workspaceId, after_seq, limit));
     }
 }

@@ -6,6 +6,7 @@ package app.maltese.hyperllm.persistence.jooq.tables.records;
 
 import app.maltese.hyperllm.persistence.jooq.tables.Wallet;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -105,6 +106,34 @@ public class WalletRecord extends UpdatableRecordImpl<WalletRecord> {
         return (OffsetDateTime) get(5);
     }
 
+    /**
+     * Setter for <code>public.wallet.balance</code>.
+     */
+    public void setBalance(BigDecimal value) {
+        set(6, value);
+    }
+
+    /**
+     * Getter for <code>public.wallet.balance</code>.
+     */
+    public BigDecimal getBalance() {
+        return (BigDecimal) get(6);
+    }
+
+    /**
+     * Setter for <code>public.wallet.version</code>.
+     */
+    public void setVersion(Long value) {
+        set(7, value);
+    }
+
+    /**
+     * Getter for <code>public.wallet.version</code>.
+     */
+    public Long getVersion() {
+        return (Long) get(7);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -128,7 +157,7 @@ public class WalletRecord extends UpdatableRecordImpl<WalletRecord> {
     /**
      * Create a detached, initialised WalletRecord
      */
-    public WalletRecord(UUID id, UUID workspaceId, String currency, String status, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public WalletRecord(UUID id, UUID workspaceId, String currency, String status, OffsetDateTime createdAt, OffsetDateTime updatedAt, BigDecimal balance, Long version) {
         super(Wallet.WALLET);
 
         setId(id);
@@ -137,6 +166,8 @@ public class WalletRecord extends UpdatableRecordImpl<WalletRecord> {
         setStatus(status);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setBalance(balance);
+        setVersion(version);
         resetTouchedOnNotNull();
     }
 }

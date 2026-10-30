@@ -8,5 +8,6 @@ if not available then
 end
 local release = tonumber(held) - tonumber(ARGV[1])
 redis.call('INCRBY', KEYS[1], release)
+redis.call('EXPIRE', KEYS[1], ARGV[2])
 redis.call('DEL', KEYS[2])
 return 0

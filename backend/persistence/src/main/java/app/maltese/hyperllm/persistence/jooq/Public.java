@@ -5,10 +5,11 @@ package app.maltese.hyperllm.persistence.jooq;
 
 
 import app.maltese.hyperllm.persistence.jooq.tables.AdminAccount;
+import app.maltese.hyperllm.persistence.jooq.tables.AdminCredential;
+import app.maltese.hyperllm.persistence.jooq.tables.AdminSession;
 import app.maltese.hyperllm.persistence.jooq.tables.ApiKey;
 import app.maltese.hyperllm.persistence.jooq.tables.AuditLog;
 import app.maltese.hyperllm.persistence.jooq.tables.DownstreamModel;
-import app.maltese.hyperllm.persistence.jooq.tables.Ledger;
 import app.maltese.hyperllm.persistence.jooq.tables.ModelGroup;
 import app.maltese.hyperllm.persistence.jooq.tables.PriceVersion;
 import app.maltese.hyperllm.persistence.jooq.tables.Project;
@@ -16,8 +17,9 @@ import app.maltese.hyperllm.persistence.jooq.tables.Provider;
 import app.maltese.hyperllm.persistence.jooq.tables.ProviderModel;
 import app.maltese.hyperllm.persistence.jooq.tables.Route;
 import app.maltese.hyperllm.persistence.jooq.tables.UserAccount;
+import app.maltese.hyperllm.persistence.jooq.tables.UserCredential;
+import app.maltese.hyperllm.persistence.jooq.tables.UserSession;
 import app.maltese.hyperllm.persistence.jooq.tables.Wallet;
-import app.maltese.hyperllm.persistence.jooq.tables.WalletBalance;
 import app.maltese.hyperllm.persistence.jooq.tables.Workspace;
 import app.maltese.hyperllm.persistence.jooq.tables.WorkspaceMember;
 
@@ -49,6 +51,16 @@ public class Public extends SchemaImpl {
     public final AdminAccount ADMIN_ACCOUNT = AdminAccount.ADMIN_ACCOUNT;
 
     /**
+     * The table <code>public.admin_credential</code>.
+     */
+    public final AdminCredential ADMIN_CREDENTIAL = AdminCredential.ADMIN_CREDENTIAL;
+
+    /**
+     * The table <code>public.admin_session</code>.
+     */
+    public final AdminSession ADMIN_SESSION = AdminSession.ADMIN_SESSION;
+
+    /**
      * The table <code>public.api_key</code>.
      */
     public final ApiKey API_KEY = ApiKey.API_KEY;
@@ -62,11 +74,6 @@ public class Public extends SchemaImpl {
      * The table <code>public.downstream_model</code>.
      */
     public final DownstreamModel DOWNSTREAM_MODEL = DownstreamModel.DOWNSTREAM_MODEL;
-
-    /**
-     * The table <code>public.ledger</code>.
-     */
-    public final Ledger LEDGER = Ledger.LEDGER;
 
     /**
      * The table <code>public.model_group</code>.
@@ -104,14 +111,19 @@ public class Public extends SchemaImpl {
     public final UserAccount USER_ACCOUNT = UserAccount.USER_ACCOUNT;
 
     /**
+     * The table <code>public.user_credential</code>.
+     */
+    public final UserCredential USER_CREDENTIAL = UserCredential.USER_CREDENTIAL;
+
+    /**
+     * The table <code>public.user_session</code>.
+     */
+    public final UserSession USER_SESSION = UserSession.USER_SESSION;
+
+    /**
      * The table <code>public.wallet</code>.
      */
     public final Wallet WALLET = Wallet.WALLET;
-
-    /**
-     * The table <code>public.wallet_balance</code>.
-     */
-    public final WalletBalance WALLET_BALANCE = WalletBalance.WALLET_BALANCE;
 
     /**
      * The table <code>public.workspace</code>.
@@ -140,10 +152,11 @@ public class Public extends SchemaImpl {
     public final List<Table<?>> getTables() {
         return Arrays.asList(
             AdminAccount.ADMIN_ACCOUNT,
+            AdminCredential.ADMIN_CREDENTIAL,
+            AdminSession.ADMIN_SESSION,
             ApiKey.API_KEY,
             AuditLog.AUDIT_LOG,
             DownstreamModel.DOWNSTREAM_MODEL,
-            Ledger.LEDGER,
             ModelGroup.MODEL_GROUP,
             PriceVersion.PRICE_VERSION,
             Project.PROJECT,
@@ -151,8 +164,9 @@ public class Public extends SchemaImpl {
             ProviderModel.PROVIDER_MODEL,
             Route.ROUTE,
             UserAccount.USER_ACCOUNT,
+            UserCredential.USER_CREDENTIAL,
+            UserSession.USER_SESSION,
             Wallet.WALLET,
-            WalletBalance.WALLET_BALANCE,
             Workspace.WORKSPACE,
             WorkspaceMember.WORKSPACE_MEMBER
         );

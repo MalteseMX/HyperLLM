@@ -2,15 +2,16 @@ package app.maltese.hyperllm.admin;
 
 import app.maltese.hyperllm.admin.security.AdminPrincipal;
 import app.maltese.hyperllm.admin.web.RequestIdFilter;
+import app.maltese.hyperllm.common.redis.RedisKeys;
 import app.maltese.hyperllm.domain.account.AdminAccountRepository;
 import app.maltese.hyperllm.domain.account.NewAdminAccount;
-import app.maltese.hyperllm.domain.billing.LedgerRepository;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -19,10 +20,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.time.Duration;
 import java.util.Base64;
 import java.util.UUID;
 
@@ -48,11 +51,16 @@ class AdminApiTest {
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18");
 
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>("redis").withExposedPorts(6379);
+
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("hyperllm.credentials.key",
                 () -> Base64.getEncoder().encodeToString(CREDENTIAL_KEY));
     }
@@ -65,7 +73,7 @@ class AdminApiTest {
     @Autowired
     private WalletRepository wallets;
     @Autowired
-    private LedgerRepository ledger;
+    private StringRedisTemplate redis;
 
     private MockMvc mvc;
     private UUID adminId;
@@ -174,17 +182,20 @@ class AdminApiTest {
     }
 
     @Test
-    void recordsWalletAdjustmentWithoutChangingBalanceDirectly() throws Exception {
+    void adjustsWalletBalanceInPostgresAndRealtimeRedisWithoutOverwritingInFlightDelta() throws Exception {
         String userId = createUser("adjust-" + UUID.randomUUID() + "@example.com");
         String workspaceId = createWorkspace(userId, "adjust-" + UUID.randomUUID());
         mvc.perform(post("/v1/admin/workspaces/{id}/wallet", workspaceId)
                         .header(AdminPrincipal.HEADER, adminId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(""" 
+                        .content("""
                                 {"currency":"USD"}
                                 """))
                 .andExpect(status().isCreated());
-        var wallet = wallets.findByWorkspaceId(UUID.fromString(workspaceId)).orElseThrow();
+
+        // Simulate in-flight realtime balance in Redis (e.g. -2.00 already spent by gateway, not yet flushed to PG).
+        String redisKey = RedisKeys.of("local").walletAvailable(UUID.fromString(workspaceId));
+        redis.opsForValue().set(redisKey, "-200000000", Duration.ofHours(24));
 
         mvc.perform(post("/v1/admin/workspaces/{id}/wallet/adjustments", workspaceId)
                         .header(AdminPrincipal.HEADER, adminId)
@@ -193,17 +204,15 @@ class AdminApiTest {
                                 {"direction":"credit","amount":"12.50"}
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.direction").value("credit"))
-                .andExpect(jsonPath("$.data.amount").value("12.50000000"));
+                .andExpect(jsonPath("$.data.balance").value("10.50000000"))
+                .andExpect(jsonPath("$.data.version").value(1));
 
-        org.assertj.core.api.Assertions.assertThat(
-                        ledger.findByWalletAfterSeq(wallet.id(), 0, 10))
-                .anySatisfy(entry -> {
-                    org.assertj.core.api.Assertions.assertThat(entry.kind().wireValue())
-                            .isEqualTo("adjustment");
-                    org.assertj.core.api.Assertions.assertThat(entry.signedAmount())
-                            .isEqualByComparingTo("12.50000000");
-                });
+        var wallet = wallets.findByWorkspaceId(UUID.fromString(workspaceId)).orElseThrow();
+        org.assertj.core.api.Assertions.assertThat(wallet.balance())
+                .isEqualByComparingTo("12.50000000");
+        org.assertj.core.api.Assertions.assertThat(wallet.version()).isEqualTo(1L);
+        org.assertj.core.api.Assertions.assertThat(redis.opsForValue().get(redisKey))
+                .isEqualTo("1050000000");
     }
 
     @Test

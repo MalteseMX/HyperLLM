@@ -7,6 +7,8 @@ package app.maltese.hyperllm.persistence.jooq.tables;
 import app.maltese.hyperllm.persistence.jooq.Keys;
 import app.maltese.hyperllm.persistence.jooq.Public;
 import app.maltese.hyperllm.persistence.jooq.tables.AuditLog.AuditLogPath;
+import app.maltese.hyperllm.persistence.jooq.tables.UserCredential.UserCredentialPath;
+import app.maltese.hyperllm.persistence.jooq.tables.UserSession.UserSessionPath;
 import app.maltese.hyperllm.persistence.jooq.tables.Workspace.WorkspacePath;
 import app.maltese.hyperllm.persistence.jooq.tables.WorkspaceMember.WorkspaceMemberPath;
 import app.maltese.hyperllm.persistence.jooq.tables.records.UserAccountRecord;
@@ -179,6 +181,32 @@ public class UserAccount extends TableImpl<UserAccountRecord> {
             _auditLog = new AuditLogPath(this, null, Keys.AUDIT_LOG__AUDIT_LOG_ACTOR_USER_ID_FKEY.getInverseKey());
 
         return _auditLog;
+    }
+
+    private transient UserCredentialPath _userCredential;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.user_credential</code> table
+     */
+    public UserCredentialPath userCredential() {
+        if (_userCredential == null)
+            _userCredential = new UserCredentialPath(this, null, Keys.USER_CREDENTIAL__USER_CREDENTIAL_USER_ACCOUNT_ID_FKEY.getInverseKey());
+
+        return _userCredential;
+    }
+
+    private transient UserSessionPath _userSession;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.user_session</code> table
+     */
+    public UserSessionPath userSession() {
+        if (_userSession == null)
+            _userSession = new UserSessionPath(this, null, Keys.USER_SESSION__USER_SESSION_USER_ACCOUNT_ID_FKEY.getInverseKey());
+
+        return _userSession;
     }
 
     private transient WorkspaceMemberPath _workspaceMember;

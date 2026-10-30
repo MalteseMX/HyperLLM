@@ -1,14 +1,15 @@
 package app.maltese.hyperllm.worker.kafka;
 
+import app.maltese.hyperllm.common.event.BillingSettlementEvent;
 import app.maltese.hyperllm.common.kafka.KafkaTopics;
-import app.maltese.hyperllm.worker.billing.DebeziumLedgerEventParser;
-import app.maltese.hyperllm.worker.billing.LedgerEvent;
-import app.maltese.hyperllm.worker.billing.RedisWalletAdjuster;
 import app.maltese.hyperllm.worker.billing.WorkerBillingService;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,18 +17,17 @@ import java.util.List;
 @Component
 public class LedgerBillingListener {
 
-    private final DebeziumLedgerEventParser parser;
+    private static final Logger log = LoggerFactory.getLogger(LedgerBillingListener.class);
+
+    private final ObjectMapper objectMapper;
     private final WorkerBillingService billing;
-    private final RedisWalletAdjuster redis;
 
     public LedgerBillingListener(
-            DebeziumLedgerEventParser parser,
-            WorkerBillingService billing,
-            RedisWalletAdjuster redis
+            ObjectMapper objectMapper,
+            WorkerBillingService billing
     ) {
-        this.parser = parser;
+        this.objectMapper = objectMapper;
         this.billing = billing;
-        this.redis = redis;
     }
 
     @KafkaListener(
@@ -37,11 +37,19 @@ public class LedgerBillingListener {
             List<ConsumerRecord<String, String>> records,
             Acknowledgment acknowledgment
     ) {
-        List<LedgerEvent> events = new ArrayList<>(records.size());
+        List<BillingSettlementEvent> events = new ArrayList<>(records.size());
         for (ConsumerRecord<String, String> record : records) {
-            parser.parse(record.value()).ifPresent(events::add);
+            if (record.value() == null || record.value().isBlank()) {
+                continue;
+            }
+            try {
+                events.add(objectMapper.readValue(record.value(), BillingSettlementEvent.class));
+            } catch (RuntimeException e) {
+                log.error("Skipping malformed billing event at partition={} offset={}: {}",
+                        record.partition(), record.offset(), e.getMessage());
+            }
         }
-        redis.adjust(billing.applyBatch(events));
+        billing.applyBatch(events);
         acknowledgment.acknowledge();
     }
 }

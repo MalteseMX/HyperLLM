@@ -92,9 +92,9 @@ public class GatewayPipeline {
                                             principal, requestId, body, selected.price())
                                     .flatMap(hold -> request.stream()
                                             ? stream(inbound, request, principal,
-                                                    selected, requestId, hold, body)
+                                                    selected, requestId, hold)
                                             : nonStreaming(inbound, request, principal,
-                                                    selected, requestId, hold, body,
+                                                    selected, requestId, hold,
                                                     features, Set.of(), 1));
                         }));
     }
@@ -106,7 +106,6 @@ public class GatewayPipeline {
             SelectedRoute selected,
             UUID requestId,
             BillingService.Hold hold,
-            String body,
             RequestFeatures features,
             Set<UUID> excluded,
             int attempt
@@ -128,8 +127,7 @@ public class GatewayPipeline {
                                     requestId,
                                     selected.price(),
                                     response.usage(),
-                                    body,
-                                    hold.amount())
+                                    hold)
                             .then(Mono.fromRunnable(() -> {
                                 routes.success(selected);
                                 routes.release(selected);
@@ -140,7 +138,7 @@ public class GatewayPipeline {
                 })
                 .onErrorResume(error -> retryOrFail(
                         error, inbound, request, principal, selected, requestId,
-                        hold, body, features, excluded, attempt));
+                        hold, features, excluded, attempt));
     }
 
     private Mono<ResponseEntity<Flux<DataBuffer>>> retryOrFail(
@@ -151,7 +149,6 @@ public class GatewayPipeline {
             SelectedRoute selected,
             UUID requestId,
             BillingService.Hold hold,
-            String body,
             RequestFeatures features,
             Set<UUID> excluded,
             int attempt
@@ -169,7 +166,7 @@ public class GatewayPipeline {
                         snapshots.current(), request.model(), features, nextExcluded);
                 return nonStreaming(
                         inbound, request, principal, next, requestId, hold,
-                        body, features, nextExcluded, attempt + 1);
+                        features, nextExcluded, attempt + 1);
             } catch (GatewayException ignored) {
                 // fall through to the final error
             }
@@ -184,8 +181,7 @@ public class GatewayPipeline {
             ApiKeyPrincipal principal,
             SelectedRoute selected,
             UUID requestId,
-            BillingService.Hold hold,
-            String body
+            BillingService.Hold hold
     ) {
         ProtocolAdapter upstreamAdapter = adapters.get(
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
@@ -201,8 +197,7 @@ public class GatewayPipeline {
                                 requestId,
                                 selected.price(),
                                 usage.get(),
-                                body,
-                                hold.amount())
+                                hold)
                         .thenMany(Flux.empty())))
                 .doOnComplete(() -> routes.success(selected))
                 .doOnError(ignored -> routes.failure(selected))

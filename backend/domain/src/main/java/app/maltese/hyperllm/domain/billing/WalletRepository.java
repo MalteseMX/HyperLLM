@@ -1,6 +1,7 @@
 package app.maltese.hyperllm.domain.billing;
 
 import java.math.BigDecimal;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,17 +15,15 @@ public interface WalletRepository {
 
     Wallet update(Wallet wallet);
 
-    Optional<WalletBalance> findBalance(UUID walletId);
+    /**
+     * Atomically applies a signed delta (negative for debit, positive for credit)
+     * to a single wallet and increments its monotonic version.
+     */
+    Optional<Wallet> applyBalanceDelta(UUID walletId, BigDecimal delta);
 
     /**
-     * Applies a ledger amount if the wallet has not applied this seq yet.
-     *
-     * @return true if the row was updated, false if the seq was already applied
+     * Applies signed deltas across multiple wallets in deterministic wallet-ID order
+     * within a single database batch.
      */
-    boolean applyLedger(UUID walletId, long ledgerSeq, BigDecimal amount);
-
-    /**
-     * Applies a signed delta (negative for debit, positive for credit).
-     */
-    boolean applyLedgerDelta(UUID walletId, long ledgerSeq, BigDecimal delta);
+    void applyBalanceDeltas(Map<UUID, BigDecimal> deltas);
 }

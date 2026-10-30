@@ -2,23 +2,25 @@ package app.maltese.hyperllm.persistence;
 
 import app.maltese.hyperllm.domain.billing.NewWallet;
 import app.maltese.hyperllm.domain.billing.Wallet;
-import app.maltese.hyperllm.domain.billing.WalletBalance;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
 import app.maltese.hyperllm.domain.billing.WalletStatus;
 import app.maltese.hyperllm.domain.shared.CurrencyCode;
-import app.maltese.hyperllm.persistence.jooq.tables.records.WalletBalanceRecord;
 import app.maltese.hyperllm.persistence.jooq.tables.records.WalletRecord;
 import org.jooq.DSLContext;
+import org.jooq.Query;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
 
 import static app.maltese.hyperllm.persistence.jooq.Tables.WALLET;
-import static app.maltese.hyperllm.persistence.jooq.Tables.WALLET_BALANCE;
 
 @Repository
 public class JooqWalletRepository implements WalletRepository {
@@ -31,28 +33,17 @@ public class JooqWalletRepository implements WalletRepository {
 
     @Override
     public Wallet insert(NewWallet wallet) {
-        WalletRecord record = dsl.transactionResult(configuration -> {
-            DSLContext tx = DSL.using(configuration);
-            WalletRecord inserted = tx.insertInto(WALLET)
-                    .set(WALLET.WORKSPACE_ID, wallet.workspaceId())
-                    .set(WALLET.CURRENCY, wallet.currency().code())
-                    .returning()
-                    .fetchOne();
-            if (inserted == null) {
-                throw new IllegalStateException("wallet insert returned no row");
-            }
-            tx.insertInto(WALLET_BALANCE)
-                    .set(WALLET_BALANCE.WALLET_ID, inserted.getId())
-                    .set(WALLET_BALANCE.BALANCE, BigDecimal.ZERO)
-                    .set(WALLET_BALANCE.VERSION, 0L)
-                    .set(WALLET_BALANCE.LAST_APPLIED_LEDGER_SEQ, 0L)
-                    .execute();
-            return inserted;
-        });
-        if (record == null) {
-            throw new IllegalStateException("wallet transaction returned no row");
+        WalletRecord inserted = dsl.insertInto(WALLET)
+                .set(WALLET.WORKSPACE_ID, wallet.workspaceId())
+                .set(WALLET.CURRENCY, wallet.currency().code())
+                .set(WALLET.BALANCE, BigDecimal.ZERO)
+                .set(WALLET.VERSION, 0L)
+                .returning()
+                .fetchOne();
+        if (inserted == null) {
+            throw new IllegalStateException("wallet insert returned no row");
         }
-        return map(record);
+        return map(inserted);
     }
 
     @Override
@@ -85,27 +76,37 @@ public class JooqWalletRepository implements WalletRepository {
     }
 
     @Override
-    public Optional<WalletBalance> findBalance(UUID walletId) {
-        return dsl.selectFrom(WALLET_BALANCE)
-                .where(WALLET_BALANCE.WALLET_ID.eq(walletId))
+    public Optional<Wallet> applyBalanceDelta(UUID walletId, BigDecimal delta) {
+        return dsl.update(WALLET)
+                .set(WALLET.BALANCE, WALLET.BALANCE.plus(delta))
+                .set(WALLET.VERSION, WALLET.VERSION.plus(1))
+                .set(WALLET.UPDATED_AT, DSL.currentOffsetDateTime())
+                .where(WALLET.ID.eq(walletId))
+                .returning()
                 .fetchOptional(this::map);
     }
 
     @Override
-    public boolean applyLedger(UUID walletId, long ledgerSeq, BigDecimal amount) {
-        return applyLedgerDelta(walletId, ledgerSeq, amount.negate());
-    }
-
-    @Override
-    public boolean applyLedgerDelta(UUID walletId, long ledgerSeq, BigDecimal delta) {
-        return dsl.update(WALLET_BALANCE)
-                .set(WALLET_BALANCE.BALANCE, WALLET_BALANCE.BALANCE.plus(delta))
-                .set(WALLET_BALANCE.VERSION, WALLET_BALANCE.VERSION.plus(1))
-                .set(WALLET_BALANCE.LAST_APPLIED_LEDGER_SEQ, ledgerSeq)
-                .set(WALLET_BALANCE.UPDATED_AT, DSL.currentOffsetDateTime())
-                .where(WALLET_BALANCE.WALLET_ID.eq(walletId))
-                .and(WALLET_BALANCE.LAST_APPLIED_LEDGER_SEQ.lt(ledgerSeq))
-                .execute() > 0;
+    public void applyBalanceDeltas(Map<UUID, BigDecimal> deltas) {
+        if (deltas == null || deltas.isEmpty()) {
+            return;
+        }
+        List<Map.Entry<UUID, BigDecimal>> ordered = deltas.entrySet().stream()
+                .filter(entry -> entry.getValue() != null && entry.getValue().signum() != 0)
+                .sorted(Comparator.comparing(Map.Entry::getKey))
+                .toList();
+        if (ordered.isEmpty()) {
+            return;
+        }
+        List<Query> queries = new ArrayList<>(ordered.size());
+        for (Map.Entry<UUID, BigDecimal> entry : ordered) {
+            queries.add(dsl.update(WALLET)
+                    .set(WALLET.BALANCE, WALLET.BALANCE.plus(entry.getValue()))
+                    .set(WALLET.VERSION, WALLET.VERSION.plus(1))
+                    .set(WALLET.UPDATED_AT, DSL.currentOffsetDateTime())
+                    .where(WALLET.ID.eq(entry.getKey())));
+        }
+        dsl.batch(queries).execute();
     }
 
     private Wallet map(WalletRecord record) {
@@ -114,16 +115,9 @@ public class JooqWalletRepository implements WalletRepository {
                 record.getWorkspaceId(),
                 CurrencyCode.of(record.getCurrency()),
                 JooqSupport.wire(WalletStatus.class, record.getStatus()),
-                JooqSupport.toInstant(record.getCreatedAt()),
-                JooqSupport.toInstant(record.getUpdatedAt()));
-    }
-
-    private WalletBalance map(WalletBalanceRecord record) {
-        return new WalletBalance(
-                record.getWalletId(),
                 record.getBalance(),
                 record.getVersion(),
-                record.getLastAppliedLedgerSeq(),
+                JooqSupport.toInstant(record.getCreatedAt()),
                 JooqSupport.toInstant(record.getUpdatedAt()));
     }
 }

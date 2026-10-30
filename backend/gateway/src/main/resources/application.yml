@@ -14,11 +14,25 @@ spring:
     redis:
       host: ${HYPERLLM_REDIS_HOST:localhost}
       port: ${HYPERLLM_REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    producer:
+      acks: all
+      retries: 2147483647
+      batch-size: 131072
+      compression-type: lz4
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        linger.ms: 5
+        delivery.timeout.ms: 30000
 
 hyperllm:
   gateway:
     redis-env: ${HYPERLLM_REDIS_ENV:local}
     system-admission-limit: ${HYPERLLM_SYSTEM_ADMISSION_LIMIT:0}
+    available-ttl: ${HYPERLLM_WALLET_AVAILABLE_TTL:24h}
   estimate:
     chars-per-token: ${HYPERLLM_ESTIMATE_CHARS_PER_TOKEN:4}
     cache-hit-rate: ${HYPERLLM_ESTIMATE_CACHE_HIT_RATE:0.95}

@@ -5,10 +5,11 @@ package app.maltese.hyperllm.persistence.jooq;
 
 
 import app.maltese.hyperllm.persistence.jooq.tables.AdminAccount;
+import app.maltese.hyperllm.persistence.jooq.tables.AdminCredential;
+import app.maltese.hyperllm.persistence.jooq.tables.AdminSession;
 import app.maltese.hyperllm.persistence.jooq.tables.ApiKey;
 import app.maltese.hyperllm.persistence.jooq.tables.AuditLog;
 import app.maltese.hyperllm.persistence.jooq.tables.DownstreamModel;
-import app.maltese.hyperllm.persistence.jooq.tables.Ledger;
 import app.maltese.hyperllm.persistence.jooq.tables.ModelGroup;
 import app.maltese.hyperllm.persistence.jooq.tables.PriceVersion;
 import app.maltese.hyperllm.persistence.jooq.tables.Project;
@@ -16,8 +17,9 @@ import app.maltese.hyperllm.persistence.jooq.tables.Provider;
 import app.maltese.hyperllm.persistence.jooq.tables.ProviderModel;
 import app.maltese.hyperllm.persistence.jooq.tables.Route;
 import app.maltese.hyperllm.persistence.jooq.tables.UserAccount;
+import app.maltese.hyperllm.persistence.jooq.tables.UserCredential;
+import app.maltese.hyperllm.persistence.jooq.tables.UserSession;
 import app.maltese.hyperllm.persistence.jooq.tables.Wallet;
-import app.maltese.hyperllm.persistence.jooq.tables.WalletBalance;
 import app.maltese.hyperllm.persistence.jooq.tables.Workspace;
 import app.maltese.hyperllm.persistence.jooq.tables.WorkspaceMember;
 
@@ -34,6 +36,16 @@ public class Tables {
     public static final AdminAccount ADMIN_ACCOUNT = AdminAccount.ADMIN_ACCOUNT;
 
     /**
+     * The table <code>public.admin_credential</code>.
+     */
+    public static final AdminCredential ADMIN_CREDENTIAL = AdminCredential.ADMIN_CREDENTIAL;
+
+    /**
+     * The table <code>public.admin_session</code>.
+     */
+    public static final AdminSession ADMIN_SESSION = AdminSession.ADMIN_SESSION;
+
+    /**
      * The table <code>public.api_key</code>.
      */
     public static final ApiKey API_KEY = ApiKey.API_KEY;
@@ -47,11 +59,6 @@ public class Tables {
      * The table <code>public.downstream_model</code>.
      */
     public static final DownstreamModel DOWNSTREAM_MODEL = DownstreamModel.DOWNSTREAM_MODEL;
-
-    /**
-     * The table <code>public.ledger</code>.
-     */
-    public static final Ledger LEDGER = Ledger.LEDGER;
 
     /**
      * The table <code>public.model_group</code>.
@@ -89,14 +96,19 @@ public class Tables {
     public static final UserAccount USER_ACCOUNT = UserAccount.USER_ACCOUNT;
 
     /**
+     * The table <code>public.user_credential</code>.
+     */
+    public static final UserCredential USER_CREDENTIAL = UserCredential.USER_CREDENTIAL;
+
+    /**
+     * The table <code>public.user_session</code>.
+     */
+    public static final UserSession USER_SESSION = UserSession.USER_SESSION;
+
+    /**
      * The table <code>public.wallet</code>.
      */
     public static final Wallet WALLET = Wallet.WALLET;
-
-    /**
-     * The table <code>public.wallet_balance</code>.
-     */
-    public static final WalletBalance WALLET_BALANCE = WalletBalance.WALLET_BALANCE;
 
     /**
      * The table <code>public.workspace</code>.

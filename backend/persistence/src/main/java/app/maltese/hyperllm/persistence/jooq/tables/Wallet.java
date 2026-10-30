@@ -6,11 +6,10 @@ package app.maltese.hyperllm.persistence.jooq.tables;
 
 import app.maltese.hyperllm.persistence.jooq.Keys;
 import app.maltese.hyperllm.persistence.jooq.Public;
-import app.maltese.hyperllm.persistence.jooq.tables.Ledger.LedgerPath;
-import app.maltese.hyperllm.persistence.jooq.tables.WalletBalance.WalletBalancePath;
 import app.maltese.hyperllm.persistence.jooq.tables.Workspace.WorkspacePath;
 import app.maltese.hyperllm.persistence.jooq.tables.records.WalletRecord;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collection;
@@ -91,6 +90,16 @@ public class Wallet extends TableImpl<WalletRecord> {
      * The column <code>public.wallet.updated_at</code>.
      */
     public final TableField<WalletRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
+
+    /**
+     * The column <code>public.wallet.balance</code>.
+     */
+    public final TableField<WalletRecord, BigDecimal> BALANCE = createField(DSL.name("balance"), SQLDataType.NUMERIC(20, 8).nullable(false).defaultValue(DSL.field(DSL.raw("0"), SQLDataType.NUMERIC)), this, "");
+
+    /**
+     * The column <code>public.wallet.version</code>.
+     */
+    public final TableField<WalletRecord, Long> VERSION = createField(DSL.name("version"), SQLDataType.BIGINT.nullable(false).defaultValue(DSL.field(DSL.raw("0"), SQLDataType.BIGINT)), this, "");
 
     private Wallet(Name alias, Table<WalletRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -186,36 +195,11 @@ public class Wallet extends TableImpl<WalletRecord> {
         return _workspace;
     }
 
-    private transient LedgerPath _ledger;
-
-    /**
-     * Get the implicit to-many join path to the <code>public.ledger</code>
-     * table
-     */
-    public LedgerPath ledger() {
-        if (_ledger == null)
-            _ledger = new LedgerPath(this, null, Keys.LEDGER__LEDGER_WALLET_ID_WORKSPACE_ID_FKEY.getInverseKey());
-
-        return _ledger;
-    }
-
-    private transient WalletBalancePath _walletBalance;
-
-    /**
-     * Get the implicit to-many join path to the
-     * <code>public.wallet_balance</code> table
-     */
-    public WalletBalancePath walletBalance() {
-        if (_walletBalance == null)
-            _walletBalance = new WalletBalancePath(this, null, Keys.WALLET_BALANCE__WALLET_BALANCE_WALLET_ID_FKEY.getInverseKey());
-
-        return _walletBalance;
-    }
-
     @Override
     public List<Check<WalletRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("wallet_currency_check"), "((currency ~ '^[A-Z]{3}$'::text))", true)
+            Internal.createCheck(this, DSL.name("wallet_currency_check"), "((currency ~ '^[A-Z]{3}$'::text))", true),
+            Internal.createCheck(this, DSL.name("wallet_version_check"), "((version >= 0))", true)
         );
     }
 

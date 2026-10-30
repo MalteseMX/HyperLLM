@@ -10,17 +10,11 @@ import app.maltese.hyperllm.domain.apikey.NewApiKey;
 import app.maltese.hyperllm.domain.audit.AuditActor;
 import app.maltese.hyperllm.domain.audit.AuditLog;
 import app.maltese.hyperllm.domain.audit.NewAuditLog;
-import app.maltese.hyperllm.domain.billing.LedgerDirection;
-import app.maltese.hyperllm.domain.billing.LedgerEntry;
-import app.maltese.hyperllm.domain.billing.LedgerKind;
-import app.maltese.hyperllm.domain.billing.NewLedgerEntry;
 import app.maltese.hyperllm.domain.billing.NewPriceVersion;
 import app.maltese.hyperllm.domain.billing.NewWallet;
 import app.maltese.hyperllm.domain.billing.PriceScope;
 import app.maltese.hyperllm.domain.billing.PriceVersion;
-import app.maltese.hyperllm.domain.billing.UsageSource;
 import app.maltese.hyperllm.domain.billing.Wallet;
-import app.maltese.hyperllm.domain.billing.WalletBalance;
 import app.maltese.hyperllm.domain.catalog.CatalogStatus;
 import app.maltese.hyperllm.domain.catalog.DownstreamModel;
 import app.maltese.hyperllm.domain.catalog.ModelGroup;
@@ -39,7 +33,6 @@ import app.maltese.hyperllm.domain.shared.EncryptedCredential;
 import app.maltese.hyperllm.domain.shared.JsonObject;
 import app.maltese.hyperllm.domain.shared.ModelCapabilities;
 import app.maltese.hyperllm.domain.shared.Money;
-import app.maltese.hyperllm.domain.shared.TokenUsage;
 import app.maltese.hyperllm.domain.tenancy.NewProject;
 import app.maltese.hyperllm.domain.tenancy.NewWorkspace;
 import app.maltese.hyperllm.domain.tenancy.NewWorkspaceMember;
@@ -63,7 +56,6 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -82,7 +74,6 @@ class SchemaRoundTripTest {
     private static JooqModelCatalogRepository catalog;
     private static JooqPriceVersionRepository prices;
     private static JooqWalletRepository wallets;
-    private static JooqLedgerRepository ledger;
     private static JooqAuditLogRepository auditLogs;
 
     @BeforeAll
@@ -110,7 +101,6 @@ class SchemaRoundTripTest {
         catalog = new JooqModelCatalogRepository(dsl, mapper);
         prices = new JooqPriceVersionRepository(dsl);
         wallets = new JooqWalletRepository(dsl);
-        ledger = new JooqLedgerRepository(dsl);
         auditLogs = new JooqAuditLogRepository(dsl, mapper);
     }
 
@@ -173,35 +163,18 @@ class SchemaRoundTripTest {
 
         Wallet wallet = wallets.insert(new NewWallet(workspace.id(), usd));
         assertThat(wallets.findByWorkspaceId(workspace.id())).contains(wallet);
+        assertThat(wallet.balance()).isEqualByComparingTo("0");
+        assertThat(wallet.version()).isEqualTo(0);
 
-        UUID requestId = UUID.randomUUID();
-        NewLedgerEntry newEntry = new NewLedgerEntry(
-                requestId,
-                wallet.id(),
-                workspace.id(),
-                price.id(),
-                LedgerKind.REQUEST,
-                LedgerDirection.DEBIT,
-                new TokenUsage(1_000, 500, 100, 50),
-                UsageSource.UPSTREAM,
-                new BigDecimal("0.001"),
-                new BigDecimal("0.002"));
-        LedgerEntry entry = ledger.append(newEntry);
-        LedgerEntry replayed = ledger.append(newEntry);
+        Wallet credited = wallets.applyBalanceDelta(wallet.id(), new BigDecimal("10.00000000"))
+                .orElseThrow();
+        assertThat(credited.balance()).isEqualByComparingTo("10");
+        assertThat(credited.version()).isEqualTo(1);
 
-        assertThat(entry.id().version()).isEqualTo(7);
-        assertThat(entry.seq()).isPositive();
-        assertThat(replayed.id()).isEqualTo(entry.id());
-        assertThat(replayed.seq()).isEqualTo(entry.seq());
-        assertThat(ledger.findByWalletAfterSeq(wallet.id(), 0, 10)).containsExactly(entry);
-
-        assertThat(wallets.applyLedger(wallet.id(), entry.seq(), entry.amount())).isTrue();
-        assertThat(wallets.applyLedger(wallet.id(), entry.seq(), entry.amount())).isFalse();
-
-        WalletBalance balance = wallets.findBalance(wallet.id()).orElseThrow();
-        assertThat(balance.balance()).isEqualByComparingTo("-0.002");
-        assertThat(balance.version()).isEqualTo(1);
-        assertThat(balance.lastAppliedLedgerSeq()).isEqualTo(entry.seq());
+        wallets.applyBalanceDeltas(Map.of(wallet.id(), new BigDecimal("-0.00200000")));
+        Wallet settled = wallets.findById(wallet.id()).orElseThrow();
+        assertThat(settled.balance()).isEqualByComparingTo("9.998");
+        assertThat(settled.version()).isEqualTo(2);
 
         AuditLog auditLog = auditLogs.append(new NewAuditLog(
                 workspace.id(),

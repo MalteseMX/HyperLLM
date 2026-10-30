@@ -15,6 +15,10 @@ spring:
     locations: classpath:db/migration
   jooq:
     sql-dialect: POSTGRES
+  data:
+    redis:
+      host: ${HYPERLLM_REDIS_HOST:localhost}
+      port: ${HYPERLLM_REDIS_PORT:6379}
 
 management:
   endpoints:
@@ -27,6 +31,8 @@ management:
         enabled: true
 
 hyperllm:
+  redis:
+    env: ${HYPERLLM_REDIS_ENV:local}
   credentials:
     key: ${HYPERLLM_CREDENTIAL_KEY:}
     key-version: ${HYPERLLM_CREDENTIAL_KEY_VERSION:v1}

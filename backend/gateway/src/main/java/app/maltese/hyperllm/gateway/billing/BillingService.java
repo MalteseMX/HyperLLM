@@ -1,8 +1,7 @@
 package app.maltese.hyperllm.gateway.billing;
 
+import app.maltese.hyperllm.common.event.BillingSettlementEvent;
 import app.maltese.hyperllm.domain.billing.CostCalculator;
-import app.maltese.hyperllm.domain.billing.LedgerRepository;
-import app.maltese.hyperllm.domain.billing.NewLedgerEntry;
 import app.maltese.hyperllm.domain.billing.PriceVersion;
 import app.maltese.hyperllm.domain.billing.UsageSource;
 import app.maltese.hyperllm.domain.shared.Money;
@@ -15,9 +14,9 @@ import app.maltese.hyperllm.protocol.ir.IrErrorType;
 import app.maltese.hyperllm.protocol.ir.IrUsage;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -26,20 +25,20 @@ public class BillingService {
     private final BillingEstimator estimator;
     private final WalletAvailableStore available;
     private final HoldService holds;
-    private final LedgerRepository ledger;
+    private final BillingEventPublisher publisher;
     private final GatewayRuntimeProperties runtime;
 
     public BillingService(
             BillingEstimator estimator,
             WalletAvailableStore available,
             HoldService holds,
-            LedgerRepository ledger,
+            BillingEventPublisher publisher,
             GatewayRuntimeProperties runtime
     ) {
         this.estimator = estimator;
         this.available = available;
         this.holds = holds;
-        this.ledger = ledger;
+        this.publisher = publisher;
         this.runtime = runtime;
     }
 
@@ -49,6 +48,11 @@ public class BillingService {
             String requestBody,
             PriceVersion price
     ) {
+        if (publisher.isBackpressured()) {
+            return Mono.error(GatewayException.of(
+                    IrErrorType.OVERLOADED, "billing pipeline backpressured"));
+        }
+
         BillingEstimator.Estimate estimate = estimator.estimate(requestBody, price);
         long estimatedUnits = MoneyUnits.toUnits(estimate.cost().amount());
         long systemLimitUnits = MoneyUnits.toUnits(runtime.getSystemAdmissionLimit());
@@ -81,8 +85,7 @@ public class BillingService {
             UUID requestId,
             PriceVersion price,
             IrUsage upstreamUsage,
-            String requestBody,
-            BigDecimal heldAmount
+            Hold hold
     ) {
         boolean upstream = upstreamUsage != null
                 && upstreamUsage.source()
@@ -93,28 +96,31 @@ public class BillingService {
                         upstreamUsage.outputTokens(),
                         upstreamUsage.cacheReadTokens(),
                         upstreamUsage.cacheWriteTokens())
-                : estimator.estimate(requestBody, price).usage();
+                : hold.estimatedUsage();
         UsageSource source = upstream ? UsageSource.UPSTREAM : UsageSource.ESTIMATED;
         Money amount = CostCalculator.calculate(price, usage);
 
-        NewLedgerEntry entry = new NewLedgerEntry(
+        BillingSettlementEvent event = new BillingSettlementEvent(
                 requestId,
                 principal.walletId(),
                 principal.workspaceId(),
                 price.id(),
-                app.maltese.hyperllm.domain.billing.LedgerKind.REQUEST,
-                app.maltese.hyperllm.domain.billing.LedgerDirection.DEBIT,
-                usage,
-                source,
-                heldAmount,
-                amount.amount());
+                usage.inputTokens(),
+                usage.outputTokens(),
+                usage.cacheReadTokens(),
+                usage.cacheWriteTokens(),
+                source.wireValue(),
+                hold.amount(),
+                amount.amount(),
+                Instant.now());
 
-        return Mono.fromRunnable(() -> ledger.append(entry))
-                .subscribeOn(Schedulers.boundedElastic())
-                .then(holds.settle(
-                        principal.workspaceId(),
-                        requestId,
-                        MoneyUnits.toUnits(amount.amount())));
+        return Mono.defer(() -> {
+            publisher.publish(event);
+            return holds.settle(
+                    principal.workspaceId(),
+                    requestId,
+                    MoneyUnits.toUnits(amount.amount()));
+        });
     }
 
     public Mono<Void> release(ApiKeyPrincipal principal, UUID requestId) {

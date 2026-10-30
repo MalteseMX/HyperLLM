@@ -6,6 +6,8 @@ package app.maltese.hyperllm.persistence.jooq.tables;
 
 import app.maltese.hyperllm.persistence.jooq.Keys;
 import app.maltese.hyperllm.persistence.jooq.Public;
+import app.maltese.hyperllm.persistence.jooq.tables.AdminCredential.AdminCredentialPath;
+import app.maltese.hyperllm.persistence.jooq.tables.AdminSession.AdminSessionPath;
 import app.maltese.hyperllm.persistence.jooq.tables.AuditLog.AuditLogPath;
 import app.maltese.hyperllm.persistence.jooq.tables.records.AdminAccountRecord;
 
@@ -169,6 +171,32 @@ public class AdminAccount extends TableImpl<AdminAccountRecord> {
     @Override
     public List<UniqueKey<AdminAccountRecord>> getUniqueKeys() {
         return Arrays.asList(Keys.ADMIN_ACCOUNT_EMAIL_KEY);
+    }
+
+    private transient AdminCredentialPath _adminCredential;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.admin_credential</code> table
+     */
+    public AdminCredentialPath adminCredential() {
+        if (_adminCredential == null)
+            _adminCredential = new AdminCredentialPath(this, null, Keys.ADMIN_CREDENTIAL__ADMIN_CREDENTIAL_ADMIN_ACCOUNT_ID_FKEY.getInverseKey());
+
+        return _adminCredential;
+    }
+
+    private transient AdminSessionPath _adminSession;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.admin_session</code> table
+     */
+    public AdminSessionPath adminSession() {
+        if (_adminSession == null)
+            _adminSession = new AdminSessionPath(this, null, Keys.ADMIN_SESSION__ADMIN_SESSION_ADMIN_ACCOUNT_ID_FKEY.getInverseKey());
+
+        return _adminSession;
     }
 
     private transient AuditLogPath _auditLog;

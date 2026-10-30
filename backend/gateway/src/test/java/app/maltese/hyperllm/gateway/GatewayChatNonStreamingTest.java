@@ -1,16 +1,17 @@
 package app.maltese.hyperllm.gateway;
 
 import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
+import app.maltese.hyperllm.common.event.BillingSettlementEvent;
 import app.maltese.hyperllm.common.redis.RedisKeys;
 import app.maltese.hyperllm.domain.apikey.ApiKeyRepository;
 import app.maltese.hyperllm.domain.apikey.NewApiKey;
-import app.maltese.hyperllm.domain.billing.LedgerRepository;
 import app.maltese.hyperllm.domain.billing.NewWallet;
 import app.maltese.hyperllm.domain.billing.UsageSource;
 import app.maltese.hyperllm.domain.billing.Wallet;
 import app.maltese.hyperllm.domain.billing.PriceScope;
 import app.maltese.hyperllm.domain.billing.PriceVersion;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
+import app.maltese.hyperllm.gateway.billing.BillingEventPublisher;
 import app.maltese.hyperllm.domain.catalog.CatalogStatus;
 import app.maltese.hyperllm.domain.catalog.DownstreamModel;
 import app.maltese.hyperllm.domain.catalog.ModelGroup;
@@ -167,7 +168,7 @@ class GatewayChatNonStreamingTest {
     @Autowired
     private ReactiveStringRedisTemplate redis;
     @Autowired
-    private LedgerRepository ledger;
+    private CapturingBillingEventPublisher billingEvents;
     @LocalServerPort
     private int port;
 
@@ -177,6 +178,7 @@ class GatewayChatNonStreamingTest {
 
     @BeforeEach
     void setUp() {
+        billingEvents.clear();
         client = WebTestClient.bindToServer()
                 .baseUrl("http://localhost:" + port)
                 .build();
@@ -242,10 +244,10 @@ class GatewayChatNonStreamingTest {
                             .isEqualTo("hello");
                     assertThat(body.get("model").asString()).isEqualTo("test-model");
                 });
-        assertThat(ledger.findByWalletAfterSeq(wallet.id(), 0, 10))
+        assertThat(billingEvents.eventsFor(wallet.id()))
                 .anySatisfy(entry -> {
-                    assertThat(entry.usageSource()).isEqualTo(UsageSource.UPSTREAM);
-                    assertThat(entry.usage().inputTokens()).isEqualTo(10);
+                    assertThat(entry.usageSource()).isEqualTo(UsageSource.UPSTREAM.wireValue());
+                    assertThat(entry.inputTokens()).isEqualTo(10);
                 });
     }
 
@@ -264,10 +266,10 @@ class GatewayChatNonStreamingTest {
                 .value(body -> assertThat(body)
                         .contains("hello")
                         .contains("[DONE]"));
-        assertThat(ledger.findByWalletAfterSeq(wallet.id(), 0, 10))
+        assertThat(billingEvents.eventsFor(wallet.id()))
                 .anySatisfy(entry -> {
-                    assertThat(entry.usageSource()).isEqualTo(UsageSource.ESTIMATED);
-                    assertThat(entry.usage().outputTokens()).isEqualTo(1000);
+                    assertThat(entry.usageSource()).isEqualTo(UsageSource.ESTIMATED.wireValue());
+                    assertThat(entry.outputTokens()).isEqualTo(1000);
                 });
     }
 
@@ -387,6 +389,37 @@ class GatewayChatNonStreamingTest {
                                     anthropicRouteId, ANTHROPIC_DOWNSTREAM_ID, anthropicModelId,
                                     0, 100, null, CatalogStatus.ACTIVE)));
             return () -> snapshot;
+        }
+        @Bean
+        @Primary
+        CapturingBillingEventPublisher capturingBillingEventPublisher() {
+            return new CapturingBillingEventPublisher();
+        }
+    }
+
+    static class CapturingBillingEventPublisher implements BillingEventPublisher {
+
+        private final java.util.concurrent.CopyOnWriteArrayList<BillingSettlementEvent> events =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override
+        public void publish(BillingSettlementEvent event) {
+            events.add(event);
+        }
+
+        @Override
+        public boolean isBackpressured() {
+            return false;
+        }
+
+        List<BillingSettlementEvent> eventsFor(UUID walletId) {
+            return events.stream()
+                    .filter(event -> event.walletId().equals(walletId))
+                    .toList();
+        }
+
+        void clear() {
+            events.clear();
         }
     }
 }

@@ -1,65 +1,74 @@
 package app.maltese.hyperllm.worker.billing;
 
-import app.maltese.hyperllm.domain.billing.LedgerDirection;
-import app.maltese.hyperllm.domain.billing.LedgerKind;
-import app.maltese.hyperllm.domain.billing.WalletBalance;
+import app.maltese.hyperllm.common.event.BillingSettlementEvent;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class WorkerBillingServiceTest {
 
     @Test
-    void appliesRequestsAndAdjustmentsAndReturnsRedisDelta() {
+    @SuppressWarnings("unchecked")
+    void aggregatesDebitsPerWalletInSingleBatch() {
         WalletRepository wallets = mock(WalletRepository.class);
-        UUID walletId = UUID.randomUUID();
-        UUID workspaceId = UUID.randomUUID();
-        when(wallets.findBalance(walletId)).thenReturn(Optional.of(
-                new WalletBalance(walletId, BigDecimal.ZERO, 0, 0, Instant.now())));
-        when(wallets.applyLedgerDelta(walletId, 2L, new BigDecimal("3.00000000")))
-                .thenReturn(true);
-
         WorkerBillingService service = new WorkerBillingService(wallets);
-        Map<UUID, BigDecimal> adjustments = service.applyBatch(List.of(
-                new LedgerEvent(1, walletId, workspaceId,
-                        LedgerKind.REQUEST, LedgerDirection.DEBIT,
-                        new BigDecimal("2.00000000")),
-                new LedgerEvent(2, walletId, workspaceId,
-                        LedgerKind.ADJUSTMENT, LedgerDirection.CREDIT,
-                        new BigDecimal("5.00000000")),
-                new LedgerEvent(2, walletId, workspaceId,
-                        LedgerKind.ADJUSTMENT, LedgerDirection.CREDIT,
-                        new BigDecimal("5.00000000"))));
 
-        assertThat(adjustments).containsEntry(workspaceId, new BigDecimal("5.00000000"));
-        verify(wallets).applyLedgerDelta(walletId, 2L, new BigDecimal("3.00000000"));
+        UUID walletA = UUID.randomUUID();
+        UUID walletB = UUID.randomUUID();
+        UUID workspaceId = UUID.randomUUID();
+        UUID priceId = UUID.randomUUID();
+
+        service.applyBatch(List.of(
+                event(walletA, workspaceId, priceId, new BigDecimal("2.00000000")),
+                event(walletA, workspaceId, priceId, new BigDecimal("0.50000000")),
+                event(walletB, workspaceId, priceId, new BigDecimal("1.25000000")),
+                event(walletB, workspaceId, priceId, BigDecimal.ZERO)));
+
+        ArgumentCaptor<Map<UUID, BigDecimal>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(wallets).applyBalanceDeltas(captor.capture());
+        Map<UUID, BigDecimal> deltas = captor.getValue();
+        assertThat(deltas.get(walletA)).isEqualByComparingTo("-2.5");
+        assertThat(deltas.get(walletB)).isEqualByComparingTo("-1.25");
     }
 
     @Test
-    void ignoresEntriesAlreadyApplied() {
+    void skipsEmptyOrZeroBatches() {
         WalletRepository wallets = mock(WalletRepository.class);
-        UUID walletId = UUID.randomUUID();
-        UUID workspaceId = UUID.randomUUID();
-        when(wallets.findBalance(walletId)).thenReturn(Optional.of(
-                new WalletBalance(walletId, BigDecimal.TEN, 1, 5, Instant.now())));
-
         WorkerBillingService service = new WorkerBillingService(wallets);
-        Map<UUID, BigDecimal> adjustments = service.applyBatch(List.of(
-                new LedgerEvent(5, walletId, workspaceId,
-                        LedgerKind.REQUEST, LedgerDirection.DEBIT,
-                        new BigDecimal("2.00000000"))));
 
-        assertThat(adjustments).isEmpty();
+        service.applyBatch(List.of());
+        verifyNoInteractions(wallets);
+    }
+
+    private static BillingSettlementEvent event(
+            UUID walletId,
+            UUID workspaceId,
+            UUID priceId,
+            BigDecimal amount
+    ) {
+        return new BillingSettlementEvent(
+                UUID.randomUUID(),
+                walletId,
+                workspaceId,
+                priceId,
+                100,
+                50,
+                0,
+                0,
+                "upstream",
+                amount,
+                amount,
+                Instant.now());
     }
 }

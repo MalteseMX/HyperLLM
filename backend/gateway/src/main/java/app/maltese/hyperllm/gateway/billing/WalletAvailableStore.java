@@ -1,7 +1,7 @@
 package app.maltese.hyperllm.gateway.billing;
 
 import app.maltese.hyperllm.common.redis.RedisKeys;
-import app.maltese.hyperllm.domain.billing.WalletBalance;
+import app.maltese.hyperllm.domain.billing.Wallet;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
 import app.maltese.hyperllm.gateway.auth.ApiKeyPrincipal;
 import app.maltese.hyperllm.gateway.config.GatewayRuntimeProperties;
@@ -38,11 +38,11 @@ public class WalletAvailableStore {
     }
 
     private Mono<Void> load(ApiKeyPrincipal principal, String key) {
-        return Mono.fromCallable(() -> wallets.findBalance(principal.walletId())
-                        .map(WalletBalance::balance)
+        return Mono.fromCallable(() -> wallets.findById(principal.walletId())
+                        .map(Wallet::balance)
                         .orElse(BigDecimal.ZERO))
                 .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(balance -> redis.opsForValue().set(
+                .flatMap(balance -> redis.opsForValue().setIfAbsent(
                                 key,
                                 Long.toString(MoneyUnits.toUnits(balance)),
                                 runtime.getAvailableTtl())

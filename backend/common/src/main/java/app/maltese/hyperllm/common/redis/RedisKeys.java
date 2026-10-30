@@ -39,6 +39,10 @@ public final class RedisKeys {
         return prefix + "wallet:" + requireId(workspaceId, "workspaceId") + ":available";
     }
 
+    public String walletAdjustment(UUID adjustmentId) {
+        return prefix + "wallet:adj:" + requireId(adjustmentId, "adjustmentId");
+    }
+
     public String hold(UUID requestId) {
         return prefix + "hold:" + requireId(requestId, "requestId");
     }

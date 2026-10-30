@@ -8,7 +8,6 @@ import app.maltese.hyperllm.persistence.jooq.Keys;
 import app.maltese.hyperllm.persistence.jooq.Public;
 import app.maltese.hyperllm.persistence.jooq.tables.ApiKey.ApiKeyPath;
 import app.maltese.hyperllm.persistence.jooq.tables.AuditLog.AuditLogPath;
-import app.maltese.hyperllm.persistence.jooq.tables.Ledger.LedgerPath;
 import app.maltese.hyperllm.persistence.jooq.tables.Project.ProjectPath;
 import app.maltese.hyperllm.persistence.jooq.tables.UserAccount.UserAccountPath;
 import app.maltese.hyperllm.persistence.jooq.tables.Wallet.WalletPath;
@@ -196,19 +195,6 @@ public class Workspace extends TableImpl<WorkspaceRecord> {
             _auditLog = new AuditLogPath(this, null, Keys.AUDIT_LOG__AUDIT_LOG_WORKSPACE_ID_FKEY.getInverseKey());
 
         return _auditLog;
-    }
-
-    private transient LedgerPath _ledger;
-
-    /**
-     * Get the implicit to-many join path to the <code>public.ledger</code>
-     * table
-     */
-    public LedgerPath ledger() {
-        if (_ledger == null)
-            _ledger = new LedgerPath(this, null, Keys.LEDGER__LEDGER_WORKSPACE_ID_FKEY.getInverseKey());
-
-        return _ledger;
     }
 
     private transient ProjectPath _project;

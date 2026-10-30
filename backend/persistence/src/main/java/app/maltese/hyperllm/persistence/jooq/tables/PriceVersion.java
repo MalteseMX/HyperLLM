@@ -8,7 +8,6 @@ import app.maltese.hyperllm.persistence.jooq.Indexes;
 import app.maltese.hyperllm.persistence.jooq.Keys;
 import app.maltese.hyperllm.persistence.jooq.Public;
 import app.maltese.hyperllm.persistence.jooq.tables.DownstreamModel.DownstreamModelPath;
-import app.maltese.hyperllm.persistence.jooq.tables.Ledger.LedgerPath;
 import app.maltese.hyperllm.persistence.jooq.tables.ProviderModel.ProviderModelPath;
 import app.maltese.hyperllm.persistence.jooq.tables.records.PriceVersionRecord;
 
@@ -226,19 +225,6 @@ public class PriceVersion extends TableImpl<PriceVersionRecord> {
             _providerModel = new ProviderModelPath(this, Keys.PRICE_VERSION__PRICE_VERSION_PROVIDER_MODEL_ID_FKEY, null);
 
         return _providerModel;
-    }
-
-    private transient LedgerPath _ledger;
-
-    /**
-     * Get the implicit to-many join path to the <code>public.ledger</code>
-     * table
-     */
-    public LedgerPath ledger() {
-        if (_ledger == null)
-            _ledger = new LedgerPath(this, null, Keys.LEDGER__LEDGER_PRICE_VERSION_ID_FKEY.getInverseKey());
-
-        return _ledger;
     }
 
     @Override
