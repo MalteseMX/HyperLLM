@@ -89,12 +89,6 @@ export function getWallet(workspaceId: string): Promise<import('./types').Wallet
   return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/wallet`)
 }
 
-export function listLedger(workspaceId: string, afterSeq: number | null): Promise<import('./types').LedgerSlice> {
-  const params = new URLSearchParams({ limit: '50' })
-  if (afterSeq !== null) params.set('after_seq', String(afterSeq))
-  return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/ledger?${params}`)
-}
-
 export function listModels(): Promise<import('./types').CatalogModel[]> {
   return request('/v1/console/models')
 }

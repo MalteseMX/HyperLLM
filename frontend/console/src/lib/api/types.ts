@@ -93,25 +93,8 @@ export interface Wallet {
   currency: string
   status: string
   balance: string
+  version: number
   updatedAt: string
-}
-
-export interface LedgerEntry {
-  id: string
-  seq: number
-  requestId: string | null
-  kind: string
-  direction: string
-  amount: string
-  heldAmount: string
-  usageSource: string
-  usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
-  createdAt: string
-}
-
-export interface LedgerSlice {
-  items: LedgerEntry[]
-  nextAfterSeq: number | null
 }
 
 export interface CatalogModel {

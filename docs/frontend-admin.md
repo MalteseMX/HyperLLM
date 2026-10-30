@@ -92,7 +92,7 @@ disabled 已禁用 / archived 已归档
 ## 7. 已知限制
 
 - 资源选择器按后端分页加载完整候选集，按 ID 去重，支持按名称、邮箱或 ID 在本地搜索。用户、管理员、工作区、供应商及供应商模型均使用可搜索的选择框，枚举字段保留固定选项。加载失败时显示原因、requestId 和重试入口，取消查询会中止后续分页。候选集很大时首次加载仍需等待全部分页完成。
-- 钱包调整只写账本，余额由 worker 异步应用。页面显示提交与到账状态，每 2 秒查询余额直到已应用序号覆盖本次调账；超过 60 秒提示处理延迟，保留手动刷新与失败重试。余额始终使用后端已生效值。
+- 钱包调整会在 PostgreSQL 事务内原子增减 `wallet.balance`、记录审计日志，并同步通过幂等 Lua 脚本更新 Redis 实时可用余额（Redis 不可用时回滚 PG 事务）；钱包余额查询优先展示 Redis 实时可用余额，冷缓存时回退 PostgreSQL。
 - Access token 内存保存、refresh token 存 `localStorage`，存在 XSS 风险；改为 httpOnly cookie 需要后端调整登录响应。
 - 多标签页同时刷新可能出现 refresh token 轮换竞争。
 
@@ -108,4 +108,4 @@ pnpm test
 
 浏览器回归测试使用 Playwright，通过拦截 API 覆盖正常入口和失败恢复路径。首次执行前运行 `pnpm exec playwright install chromium`。
 
-手工联调需要 PostgreSQL、Redis、Kafka、Debezium、worker 和 admin 后端。钱包余额必须等 worker 应用账本后才会变化。
+手工联调需要 PostgreSQL、Redis、Kafka、worker 和 admin 后端。请求结算由 gateway 直写 Kafka、worker 批量聚合扣减 PostgreSQL 钱包余额；管理后台调账同步生效。

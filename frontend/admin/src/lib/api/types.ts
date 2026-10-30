@@ -159,37 +159,8 @@ export interface Wallet {
   status: string
   balance: string
   version: number
-  lastAppliedLedgerSeq: number
   createdAt: string
   updatedAt: string
-}
-
-export interface Usage {
-  inputTokens: number
-  outputTokens: number
-  cacheReadTokens: number
-  cacheWriteTokens: number
-}
-
-export interface LedgerEntry {
-  id: string
-  seq: number
-  requestId: string | null
-  walletId: string
-  workspaceId: string
-  priceVersionId: string | null
-  kind: string
-  direction: string
-  usage: Usage
-  usageSource: string
-  heldAmount: string
-  amount: string
-  createdAt: string
-}
-
-export interface LedgerSlice {
-  items: LedgerEntry[]
-  nextAfterSeq: number | null
 }
 
 export interface AuditLog {

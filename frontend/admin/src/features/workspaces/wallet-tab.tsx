@@ -1,12 +1,7 @@
 import { notifyError } from '@/lib/notify'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
@@ -16,7 +11,6 @@ import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -34,28 +28,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { ApiError } from '@/lib/api/client'
-import {
-  adjustWallet,
-  createWallet,
-  getLedger,
-  getWallet,
-} from '@/lib/api/endpoints'
-import type { LedgerEntry } from '@/lib/api/types'
-import { formatCount, formatDateTime, formatMoney } from '@/lib/format'
-import {
-  directionLabel,
-  ledgerKindLabel,
-  usageSourceLabel,
-} from '@/lib/labels'
+import { adjustWallet, createWallet, getWallet } from '@/lib/api/endpoints'
+import { formatDateTime, formatMoney } from '@/lib/format'
 import { applyServerErrors } from '@/lib/form-errors'
 
 const adjustSchema = z.object({
@@ -95,11 +70,7 @@ export function WalletTab({
   const [createOpen, setCreateOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [pending, setPending] = useState<AdjustValues | null>(null)
-  const [lastAdjustment, setLastAdjustment] = useState<{
-    entry: LedgerEntry
-    submittedAt: number
-  } | null>(null)
-  const [delayed, setDelayed] = useState(false)
+  const [adjusted, setAdjusted] = useState(false)
 
   const walletQuery = useQuery({
     queryKey: ['workspace', workspaceId, 'wallet'],
@@ -113,31 +84,9 @@ export function WalletTab({
         throw error
       }
     },
-    refetchInterval: (query) =>
-      lastAdjustment && query.state.data &&
-      query.state.data.lastAppliedLedgerSeq < lastAdjustment.entry.seq
-        ? 2_000
-        : false,
   })
 
   const wallet = walletQuery.data ?? null
-  const awaitingApplication = lastAdjustment !== null && wallet !== null &&
-    wallet.lastAppliedLedgerSeq < lastAdjustment.entry.seq
-
-  useEffect(() => {
-    if (!awaitingApplication || !lastAdjustment) return
-    const timer = window.setTimeout(() => setDelayed(true),
-      Math.max(0, 60_000 - (Date.now() - lastAdjustment.submittedAt)))
-    return () => window.clearTimeout(timer)
-  }, [awaitingApplication, lastAdjustment])
-
-  const ledgerQuery = useInfiniteQuery({
-    queryKey: ['ledger', workspaceId],
-    queryFn: ({ pageParam }) => getLedger(workspaceId, pageParam, 50),
-    initialPageParam: null as number | null,
-    getNextPageParam: (lastPage) => lastPage.nextAfterSeq ?? undefined,
-    enabled: wallet !== null,
-  })
 
   const adjustForm = useForm<AdjustValues>({
     resolver: zodResolver(adjustSchema),
@@ -152,13 +101,10 @@ export function WalletTab({
   const createMutation = useMutation({
     mutationFn: (values: CurrencyValues) =>
       createWallet(workspaceId, values.currency),
-    onSuccess: () => {
+    onSuccess: (created) => {
       setCreateOpen(false)
       currencyForm.reset()
-      void queryClient.invalidateQueries({
-        queryKey: ['workspace', workspaceId, 'wallet'],
-      })
-      void queryClient.invalidateQueries({ queryKey: ['ledger', workspaceId] })
+      queryClient.setQueryData(['workspace', workspaceId, 'wallet'], created)
     },
     onError: (error) => {
       applyServerErrors(currencyForm.setError, error)
@@ -172,17 +118,13 @@ export function WalletTab({
         direction: values.direction,
         amount: values.amount,
       }),
-    onSuccess: (entry) => {
-      setLastAdjustment({ entry, submittedAt: Date.now() })
-      setDelayed(false)
+    onSuccess: (updated) => {
+      setAdjusted(true)
       setAdjustOpen(false)
       setConfirmOpen(false)
       setPending(null)
       adjustForm.reset()
-      void queryClient.invalidateQueries({ queryKey: ['ledger', workspaceId] })
-      void queryClient.invalidateQueries({
-        queryKey: ['workspace', workspaceId, 'wallet'],
-      })
+      queryClient.setQueryData(['workspace', workspaceId, 'wallet'], updated)
     },
     onError: (error) => {
       applyServerErrors(adjustForm.setError, error)
@@ -264,13 +206,11 @@ export function WalletTab({
     )
   }
 
-  const entries = ledgerQuery.data?.pages.flatMap((page) => page.items) ?? []
-
   return (
     <section className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">余额</span>
+          <span className="text-xs text-muted-foreground">实时可用余额</span>
           <span className="text-2xl font-semibold tabular-nums">
             {formatMoney(wallet.balance, wallet.currency)}
           </span>
@@ -288,18 +228,10 @@ export function WalletTab({
         </div>
       </div>
 
-      {lastAdjustment ? (
+      {adjusted ? (
         <Alert role="status">
-          <AlertTitle>
-            {awaitingApplication ? '调账已提交，等待入账' : '本次调账已到账'}
-          </AlertTitle>
-          <AlertDescription>
-            {awaitingApplication
-              ? delayed
-                ? '入账时间较长，正在继续查询。可刷新余额查看进度。'
-                : '余额更新后会自动显示入账结果。'
-              : '当前余额已包含本次调整。'}
-          </AlertDescription>
+          <AlertTitle>本次调账已生效</AlertTitle>
+          <AlertDescription>当前余额已包含本次调整。</AlertDescription>
         </Alert>
       ) : null}
       {walletQuery.isError ? (
@@ -317,8 +249,8 @@ export function WalletTab({
           </dd>
         </div>
         <div className="flex flex-col gap-1">
-          <dt className="text-xs text-muted-foreground">已应用账本序号</dt>
-          <dd className="tabular-nums">{wallet.lastAppliedLedgerSeq}</dd>
+          <dt className="text-xs text-muted-foreground">版本号</dt>
+          <dd className="tabular-nums">{wallet.version}</dd>
         </div>
         <div className="flex flex-col gap-1">
           <dt className="text-xs text-muted-foreground">更新时间</dt>
@@ -326,106 +258,17 @@ export function WalletTab({
         </div>
       </dl>
 
-      <div className="flex flex-col gap-3">
-        <h2 className="text-base font-medium">账本</h2>
-        {ledgerQuery.isPending ? (
-          <TableSkeleton rows={5} />
-        ) : ledgerQuery.isError ? (
-          <ErrorState
-            error={ledgerQuery.error}
-            onRetry={() => void ledgerQuery.refetch()}
-          />
-        ) : entries.length === 0 ? (
-          <EmptyState
-            title="还没有账本记录"
-            />
-        ) : (
-          <>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-16">序号</TableHead>
-                  <TableHead>类型</TableHead>
-                  <TableHead className="text-right">金额</TableHead>
-                  <TableHead>Tokens</TableHead>
-                  <TableHead>来源</TableHead>
-                  <TableHead>时间</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {entries.map((entry) => {
-                  const amount = Number(entry.amount)
-                  const signed =
-                    entry.direction === 'debit'
-                      ? -Math.abs(amount)
-                      : Math.abs(amount)
-                  return (
-                    <TableRow key={entry.id}>
-                      <TableCell className="font-mono text-xs tabular-nums">
-                        {entry.seq}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <span>{ledgerKindLabel(entry.kind)}</span>
-                          <Badge variant="outline">
-                            {directionLabel(entry.direction)}
-                          </Badge>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {formatMoney(signed, wallet.currency)}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
-                        <div>
-                          入 {formatCount(entry.usage.inputTokens)} · 出{' '}
-                          {formatCount(entry.usage.outputTokens)}
-                        </div>
-                        <div>
-                          缓存读 {formatCount(entry.usage.cacheReadTokens)} · 写{' '}
-                          {formatCount(entry.usage.cacheWriteTokens)}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {usageSourceLabel(entry.usageSource)}
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {formatDateTime(entry.createdAt)}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-            {ledgerQuery.hasNextPage ? (
-              <div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={ledgerQuery.isFetchingNextPage}
-                  onClick={() => void ledgerQuery.fetchNextPage()}
-                >
-                  {ledgerQuery.isFetchingNextPage ? '加载中…' : '加载更多'}
-                </Button>
-              </div>
-            ) : null}
-          </>
-        )}
-      </div>
-
       <Dialog open={adjustOpen && !confirmOpen} onOpenChange={closeAdjust}>
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>调整余额</DialogTitle>
-            <DialogDescription>
-              提交后将自动查询入账进度。
-            </DialogDescription>
+            <DialogDescription>提交后将实时更新钱包余额。</DialogDescription>
           </DialogHeader>
           <form
             className="flex flex-col gap-4"
             onSubmit={adjustForm.handleSubmit(submitAdjust)}
             noValidate
           >
-
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="adjust-direction">方向</FieldLabel>
