@@ -33,6 +33,11 @@ management:
 hyperllm:
   redis:
     env: ${HYPERLLM_REDIS_ENV:local}
+  clickhouse:
+    url: ${HYPERLLM_CLICKHOUSE_URL:http://localhost:8123}
+    database: ${HYPERLLM_CLICKHOUSE_DB:hyperllm}
+    username: ${HYPERLLM_CLICKHOUSE_USER:hyperllm}
+    password: ${HYPERLLM_CLICKHOUSE_PASSWORD:hyperllm}
   credentials:
     key: ${HYPERLLM_CREDENTIAL_KEY:}
     key-version: ${HYPERLLM_CREDENTIAL_KEY_VERSION:v1}

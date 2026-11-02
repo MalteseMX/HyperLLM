@@ -35,6 +35,11 @@ hyperllm:
     env: ${HYPERLLM_REDIS_ENV:local}
   wallet:
     available-ttl: ${HYPERLLM_WALLET_AVAILABLE_TTL:24h}
+  clickhouse:
+    url: ${HYPERLLM_CLICKHOUSE_URL:http://localhost:8123}
+    database: ${HYPERLLM_CLICKHOUSE_DB:hyperllm}
+    username: ${HYPERLLM_CLICKHOUSE_USER:hyperllm}
+    password: ${HYPERLLM_CLICKHOUSE_PASSWORD:hyperllm}
   credentials:
     key: ${HYPERLLM_CREDENTIAL_KEY:}
     key-version: ${HYPERLLM_CREDENTIAL_KEY_VERSION:v1}

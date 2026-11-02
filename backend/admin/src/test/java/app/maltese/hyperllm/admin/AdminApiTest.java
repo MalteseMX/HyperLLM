@@ -2,6 +2,8 @@ package app.maltese.hyperllm.admin;
 
 import app.maltese.hyperllm.admin.security.AdminPrincipal;
 import app.maltese.hyperllm.admin.web.RequestIdFilter;
+import app.maltese.hyperllm.common.clickhouse.ClickHouseRequestLogStore;
+import app.maltese.hyperllm.common.event.RequestLogEvent;
 import app.maltese.hyperllm.common.redis.RedisKeys;
 import app.maltese.hyperllm.domain.account.AdminAccountRepository;
 import app.maltese.hyperllm.domain.account.NewAdminAccount;
@@ -21,12 +23,16 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasItem;
@@ -54,6 +60,15 @@ class AdminApiTest {
     @Container
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis").withExposedPorts(6379);
 
+    @Container
+    static final GenericContainer<?> CLICKHOUSE = new GenericContainer<>("clickhouse/clickhouse-server:25.8")
+            .withEnv("CLICKHOUSE_DB", "hyperllm")
+            .withEnv("CLICKHOUSE_USER", "hyperllm")
+            .withEnv("CLICKHOUSE_PASSWORD", "hyperllm")
+            .withEnv("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1")
+            .withExposedPorts(8123)
+            .waitingFor(Wait.forHttp("/ping").forStatusCode(200));
+
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
@@ -61,6 +76,8 @@ class AdminApiTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        registry.add("hyperllm.clickhouse.url",
+                () -> "http://" + CLICKHOUSE.getHost() + ":" + CLICKHOUSE.getMappedPort(8123));
         registry.add("hyperllm.credentials.key",
                 () -> Base64.getEncoder().encodeToString(CREDENTIAL_KEY));
     }
@@ -74,6 +91,8 @@ class AdminApiTest {
     private WalletRepository wallets;
     @Autowired
     private StringRedisTemplate redis;
+    @Autowired
+    private ClickHouseRequestLogStore requestLogs;
 
     private MockMvc mvc;
     private UUID adminId;
@@ -233,6 +252,40 @@ class AdminApiTest {
                         .header(AdminPrincipal.HEADER, adminId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.balance").value("0.00000000"));
+    }
+
+    @Test
+    void queriesWorkspaceRequestLogsFromClickHouse() throws Exception {
+        requestLogs.ensureSchema();
+        String userId = createUser("logs-" + UUID.randomUUID() + "@example.com");
+        String workspaceId = createWorkspace(userId, "logs-" + UUID.randomUUID());
+        UUID wsUuid = UUID.fromString(workspaceId);
+        UUID reqId = UUID.randomUUID();
+        requestLogs.insertBatch(List.of(new RequestLogEvent(
+                reqId,
+                Instant.parse("2026-03-10T08:15:00.250Z"),
+                wsUuid, null, null, null,
+                "anthropic_messages", "openai_chat", "claude-sonnet",
+                null, "gpt-5", true, 200, RequestLogEvent.OUTCOME_SUCCESS, null,
+                35, 920, 500, 120, 0, 0, "upstream", new BigDecimal("0.00230000"), "USD")));
+
+        mvc.perform(get("/v1/admin/workspaces/{id}/request-logs", workspaceId)
+                        .param("from", "2026-03-01T00:00:00Z")
+                        .param("to", "2026-03-31T23:59:59Z")
+                        .param("model", "claude-sonnet")
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].requestId").value(reqId.toString()))
+                .andExpect(jsonPath("$.data.items[0].ttftMs").value(35))
+                .andExpect(jsonPath("$.data.items[0].amount").value("0.00230000"))
+                .andExpect(jsonPath("$.data.hasMore").value(false));
+
+        mvc.perform(get("/v1/admin/workspaces/{id}/request-logs", workspaceId)
+                        .param("from", "not-a-timestamp")
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("validation_failed"));
     }
 
     private String createUser(String email) throws Exception {

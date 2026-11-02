@@ -1,6 +1,8 @@
 package app.maltese.hyperllm.console;
 
+import app.maltese.hyperllm.common.clickhouse.ClickHouseRequestLogStore;
 import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
+import app.maltese.hyperllm.common.event.RequestLogEvent;
 import app.maltese.hyperllm.common.redis.RedisKeys;
 import app.maltese.hyperllm.console.web.RequestIdFilter;
 import app.maltese.hyperllm.console.security.UserPrincipal;
@@ -38,11 +40,15 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,6 +69,15 @@ class ConsoleApiTest {
     @Container
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis").withExposedPorts(6379);
 
+    @Container
+    static final GenericContainer<?> CLICKHOUSE = new GenericContainer<>("clickhouse/clickhouse-server:25.8")
+            .withEnv("CLICKHOUSE_DB", "hyperllm")
+            .withEnv("CLICKHOUSE_USER", "hyperllm")
+            .withEnv("CLICKHOUSE_PASSWORD", "hyperllm")
+            .withEnv("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1")
+            .withExposedPorts(8123)
+            .waitingFor(Wait.forHttp("/ping").forStatusCode(200));
+
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
@@ -70,6 +85,8 @@ class ConsoleApiTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        registry.add("hyperllm.clickhouse.url",
+                () -> "http://" + CLICKHOUSE.getHost() + ":" + CLICKHOUSE.getMappedPort(8123));
     }
 
     @Autowired
@@ -88,6 +105,8 @@ class ConsoleApiTest {
     private AuditLogRepository auditLogs;
     @Autowired
     private StringRedisTemplate redis;
+    @Autowired
+    private ClickHouseRequestLogStore requestLogs;
 
     private MockMvc mvc;
     private UserAccount owner;
@@ -239,5 +258,35 @@ class ConsoleApiTest {
         assertThat(logs)
                 .extracting(AuditLog::objectType)
                 .contains("workspace");
+    }
+
+    @Test
+    void queriesWorkspaceRequestLogsAndEnforcesMembership() throws Exception {
+        requestLogs.ensureSchema();
+        UUID reqId = UUID.randomUUID();
+        requestLogs.insertBatch(List.of(new RequestLogEvent(
+                reqId,
+                Instant.parse("2026-04-05T10:00:00.000Z"),
+                workspace.id(), project.id(), null, null,
+                "openai_chat", "openai_chat", "gpt-5",
+                null, "gpt-5", false, 200, RequestLogEvent.OUTCOME_SUCCESS, null,
+                80, 180, 200, 50, 0, 0, "upstream", new BigDecimal("0.00090000"), "USD")));
+
+        mvc.perform(get("/v1/console/workspaces/{id}/request-logs", workspace.id())
+                        .param("from", "2026-04-01T00:00:00Z")
+                        .param("to", "2026-04-30T23:59:59Z")
+                        .param("project_id", project.id().toString())
+                        .header(UserPrincipal.HEADER, owner.id()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].requestId").value(reqId.toString()))
+                .andExpect(jsonPath("$.data.items[0].durationMs").value(180))
+                .andExpect(jsonPath("$.data.items[0].amount").value("0.00090000"));
+
+        UserAccount outsider = users.insert(new NewUserAccount(
+                "outsider-log-" + UUID.randomUUID() + "@example.com", "Outsider"));
+        mvc.perform(get("/v1/console/workspaces/{id}/request-logs", workspace.id())
+                        .header(UserPrincipal.HEADER, outsider.id()))
+                .andExpect(status().isForbidden());
     }
 }
