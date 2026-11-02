@@ -80,7 +80,7 @@ public class BillingService {
                 });
     }
 
-    public Mono<Void> settle(
+    public Mono<BillingSettlementEvent> settle(
             ApiKeyPrincipal principal,
             UUID requestId,
             PriceVersion price,
@@ -117,9 +117,10 @@ public class BillingService {
         return Mono.defer(() -> {
             publisher.publish(event);
             return holds.settle(
-                    principal.workspaceId(),
-                    requestId,
-                    MoneyUnits.toUnits(amount.amount()));
+                            principal.workspaceId(),
+                            requestId,
+                            MoneyUnits.toUnits(amount.amount()))
+                    .thenReturn(event);
         });
     }
 

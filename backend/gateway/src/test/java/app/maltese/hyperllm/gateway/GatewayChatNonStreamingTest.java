@@ -2,6 +2,7 @@ package app.maltese.hyperllm.gateway;
 
 import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
 import app.maltese.hyperllm.common.event.BillingSettlementEvent;
+import app.maltese.hyperllm.common.event.RequestLogEvent;
 import app.maltese.hyperllm.common.redis.RedisKeys;
 import app.maltese.hyperllm.domain.apikey.ApiKeyRepository;
 import app.maltese.hyperllm.domain.apikey.NewApiKey;
@@ -12,6 +13,7 @@ import app.maltese.hyperllm.domain.billing.PriceScope;
 import app.maltese.hyperllm.domain.billing.PriceVersion;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
 import app.maltese.hyperllm.gateway.billing.BillingEventPublisher;
+import app.maltese.hyperllm.gateway.logging.RequestLogPublisher;
 import app.maltese.hyperllm.domain.catalog.CatalogStatus;
 import app.maltese.hyperllm.domain.catalog.DownstreamModel;
 import app.maltese.hyperllm.domain.catalog.ModelGroup;
@@ -169,6 +171,8 @@ class GatewayChatNonStreamingTest {
     private ReactiveStringRedisTemplate redis;
     @Autowired
     private CapturingBillingEventPublisher billingEvents;
+    @Autowired
+    private CapturingRequestLogPublisher requestLogs;
     @LocalServerPort
     private int port;
 
@@ -179,6 +183,7 @@ class GatewayChatNonStreamingTest {
     @BeforeEach
     void setUp() {
         billingEvents.clear();
+        requestLogs.clear();
         client = WebTestClient.bindToServer()
                 .baseUrl("http://localhost:" + port)
                 .build();
@@ -249,6 +254,15 @@ class GatewayChatNonStreamingTest {
                     assertThat(entry.usageSource()).isEqualTo(UsageSource.UPSTREAM.wireValue());
                     assertThat(entry.inputTokens()).isEqualTo(10);
                 });
+        assertThat(requestLogs.eventsFor(wallet.workspaceId()))
+                .anySatisfy(entry -> {
+                    assertThat(entry.model()).isEqualTo("test-model");
+                    assertThat(entry.stream()).isFalse();
+                    assertThat(entry.outcome()).isEqualTo(RequestLogEvent.OUTCOME_SUCCESS);
+                    assertThat(entry.statusCode()).isEqualTo(200);
+                    assertThat(entry.inputTokens()).isEqualTo(10);
+                    assertThat(entry.outputTokens()).isEqualTo(2);
+                });
     }
 
     @Test
@@ -270,6 +284,15 @@ class GatewayChatNonStreamingTest {
                 .anySatisfy(entry -> {
                     assertThat(entry.usageSource()).isEqualTo(UsageSource.ESTIMATED.wireValue());
                     assertThat(entry.outputTokens()).isEqualTo(1000);
+                });
+        assertThat(requestLogs.eventsFor(wallet.workspaceId()))
+                .anySatisfy(entry -> {
+                    assertThat(entry.model()).isEqualTo("test-model");
+                    assertThat(entry.stream()).isTrue();
+                    assertThat(entry.outcome()).isEqualTo(RequestLogEvent.OUTCOME_SUCCESS);
+                    assertThat(entry.outputTokens()).isEqualTo(1000);
+                    assertThat(entry.ttftMs()).isGreaterThanOrEqualTo(0);
+                    assertThat(entry.durationMs()).isGreaterThanOrEqualTo(entry.ttftMs());
                 });
     }
 
@@ -394,6 +417,33 @@ class GatewayChatNonStreamingTest {
         @Primary
         CapturingBillingEventPublisher capturingBillingEventPublisher() {
             return new CapturingBillingEventPublisher();
+        }
+
+        @Bean
+        @Primary
+        CapturingRequestLogPublisher capturingRequestLogPublisher() {
+            return new CapturingRequestLogPublisher();
+        }
+    }
+
+    static class CapturingRequestLogPublisher implements RequestLogPublisher {
+
+        private final java.util.concurrent.CopyOnWriteArrayList<RequestLogEvent> events =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override
+        public void publish(RequestLogEvent event) {
+            events.add(event);
+        }
+
+        List<RequestLogEvent> eventsFor(UUID workspaceId) {
+            return events.stream()
+                    .filter(event -> event.workspaceId().equals(workspaceId))
+                    .toList();
+        }
+
+        void clear() {
+            events.clear();
         }
     }
 

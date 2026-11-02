@@ -14,6 +14,9 @@ spring:
       group-id: hyperllm.worker.hyperllm.billing.v1
       auto-offset-reset: earliest
       enable-auto-commit: false
+      max-poll-records: 2000
+      fetch-min-size: 65536
+      fetch-max-wait: 500ms
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
@@ -29,3 +32,10 @@ hyperllm:
     env: ${HYPERLLM_REDIS_ENV:local}
   worker:
     billing-group: hyperllm.worker.hyperllm.billing.v1
+    request-log-group: hyperllm.worker.hyperllm.usage.v1
+  clickhouse:
+    url: ${HYPERLLM_CLICKHOUSE_URL:http://localhost:8123}
+    database: ${HYPERLLM_CLICKHOUSE_DB:hyperllm}
+    username: ${HYPERLLM_CLICKHOUSE_USER:hyperllm}
+    password: ${HYPERLLM_CLICKHOUSE_PASSWORD:hyperllm}
+    ensure-schema: ${HYPERLLM_CLICKHOUSE_ENSURE_SCHEMA:true}
