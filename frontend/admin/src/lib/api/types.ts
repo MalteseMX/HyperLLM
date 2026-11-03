@@ -163,6 +163,44 @@ export interface Wallet {
   updatedAt: string
 }
 
+export interface RequestLogUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+}
+
+export interface RequestLogItem {
+  requestId: string
+  occurredAt: string
+  workspaceId: string
+  projectId: string | null
+  apiKeyId: string | null
+  walletId: string | null
+  inboundProtocol: string
+  upstreamProtocol: string | null
+  model: string
+  providerId: string | null
+  providerModel: string | null
+  stream: boolean
+  statusCode: number
+  outcome: 'success' | 'error' | 'canceled' | string
+  errorType: string | null
+  ttftMs: number
+  durationMs: number
+  usage: RequestLogUsage
+  usageSource: string | null
+  amount: string
+  currency: string | null
+}
+
+export interface RequestLogPage {
+  items: RequestLogItem[]
+  limit: number
+  offset: number
+  hasMore: boolean
+}
+
 export interface AuditLog {
   id: string
   workspaceId: string | null

@@ -108,4 +108,4 @@ pnpm test
 
 浏览器回归测试使用 Playwright，通过拦截 API 覆盖正常入口和失败恢复路径。首次执行前运行 `pnpm exec playwright install chromium`。
 
-手工联调需要 PostgreSQL、Redis、Kafka、worker 和 admin 后端。请求结算由 gateway 直写 Kafka、worker 批量聚合扣减 PostgreSQL 钱包余额；管理后台调账同步生效。
+手工联调需要 PostgreSQL、Redis、Kafka、ClickHouse、worker 和 admin 后端。请求结算由 gateway 直写 Kafka、worker 批量聚合扣减 PostgreSQL 钱包余额；请求日志由 gateway 异步写 Kafka（`hyperllm.usage.v1`）、worker 批量写 ClickHouse，并在工作区详情的「请求日志」标签页按任意时间范围筛选查看；管理后台调账同步生效。

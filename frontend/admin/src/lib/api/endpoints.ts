@@ -12,6 +12,7 @@ import type {
   Provider,
   ProviderModel,
   RecoveryCodes,
+  RequestLogPage,
   Route,
   TokenResponse,
   TotpSetup,
@@ -499,6 +500,23 @@ export function adjustWallet(
   return request<Wallet>(
     `${ADMIN}/workspaces/${workspaceId}/wallet/adjustments`,
     { method: 'POST', body },
+  )
+}
+
+export function listRequestLogs(
+  workspaceId: string,
+  params: {
+    from?: string
+    to?: string
+    model?: string
+    outcome?: string
+    project_id?: string
+    limit?: number
+    offset?: number
+  },
+): Promise<RequestLogPage> {
+  return request<RequestLogPage>(
+    withQuery(`${ADMIN}/workspaces/${workspaceId}/request-logs`, params),
   )
 }
 

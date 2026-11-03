@@ -33,6 +33,7 @@ import { applyServerErrors } from '@/lib/form-errors'
 import { WORKSPACE_STATUSES } from '@/lib/labels'
 import { MembersTab } from '@/features/workspaces/members-tab'
 import { ProjectsTab } from '@/features/workspaces/projects-tab'
+import { RequestLogsTab } from '@/features/workspaces/request-logs-tab'
 import { WalletTab } from '@/features/workspaces/wallet-tab'
 
 const workspaceSchema = z.object({
@@ -46,7 +47,7 @@ const workspaceSchema = z.object({
 
 type WorkspaceValues = z.infer<typeof workspaceSchema>
 
-const TABS = ['members', 'projects', 'wallet'] as const
+const TABS = ['members', 'projects', 'wallet', 'request-logs'] as const
 type TabValue = (typeof TABS)[number]
 
 export function WorkspaceDetailPage() {
@@ -151,6 +152,7 @@ export function WorkspaceDetailPage() {
             <TabsTrigger value="members">成员</TabsTrigger>
             <TabsTrigger value="projects">项目</TabsTrigger>
             <TabsTrigger value="wallet">钱包</TabsTrigger>
+            <TabsTrigger value="request-logs">请求日志</TabsTrigger>
           </TabsList>
           <Button className="ml-auto" variant="outline" size="sm" onClick={openEdit}>
             <PencilIcon />
@@ -165,6 +167,9 @@ export function WorkspaceDetailPage() {
         </TabsContent>
         <TabsContent value="wallet" className="mt-4">
           <WalletTab workspaceId={workspaceId} workspaceName={workspace.name} />
+        </TabsContent>
+        <TabsContent value="request-logs" className="mt-4">
+          <RequestLogsTab workspaceId={workspaceId} />
         </TabsContent>
       </Tabs>
 

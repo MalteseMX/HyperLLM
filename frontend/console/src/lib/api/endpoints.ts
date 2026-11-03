@@ -89,6 +89,30 @@ export function getWallet(workspaceId: string): Promise<import('./types').Wallet
   return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/wallet`)
 }
 
+export function listRequestLogs(
+  workspaceId: string,
+  filters: {
+    from?: string
+    to?: string
+    model?: string
+    outcome?: string
+    projectId?: string
+    limit?: number
+    offset?: number
+  },
+): Promise<import('./types').RequestLogPage> {
+  const params = new URLSearchParams()
+  if (filters.from) params.set('from', filters.from)
+  if (filters.to) params.set('to', filters.to)
+  if (filters.model) params.set('model', filters.model)
+  if (filters.outcome) params.set('outcome', filters.outcome)
+  if (filters.projectId) params.set('project_id', filters.projectId)
+  if (filters.limit !== undefined) params.set('limit', String(filters.limit))
+  if (filters.offset !== undefined) params.set('offset', String(filters.offset))
+  const qs = params.toString()
+  return request(`/v1/console/workspaces/${encodeURIComponent(workspaceId)}/request-logs${qs ? `?${qs}` : ''}`)
+}
+
 export function listModels(): Promise<import('./types').CatalogModel[]> {
   return request('/v1/console/models')
 }

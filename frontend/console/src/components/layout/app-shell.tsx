@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { BoxesIcon, Building2Icon, FolderIcon, KeyRoundIcon, LayoutDashboardIcon, UsersIcon, UserRoundIcon, WalletIcon } from 'lucide-react'
+import { BoxesIcon, Building2Icon, FolderIcon, KeyRoundIcon, LayoutDashboardIcon, ScrollTextIcon, UsersIcon, UserRoundIcon, WalletIcon } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -34,13 +34,14 @@ export function AppShell() {
       { label: 'API 密钥', to: `/workspaces/${workspaceId}/api-keys`, icon: KeyRoundIcon, active: location.pathname.startsWith(`/workspaces/${workspaceId}/api-keys`) },
       { label: '成员', to: `/workspaces/${workspaceId}/members`, icon: UsersIcon, active: location.pathname.startsWith(`/workspaces/${workspaceId}/members`) },
       { label: '钱包', to: `/workspaces/${workspaceId}/wallet`, icon: WalletIcon, active: location.pathname.startsWith(`/workspaces/${workspaceId}/wallet`) },
+      { label: '请求日志', to: `/workspaces/${workspaceId}/request-logs`, icon: ScrollTextIcon, active: location.pathname.startsWith(`/workspaces/${workspaceId}/request-logs`) },
     ] : []),
     { label: '模型', to: '/models', icon: BoxesIcon, active: location.pathname.startsWith('/models') },
   ]
 
   function switchWorkspace(id: string) {
     localStorage.setItem('console-workspace-id', id)
-    const section = location.pathname.match(/^\/workspaces\/[^/]+\/(members|projects|wallet|api-keys)/)?.[1]
+    const section = location.pathname.match(/^\/workspaces\/[^/]+\/(members|projects|wallet|api-keys|request-logs)/)?.[1]
     navigate(`/workspaces/${id}${section ? `/${section}` : ''}`)
   }
 
