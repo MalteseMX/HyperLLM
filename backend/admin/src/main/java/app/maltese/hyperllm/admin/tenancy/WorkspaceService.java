@@ -63,8 +63,10 @@ public class WorkspaceService {
             AdminPrincipal actor,
             WorkspaceDtos.CreateWorkspaceRequest request
     ) {
-        Workspace workspace = workspaces.insert(
-                new NewWorkspace(request.name(), request.slug()));
+        Workspace workspace = workspaces.insert(new NewWorkspace(
+                request.name(),
+                request.slug(),
+                Boolean.TRUE.equals(request.zdrEnabled())));
         audit.record(
                 actor,
                 workspace.id(),
@@ -105,6 +107,7 @@ public class WorkspaceService {
                         ? current.status()
                         : WireEnums.fromWire(
                                 WorkspaceStatus.class, request.status()),
+                request.zdrEnabled() == null ? current.zdrEnabled() : request.zdrEnabled(),
                 current.createdAt(),
                 current.updatedAt());
         Workspace saved = workspaces.update(updated);
@@ -207,6 +210,7 @@ public class WorkspaceService {
                 workspace.name(),
                 workspace.slug(),
                 workspace.status().wireValue(),
+                workspace.zdrEnabled(),
                 workspace.createdAt(),
                 workspace.updatedAt());
     }
@@ -224,7 +228,8 @@ public class WorkspaceService {
                 "id", workspace.id().toString(),
                 "name", workspace.name(),
                 "slug", workspace.slug(),
-                "status", workspace.status().wireValue()));
+                "status", workspace.status().wireValue(),
+                "zdrEnabled", workspace.zdrEnabled()));
     }
 
     private static JsonObject json(WorkspaceMember member) {

@@ -105,6 +105,20 @@ public class WorkspaceRecord extends UpdatableRecordImpl<WorkspaceRecord> {
         return (OffsetDateTime) get(5);
     }
 
+    /**
+     * Setter for <code>public.workspace.zdr_enabled</code>.
+     */
+    public void setZdrEnabled(Boolean value) {
+        set(6, value);
+    }
+
+    /**
+     * Getter for <code>public.workspace.zdr_enabled</code>.
+     */
+    public Boolean getZdrEnabled() {
+        return (Boolean) get(6);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -128,7 +142,7 @@ public class WorkspaceRecord extends UpdatableRecordImpl<WorkspaceRecord> {
     /**
      * Create a detached, initialised WorkspaceRecord
      */
-    public WorkspaceRecord(UUID id, String name, String slug, String status, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public WorkspaceRecord(UUID id, String name, String slug, String status, OffsetDateTime createdAt, OffsetDateTime updatedAt, Boolean zdrEnabled) {
         super(Workspace.WORKSPACE);
 
         setId(id);
@@ -137,6 +151,7 @@ public class WorkspaceRecord extends UpdatableRecordImpl<WorkspaceRecord> {
         setStatus(status);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setZdrEnabled(zdrEnabled);
         resetTouchedOnNotNull();
     }
 }

@@ -113,6 +113,24 @@ class SchemaRoundTripTest {
         assertThat(user.email()).isEqualTo("user@example.com");
 
         Workspace workspace = workspaces.insert(new NewWorkspace("Acme", "acme"));
+        assertThat(workspace.zdrEnabled()).isFalse();
+        Workspace updatedWorkspace = workspaces.update(new Workspace(
+                workspace.id(),
+                workspace.name(),
+                workspace.slug(),
+                workspace.status(),
+                true,
+                workspace.createdAt(),
+                workspace.updatedAt()));
+        assertThat(updatedWorkspace.zdrEnabled()).isTrue();
+        workspace = workspaces.update(new Workspace(
+                updatedWorkspace.id(),
+                updatedWorkspace.name(),
+                updatedWorkspace.slug(),
+                updatedWorkspace.status(),
+                false,
+                updatedWorkspace.createdAt(),
+                updatedWorkspace.updatedAt()));
         WorkspaceMember member = workspaces.addMember(
                 new NewWorkspaceMember(workspace.id(), user.id(), WorkspaceRole.OWNER));
         assertThat(workspaces.listForUser(user.id())).containsExactly(workspace);

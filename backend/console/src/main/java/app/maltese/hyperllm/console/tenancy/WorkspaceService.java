@@ -82,6 +82,7 @@ public class WorkspaceService {
                 request.name() == null ? current.name() : request.name(),
                 request.slug() == null ? current.slug() : request.slug(),
                 current.status(),
+                current.zdrEnabled(),
                 current.createdAt(),
                 current.updatedAt());
         Workspace saved = workspaces.update(updated);
@@ -234,6 +235,7 @@ public class WorkspaceService {
                 workspace.name(),
                 workspace.slug(),
                 workspace.status().wireValue(),
+                workspace.zdrEnabled(),
                 workspace.createdAt(),
                 workspace.updatedAt());
     }
@@ -255,7 +257,8 @@ public class WorkspaceService {
                 "id", workspace.id().toString(),
                 "name", workspace.name(),
                 "slug", workspace.slug(),
-                "status", workspace.status().wireValue()));
+                "status", workspace.status().wireValue(),
+                "zdrEnabled", workspace.zdrEnabled()));
     }
 
     private static JsonObject json(WorkspaceMember member) {

@@ -8,6 +8,8 @@ import app.maltese.hyperllm.domain.apikey.ApiKeyStatus;
 import app.maltese.hyperllm.domain.billing.Wallet;
 import app.maltese.hyperllm.domain.billing.WalletRepository;
 import app.maltese.hyperllm.domain.shared.CurrencyCode;
+import app.maltese.hyperllm.domain.tenancy.Workspace;
+import app.maltese.hyperllm.domain.tenancy.WorkspaceRepository;
 import app.maltese.hyperllm.gateway.config.GatewayRuntimeProperties;
 import app.maltese.hyperllm.gateway.error.GatewayException;
 import app.maltese.hyperllm.protocol.ir.IrErrorType;
@@ -27,6 +29,7 @@ public class ApiKeyAuthenticator {
     private final ReactiveStringRedisTemplate redis;
     private final ApiKeyRepository apiKeys;
     private final WalletRepository wallets;
+    private final WorkspaceRepository workspaces;
     private final ObjectMapper objectMapper;
     private final RedisKeys keys;
     private final Duration cacheTtl;
@@ -35,12 +38,14 @@ public class ApiKeyAuthenticator {
             ReactiveStringRedisTemplate redis,
             ApiKeyRepository apiKeys,
             WalletRepository wallets,
+            WorkspaceRepository workspaces,
             ObjectMapper objectMapper,
             GatewayRuntimeProperties runtime
     ) {
         this.redis = redis;
         this.apiKeys = apiKeys;
         this.wallets = wallets;
+        this.workspaces = workspaces;
         this.objectMapper = objectMapper;
         this.keys = RedisKeys.of(runtime.getRedisEnv());
         this.cacheTtl = runtime.getAuthCacheTtl();
@@ -73,6 +78,9 @@ public class ApiKeyAuthenticator {
                     Wallet wallet = wallets.findByWorkspaceId(apiKey.workspaceId())
                             .orElseThrow(() -> GatewayException.unauthenticated(
                                     "workspace wallet not found"));
+                    Workspace workspace = workspaces.findById(apiKey.workspaceId())
+                            .orElseThrow(() -> GatewayException.unauthenticated(
+                                    "workspace not found"));
                     return new CachedApiKey(
                             apiKey.id(),
                             apiKey.workspaceId(),
@@ -80,7 +88,8 @@ public class ApiKeyAuthenticator {
                             wallet.id(),
                             wallet.currency().code(),
                             apiKey.status().wireValue(),
-                            apiKey.expiresAt());
+                            apiKey.expiresAt(),
+                            workspace.zdrEnabled());
                 })
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(entry -> redis.opsForValue()
@@ -108,7 +117,8 @@ public class ApiKeyAuthenticator {
                 entry.workspaceId(),
                 entry.projectId(),
                 entry.walletId(),
-                CurrencyCode.of(entry.currency())));
+                CurrencyCode.of(entry.currency()),
+                entry.zdrEnabled()));
     }
 
     private String write(CachedApiKey entry) {

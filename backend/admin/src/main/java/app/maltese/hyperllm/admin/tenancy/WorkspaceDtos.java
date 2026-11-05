@@ -17,6 +17,7 @@ public final class WorkspaceDtos {
             String name,
             String slug,
             String status,
+            boolean zdrEnabled,
             Instant createdAt,
             Instant updatedAt
     ) {
@@ -25,14 +26,16 @@ public final class WorkspaceDtos {
     public record CreateWorkspaceRequest(
             @NotBlank @Size(max = 120) String name,
             @NotBlank @Pattern(regexp = "[a-z0-9-]{1,64}") String slug,
-            UUID ownerUserId
+            UUID ownerUserId,
+            Boolean zdrEnabled
     ) {
     }
 
     public record UpdateWorkspaceRequest(
             @Size(max = 120) String name,
             @Pattern(regexp = "[a-z0-9-]{1,64}") String slug,
-            @Pattern(regexp = "active|suspended|closed") String status
+            @Pattern(regexp = "active|suspended|closed") String status,
+            Boolean zdrEnabled
     ) {
     }
 

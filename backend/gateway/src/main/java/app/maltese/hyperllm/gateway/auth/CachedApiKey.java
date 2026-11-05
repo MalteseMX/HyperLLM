@@ -10,6 +10,7 @@ public record CachedApiKey(
         UUID walletId,
         String currency,
         String status,
-        Instant expiresAt
+        Instant expiresAt,
+        boolean zdrEnabled
 ) {
 }

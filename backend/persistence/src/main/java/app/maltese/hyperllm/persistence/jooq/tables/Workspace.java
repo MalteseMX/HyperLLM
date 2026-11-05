@@ -94,6 +94,11 @@ public class Workspace extends TableImpl<WorkspaceRecord> {
      */
     public final TableField<WorkspaceRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.workspace.zdr_enabled</code>.
+     */
+    public final TableField<WorkspaceRecord, Boolean> ZDR_ENABLED = createField(DSL.name("zdr_enabled"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
+
     private Workspace(Name alias, Table<WorkspaceRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

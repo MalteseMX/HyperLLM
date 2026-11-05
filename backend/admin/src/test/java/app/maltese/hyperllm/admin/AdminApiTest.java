@@ -288,6 +288,30 @@ class AdminApiTest {
                 .andExpect(jsonPath("$.code").value("validation_failed"));
     }
 
+    @Test
+    void togglesWorkspaceZdrFlag() throws Exception {
+        String userId = createUser("zdr-" + UUID.randomUUID() + "@example.com");
+        MvcResult created = mvc.perform(post("/v1/admin/workspaces")
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"ZDR Org","slug":"zdr-%s","ownerUserId":"%s","zdrEnabled":true}
+                                """.formatted(UUID.randomUUID().toString().substring(0, 8), userId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.zdrEnabled").value(true))
+                .andReturn();
+        String workspaceId = JsonPath.read(created.getResponse().getContentAsString(), "$.data.id");
+
+        mvc.perform(patch("/v1/admin/workspaces/{id}", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"zdrEnabled":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.zdrEnabled").value(false));
+    }
+
     private String createUser(String email) throws Exception {
         MvcResult result = mvc.perform(post("/v1/admin/users")
                         .header(AdminPrincipal.HEADER, adminId)

@@ -16,6 +16,7 @@ public final class WorkspaceDtos {
             String name,
             String slug,
             String status,
+            boolean zdrEnabled,
             Instant createdAt,
             Instant updatedAt
     ) {

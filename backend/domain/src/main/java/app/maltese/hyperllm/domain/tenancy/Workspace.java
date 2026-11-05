@@ -10,6 +10,7 @@ public record Workspace(
         String name,
         String slug,
         WorkspaceStatus status,
+        boolean zdrEnabled,
         Instant createdAt,
         Instant updatedAt
 ) {

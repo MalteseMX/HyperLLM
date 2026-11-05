@@ -35,6 +35,7 @@ public class JooqWorkspaceRepository implements WorkspaceRepository {
         WorkspaceRecord record = dsl.insertInto(WORKSPACE)
                 .set(WORKSPACE.NAME, workspace.name())
                 .set(WORKSPACE.SLUG, workspace.slug())
+                .set(WORKSPACE.ZDR_ENABLED, workspace.zdrEnabled())
                 .returning()
                 .fetchOne();
         if (record == null) {
@@ -84,6 +85,7 @@ public class JooqWorkspaceRepository implements WorkspaceRepository {
                 .set(WORKSPACE.NAME, workspace.name())
                 .set(WORKSPACE.SLUG, workspace.slug())
                 .set(WORKSPACE.STATUS, JooqSupport.wire(workspace.status()))
+                .set(WORKSPACE.ZDR_ENABLED, workspace.zdrEnabled())
                 .set(WORKSPACE.UPDATED_AT, DSL.currentOffsetDateTime())
                 .where(WORKSPACE.ID.eq(workspace.id()))
                 .returning()
@@ -153,6 +155,7 @@ public class JooqWorkspaceRepository implements WorkspaceRepository {
                 record.getName(),
                 record.getSlug(),
                 JooqSupport.wire(WorkspaceStatus.class, record.getStatus()),
+                Boolean.TRUE.equals(record.getZdrEnabled()),
                 JooqSupport.toInstant(record.getCreatedAt()),
                 JooqSupport.toInstant(record.getUpdatedAt()));
     }

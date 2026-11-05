@@ -9,6 +9,7 @@ public record ApiKeyPrincipal(
         UUID workspaceId,
         UUID projectId,
         UUID walletId,
-        CurrencyCode currency
+        CurrencyCode currency,
+        boolean zdrEnabled
 ) {
 }
