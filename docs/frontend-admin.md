@@ -108,4 +108,4 @@ pnpm test
 
 浏览器回归测试使用 Playwright，通过拦截 API 覆盖正常入口和失败恢复路径。首次执行前运行 `pnpm exec playwright install chromium`。
 
-手工联调需要 PostgreSQL、Redis、Kafka、ClickHouse、worker 和 admin 后端。请求结算由 gateway 直写 Kafka、worker 批量聚合扣减 PostgreSQL 钱包余额；请求日志由 gateway 异步写 Kafka（`hyperllm.usage.v1`）、worker 批量写 ClickHouse，并在工作区详情的「请求日志」标签页按任意时间范围筛选查看；管理后台调账同步生效。
+手工联调需要 PostgreSQL、Redis、Kafka、ClickHouse、RustFS、worker 和 admin 后端。请求结算由 gateway 直写 Kafka、worker 批量聚合扣减 PostgreSQL 钱包余额；请求日志由 gateway 异步写 Kafka（`hyperllm.usage.v1`）、worker 批量写 ClickHouse，并在工作区详情的「请求日志」标签页按任意时间范围筛选查看；请求与重构后的响应原文按工作区 `zdrEnabled` 策略经 gateway 本地落盘打包（默认 100 MB 或 30 秒）写入 RustFS（标准请求 90 天、ZDR 请求 7 天、风控命中 ZDR 预留 30 天），管理员可在「请求日志」抽屉中按 Byte-Range 单条查阅并强制写入 `view_payload` 审计日志；管理后台调账同步生效。

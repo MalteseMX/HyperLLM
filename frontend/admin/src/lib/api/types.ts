@@ -59,6 +59,7 @@ export interface Workspace {
   name: string
   slug: string
   status: string
+  zdrEnabled: boolean
   createdAt: string
   updatedAt: string
 }
@@ -192,6 +193,10 @@ export interface RequestLogItem {
   usageSource: string | null
   amount: string
   currency: string | null
+  zdr: boolean
+  riskFlagged: boolean
+  retentionTier: 'standard' | 'zdr' | 'zdr_flagged' | string
+  hasArchive: boolean
 }
 
 export interface RequestLogPage {
@@ -199,6 +204,41 @@ export interface RequestLogPage {
   limit: number
   offset: number
   hasMore: boolean
+}
+
+export interface RequestPayloadToolCall {
+  id: string
+  name: string
+  arguments: string
+}
+
+export interface ArchivedResponseBody {
+  text: string | null
+  thinking: string | null
+  toolCalls: RequestPayloadToolCall[]
+  finishReason: string | null
+  error: string | null
+  rawBody: string | null
+}
+
+export interface RequestPayload {
+  requestId: string
+  occurredAt: string
+  workspaceId: string
+  projectId: string | null
+  apiKeyId: string | null
+  model: string
+  inboundProtocol: string
+  upstreamProtocol: string | null
+  stream: boolean
+  zdr: boolean
+  riskFlagged: boolean
+  retentionTier: string
+  statusCode: number
+  outcome: string
+  errorType: string | null
+  requestBody: string | null
+  response: ArchivedResponseBody | null
 }
 
 export interface AuditLog {

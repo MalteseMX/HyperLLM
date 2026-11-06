@@ -13,6 +13,7 @@ import type {
   ProviderModel,
   RecoveryCodes,
   RequestLogPage,
+  RequestPayload,
   Route,
   TokenResponse,
   TotpSetup,
@@ -137,12 +138,14 @@ export interface CreateWorkspaceBody {
   name: string
   slug: string
   ownerUserId?: string
+  zdrEnabled?: boolean
 }
 
 export interface UpdateWorkspaceBody {
   name?: string
   slug?: string
   status?: string
+  zdrEnabled?: boolean
 }
 
 export function listWorkspaces(page?: PageParams, signal?: AbortSignal): Promise<PageResult<Workspace>> {
@@ -517,6 +520,15 @@ export function listRequestLogs(
 ): Promise<RequestLogPage> {
   return request<RequestLogPage>(
     withQuery(`${ADMIN}/workspaces/${workspaceId}/request-logs`, params),
+  )
+}
+
+export function getRequestLogPayload(
+  workspaceId: string,
+  requestId: string,
+): Promise<RequestPayload> {
+  return request<RequestPayload>(
+    `${ADMIN}/workspaces/${workspaceId}/request-logs/${requestId}/payload`,
   )
 }
 

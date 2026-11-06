@@ -51,6 +51,7 @@ export interface Workspace {
   name: string
   slug: string
   status: string
+  zdrEnabled: boolean
   createdAt: string
   updatedAt: string
 }
@@ -122,6 +123,8 @@ export interface RequestLogItem {
   usageSource: string | null
   amount: string
   currency: string | null
+  zdr: boolean
+  retentionTier: 'standard' | 'zdr' | 'zdr_flagged' | string
 }
 
 export interface RequestLogPage {

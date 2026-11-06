@@ -27,6 +27,12 @@ function outcomeText(outcome: string): string {
   return outcome
 }
 
+function retentionLabel(tier: string): string {
+  if (tier === 'zdr') return 'ZDR 7天'
+  if (tier === 'zdr_flagged') return 'ZDR 30天'
+  return '标准 90天'
+}
+
 export function RequestLogsPage() {
   const { workspace } = useWorkspace()
   const [fromInput, setFromInput] = useState('')
@@ -144,6 +150,9 @@ export function RequestLogsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{item.model}</span>
                     <Badge variant="outline">{item.stream ? '流式' : '非流式'}</Badge>
+                    <Badge variant={item.zdr ? 'secondary' : 'outline'}>
+                      {retentionLabel(item.retentionTier)}
+                    </Badge>
                     <Badge variant={item.outcome === 'error' ? 'destructive' : 'secondary'}>
                       {outcomeText(item.outcome)} {item.statusCode}
                     </Badge>

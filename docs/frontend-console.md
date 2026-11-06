@@ -16,7 +16,7 @@ Access token 保存在内存，refresh token 保存在 localStorage，页面刷�
 
 侧栏支持切换工作区，并直接进入项目、API 密钥、成员、钱包和请求日志。API 密钥页按项目选择密钥，项目详情也提供密钥管理。密钥列表和创建、撤销操作限工作区所有者或管理员。创建响应中的密钥明文仅在创建时展示，应立即保存。
 
-钱包显示 Redis 实时可用余额（冷缓存时回退 PostgreSQL），尚未配置钱包时提示联系管理员。请求日志页使用 `/v1/console/workspaces/{workspaceId}/request-logs` 查询 ClickHouse 中的逐笔请求元数据、延迟（TTFT / 总耗时）、Token 用量与费用，支持按任意时间范围、模型与结果状态筛选分页。金额以服务端返回的十进制字符串展示。模型目录和详情使用 `/v1/console/models`，展示模型名称、分组和能力。
+钱包显示 Redis 实时可用余额（冷缓存时回退 PostgreSQL），尚未配置钱包时提示联系管理员。请求日志页使用 `/v1/console/workspaces/{workspaceId}/request-logs` 查询 ClickHouse 中的逐笔请求元数据、延迟（TTFT / 总耗时）、Token 用量、留档策略标记（标准 / ZDR）与费用，支持按任意时间范围、模型与结果状态筛选分页；Console 端不提供原文下载以保障 ZDR 隔离。金额以服务端返回的十进制字符串展示。模型目录和详情使用 `/v1/console/models`，展示模型名称、分组和能力。
 
 ## 本地开发和验证
 

@@ -8,6 +8,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import {
   Table,
   TableBody,
   TableCell,
@@ -15,7 +22,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { listRequestLogs } from '@/lib/api/endpoints'
+import { getRequestLogPayload, listRequestLogs } from '@/lib/api/endpoints'
+import type { RequestLogItem } from '@/lib/api/types'
 import { formatCount, formatDateTime, formatMoney } from '@/lib/format'
 import { protocolLabel } from '@/lib/labels'
 
@@ -41,6 +49,21 @@ function outcomeVariant(outcome: string): 'default' | 'secondary' | 'destructive
   return 'outline'
 }
 
+function retentionLabel(tier: string): string {
+  if (tier === 'zdr') return 'ZDR 7天'
+  if (tier === 'zdr_flagged') return 'ZDR 风控 30天'
+  return '标准 90天'
+}
+
+function formatJsonText(raw: string | null): string {
+  if (!raw) return '（空）'
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
+  }
+}
+
 function toIsoOrUndefined(localValue: string): string | undefined {
   if (!localValue) return undefined
   const date = new Date(localValue)
@@ -53,6 +76,7 @@ export function RequestLogsTab({ workspaceId }: { workspaceId: string }) {
   const [toInput, setToInput] = useState('')
   const [modelInput, setModelInput] = useState('')
   const [outcomeInput, setOutcomeInput] = useState('all')
+  const [selectedLog, setSelectedLog] = useState<RequestLogItem | null>(null)
 
   const [applied, setApplied] = useState<{
     from?: string
@@ -70,6 +94,13 @@ export function RequestLogsTab({ workspaceId }: { workspaceId: string }) {
         limit: PAGE_SIZE,
         offset,
       }),
+  })
+
+  const payloadQuery = useQuery({
+    queryKey: ['workspace', workspaceId, 'request-log-payload', selectedLog?.requestId ?? ''],
+    queryFn: () => getRequestLogPayload(workspaceId, selectedLog!.requestId),
+    enabled: selectedLog !== null,
+    gcTime: 0,
   })
 
   function applyFilters(event: React.FormEvent) {
@@ -175,6 +206,7 @@ export function RequestLogsTab({ workspaceId }: { workspaceId: string }) {
                 <TableHead className="text-right">TTFT / 总耗时</TableHead>
                 <TableHead>Tokens</TableHead>
                 <TableHead className="text-right">费用</TableHead>
+                <TableHead className="text-right">留档</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -190,6 +222,9 @@ export function RequestLogsTab({ workspaceId }: { workspaceId: string }) {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-medium">{item.model}</span>
                       <Badge variant="outline">{item.stream ? '流式' : '非流式'}</Badge>
+                      <Badge variant={item.zdr ? 'secondary' : 'outline'}>
+                        {retentionLabel(item.retentionTier)}
+                      </Badge>
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {protocolLabel(item.inboundProtocol)}
@@ -231,6 +266,19 @@ export function RequestLogsTab({ workspaceId }: { workspaceId: string }) {
                   <TableCell className="text-right tabular-nums">
                     {formatMoney(item.amount, item.currency ?? 'USD')}
                   </TableCell>
+                  <TableCell className="text-right">
+                    {item.hasArchive ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSelectedLog(item)}
+                      >
+                        查看原文
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">无存档</span>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -260,6 +308,105 @@ export function RequestLogsTab({ workspaceId }: { workspaceId: string }) {
           </div>
         </>
       )}
+
+      <Sheet
+        open={selectedLog !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedLog(null)
+        }}
+      >
+        <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+          <SheetHeader>
+            <SheetTitle>请求与响应留档</SheetTitle>
+            <SheetDescription>
+              {selectedLog ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs">{selectedLog.requestId}</span>
+                  <Badge variant={selectedLog.zdr ? 'secondary' : 'outline'}>
+                    {retentionLabel(selectedLog.retentionTier)}
+                  </Badge>
+                  <span>查看操作已记入审计日志</span>
+                </span>
+              ) : null}
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="flex flex-col gap-4 px-6 pb-6">
+            {payloadQuery.isPending ? (
+              <TableSkeleton rows={4} />
+            ) : payloadQuery.isError ? (
+              <ErrorState
+                error={payloadQuery.error}
+                onRetry={() => void payloadQuery.refetch()}
+              />
+            ) : payloadQuery.data ? (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <h3 className="text-xs font-medium text-muted-foreground">请求报文</h3>
+                  <pre className="max-h-80 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-all">
+                    {formatJsonText(payloadQuery.data.requestBody)}
+                  </pre>
+                </div>
+
+                {payloadQuery.data.response?.thinking ? (
+                  <div className="flex flex-col gap-1.5">
+                    <h3 className="text-xs font-medium text-muted-foreground">思考过程</h3>
+                    <pre className="max-h-60 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-words">
+                      {payloadQuery.data.response.thinking}
+                    </pre>
+                  </div>
+                ) : null}
+
+                <div className="flex flex-col gap-1.5">
+                  <h3 className="text-xs font-medium text-muted-foreground">
+                    {payloadQuery.data.stream ? '响应文本（流式重构）' : '响应文本'}
+                  </h3>
+                  <pre className="max-h-80 overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-words">
+                    {payloadQuery.data.response?.text ?? '（无文本内容）'}
+                  </pre>
+                </div>
+
+                {payloadQuery.data.response && payloadQuery.data.response.toolCalls.length > 0 ? (
+                  <div className="flex flex-col gap-2">
+                    <h3 className="text-xs font-medium text-muted-foreground">工具调用</h3>
+                    {payloadQuery.data.response.toolCalls.map((call) => (
+                      <div key={call.id} className="rounded-md border p-3">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-mono font-medium">{call.name}</span>
+                          <span className="font-mono text-muted-foreground">{call.id}</span>
+                        </div>
+                        <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap break-all">
+                          {formatJsonText(call.arguments)}
+                        </pre>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {payloadQuery.data.response?.error ? (
+                  <div className="flex flex-col gap-1.5">
+                    <h3 className="text-xs font-medium text-destructive">错误信息</h3>
+                    <pre className="rounded-md border border-destructive/40 bg-destructive/5 p-3 font-mono text-xs text-destructive whitespace-pre-wrap">
+                      {payloadQuery.data.response.error}
+                    </pre>
+                  </div>
+                ) : null}
+
+                {payloadQuery.data.response?.rawBody ? (
+                  <details className="rounded-md border p-3">
+                    <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                      原始响应 JSON
+                    </summary>
+                    <pre className="mt-2 max-h-80 overflow-auto rounded bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap break-all">
+                      {formatJsonText(payloadQuery.data.response.rawBody)}
+                    </pre>
+                  </details>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </SheetContent>
+      </Sheet>
     </section>
   )
 }

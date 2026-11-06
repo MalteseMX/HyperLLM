@@ -10,6 +10,7 @@ import { ErrorState } from '@/components/common/error-state'
 import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -36,6 +37,11 @@ import { ProjectsTab } from '@/features/workspaces/projects-tab'
 import { RequestLogsTab } from '@/features/workspaces/request-logs-tab'
 import { WalletTab } from '@/features/workspaces/wallet-tab'
 
+const ZDR_OPTIONS = [
+  { value: 'false', label: '标准留档（默认保留 90 天）' },
+  { value: 'true', label: 'ZDR 零留存（默认保留 7 天，风控命中 30 天）' },
+]
+
 const workspaceSchema = z.object({
   name: z.string().trim().min(1, '请输入名称').max(120, '名称最多 120 个字符'),
   slug: z
@@ -43,6 +49,7 @@ const workspaceSchema = z.object({
     .trim()
     .regex(/^[a-z0-9-]{1,64}$/, '仅允许小写字母、数字和连字符'),
   status: z.enum(['active', 'suspended', 'closed']),
+  zdrEnabled: z.enum(['true', 'false']),
 })
 
 type WorkspaceValues = z.infer<typeof workspaceSchema>
@@ -72,11 +79,17 @@ export function WorkspaceDetailPage() {
 
   const form = useForm<WorkspaceValues>({
     resolver: zodResolver(workspaceSchema),
-    defaultValues: { name: '', slug: '', status: 'active' },
+    defaultValues: { name: '', slug: '', status: 'active', zdrEnabled: 'false' },
   })
 
   const updateMutation = useMutation({
-    mutationFn: (values: WorkspaceValues) => updateWorkspace(workspaceId, values),
+    mutationFn: (values: WorkspaceValues) =>
+      updateWorkspace(workspaceId, {
+        name: values.name,
+        slug: values.slug,
+        status: values.status,
+        zdrEnabled: values.zdrEnabled === 'true',
+      }),
     onSuccess: () => {
       setEditOpen(false)
       void queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId] })
@@ -119,6 +132,7 @@ export function WorkspaceDetailPage() {
         current.status === 'suspended' || current.status === 'closed'
           ? current.status
           : 'active',
+      zdrEnabled: current.zdrEnabled ? 'true' : 'false',
     })
     setEditOpen(true)
   }
@@ -147,6 +161,7 @@ export function WorkspaceDetailPage() {
           <h1 className="min-w-0 break-all text-xl font-semibold tracking-tight">{workspace.name}</h1>
           <div className="flex items-center gap-2">
             <StatusBadge status={workspace.status} />
+            {workspace.zdrEnabled ? <Badge variant="secondary">ZDR</Badge> : null}
           </div>
           <TabsList>
             <TabsTrigger value="members">成员</TabsTrigger>
@@ -222,6 +237,25 @@ export function WorkspaceDetailPage() {
                     />
                   )}
                 />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="edit-workspace-zdr">留档策略</FieldLabel>
+                <Controller
+                  control={form.control}
+                  name="zdrEnabled"
+                  render={({ field }) => (
+                    <SelectField
+                      id="edit-workspace-zdr"
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={ZDR_OPTIONS}
+                    />
+                  )}
+                />
+                <FieldDescription>
+                  开启 ZDR 后请求与响应仍供风控留档，默认 7 天过期。
+                </FieldDescription>
               </Field>
             </FieldGroup>
 

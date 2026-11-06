@@ -16,8 +16,10 @@ import { ErrorState } from '@/components/common/error-state'
 import { PageHeader } from '@/components/common/page-header'
 import { Pagination } from '@/components/common/pagination'
 import { ResourceSelectField } from '@/components/common/resource-select-field'
+import { SelectField } from '@/components/common/select-field'
 import { StatusBadge } from '@/components/common/status-badge'
 import { TableSkeleton } from '@/components/common/table-skeleton'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -54,6 +56,11 @@ import { applyServerErrors } from '@/lib/form-errors'
 
 const PAGE_SIZE = 25
 
+const ZDR_OPTIONS = [
+  { value: 'false', label: '标准留档（90 天）' },
+  { value: 'true', label: 'ZDR（7 天 / 风控 30 天）' },
+]
+
 const workspaceSchema = z.object({
   name: z.string().trim().min(1, '请输入名称').max(120, '名称最多 120 个字符'),
   slug: z
@@ -61,6 +68,7 @@ const workspaceSchema = z.object({
     .trim()
     .regex(/^[a-z0-9-]{1,64}$/, '仅允许小写字母、数字和连字符'),
   owner: z.string(),
+  zdrEnabled: z.enum(['true', 'false']),
 })
 
 type WorkspaceValues = z.infer<typeof workspaceSchema>
@@ -95,7 +103,7 @@ export function WorkspacesPage() {
 
   const form = useForm<WorkspaceValues>({
     resolver: zodResolver(workspaceSchema),
-    defaultValues: { name: '', slug: '', owner: 'none' },
+    defaultValues: { name: '', slug: '', owner: 'none', zdrEnabled: 'false' },
   })
 
   const createMutation = useMutation({
@@ -104,6 +112,7 @@ export function WorkspacesPage() {
         name: values.name,
         slug: values.slug,
         ownerUserId: values.owner === 'none' ? undefined : values.owner,
+        zdrEnabled: values.zdrEnabled === 'true',
       }),
     onSuccess: (workspace) => {
       setOpen(false)
@@ -177,12 +186,15 @@ export function WorkspacesPage() {
               {items.map((workspace) => (
                 <TableRow key={workspace.id}>
                   <TableCell className="font-medium">
-                    <Link
-                      to={`/workspaces/${workspace.id}`}
-                      className="hover:underline"
-                    >
-                      {workspace.name}
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/workspaces/${workspace.id}`}
+                        className="hover:underline"
+                      >
+                        {workspace.name}
+                      </Link>
+                      {workspace.zdrEnabled ? <Badge variant="secondary">ZDR</Badge> : null}
+                    </div>
                   </TableCell>
                   <TableCell className="font-mono text-xs">{workspace.slug}</TableCell>
                   <TableCell>
@@ -271,6 +283,22 @@ export function WorkspacesPage() {
                       onValueChange={field.onChange}
                       options={ownerOptions}
                       placeholder="不指定"
+                    />
+                  )}
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="workspace-zdr">留档策略</FieldLabel>
+                <Controller
+                  control={form.control}
+                  name="zdrEnabled"
+                  render={({ field }) => (
+                    <SelectField
+                      id="workspace-zdr"
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={ZDR_OPTIONS}
                     />
                   )}
                 />
