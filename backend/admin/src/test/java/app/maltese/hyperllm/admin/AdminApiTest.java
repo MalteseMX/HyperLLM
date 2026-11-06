@@ -2,6 +2,11 @@ package app.maltese.hyperllm.admin;
 
 import app.maltese.hyperllm.admin.security.AdminPrincipal;
 import app.maltese.hyperllm.admin.web.RequestIdFilter;
+import app.maltese.hyperllm.common.archive.ArchivePointer;
+import app.maltese.hyperllm.common.archive.ArchiveStore;
+import app.maltese.hyperllm.common.archive.RequestArchivePayload;
+import app.maltese.hyperllm.common.archive.RetentionTier;
+import app.maltese.hyperllm.common.archive.SegmentArchiveBundler;
 import app.maltese.hyperllm.common.clickhouse.ClickHouseRequestLogStore;
 import app.maltese.hyperllm.common.event.RequestLogEvent;
 import app.maltese.hyperllm.common.redis.RedisKeys;
@@ -13,6 +18,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -27,13 +36,21 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -44,6 +61,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(classes = AdminApplication.class)
+@Import(AdminApiTest.ArchiveFixture.class)
 @ActiveProfiles("local")
 @Testcontainers
 class AdminApiTest {
@@ -93,6 +111,10 @@ class AdminApiTest {
     private StringRedisTemplate redis;
     @Autowired
     private ClickHouseRequestLogStore requestLogs;
+    @Autowired
+    private InMemoryArchiveStore archiveStore;
+    @Autowired
+    private ObjectMapper objectMapper;
 
     private MockMvc mvc;
     private UUID adminId;
@@ -310,6 +332,140 @@ class AdminApiTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.zdrEnabled").value(false));
+    }
+
+    @Test
+    void downloadsArchivedRequestPayloadAndWritesAuditLog() throws Exception {
+        requestLogs.ensureSchema();
+        String userId = createUser("archive-" + UUID.randomUUID() + "@example.com");
+        String workspaceId = createWorkspace(userId, "archive-" + UUID.randomUUID());
+        UUID wsUuid = UUID.fromString(workspaceId);
+        UUID reqId = UUID.randomUUID();
+        UUID unarchivedId = UUID.randomUUID();
+        Instant occurredAt = Instant.parse("2026-04-02T12:00:00.000Z");
+
+        RequestArchivePayload payload = new RequestArchivePayload(
+                reqId,
+                occurredAt,
+                wsUuid,
+                null,
+                null,
+                "claude-sonnet",
+                "anthropic_messages",
+                "openai_chat",
+                true,
+                true,
+                false,
+                RetentionTier.ZDR.wireValue(),
+                200,
+                RequestLogEvent.OUTCOME_SUCCESS,
+                null,
+                "{\"model\":\"claude-sonnet\",\"messages\":[{\"role\":\"user\",\"content\":\"sensitive prompt\"}]}",
+                new RequestArchivePayload.ArchivedResponse(
+                        "reconstructed assistant reply",
+                        "chain of thought",
+                        List.of(new RequestArchivePayload.ToolCall("tc_1", "get_weather", "{\"city\":\"NYC\"}")),
+                        "stop",
+                        null,
+                        null));
+
+        Path tempSpool = Files.createTempDirectory("admin-archive-test-");
+        ArchivePointer pointer;
+        try (SegmentArchiveBundler bundler = new SegmentArchiveBundler(
+                "hyperllm-archive",
+                RetentionTier.ZDR,
+                "gw-test",
+                tempSpool,
+                1024 * 1024,
+                Duration.ofSeconds(60),
+                archiveStore,
+                objectMapper)) {
+            pointer = bundler.append(payload);
+            bundler.flushSync();
+        }
+
+        requestLogs.insertBatch(List.of(
+                new RequestLogEvent(
+                        reqId, occurredAt, wsUuid, null, null, null,
+                        "anthropic_messages", "openai_chat", "claude-sonnet",
+                        null, "gpt-5", true, 200, RequestLogEvent.OUTCOME_SUCCESS, null,
+                        25, 420, 100, 50, 0, 0, "upstream", new BigDecimal("0.00100000"), "USD",
+                        true, false, RetentionTier.ZDR.wireValue(),
+                        pointer.bucket(), pointer.key(), pointer.offset(), pointer.length()),
+                new RequestLogEvent(
+                        unarchivedId, occurredAt.minusSeconds(10), wsUuid, null, null, null,
+                        "openai_chat", "openai_chat", "gpt-5",
+                        null, "gpt-5", false, 200, RequestLogEvent.OUTCOME_SUCCESS, null,
+                        10, 100, 10, 5, 0, 0, "upstream", new BigDecimal("0.00010000"), "USD")));
+
+        mvc.perform(get("/v1/admin/workspaces/{id}/request-logs", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].requestId").value(reqId.toString()))
+                .andExpect(jsonPath("$.data.items[0].zdr").value(true))
+                .andExpect(jsonPath("$.data.items[0].retentionTier").value("zdr"))
+                .andExpect(jsonPath("$.data.items[0].hasArchive").value(true))
+                .andExpect(jsonPath("$.data.items[1].hasArchive").value(false));
+
+        mvc.perform(get("/v1/admin/workspaces/{id}/request-logs/{reqId}/payload", workspaceId, reqId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.requestId").value(reqId.toString()))
+                .andExpect(jsonPath("$.data.zdr").value(true))
+                .andExpect(jsonPath("$.data.retentionTier").value("zdr"))
+                .andExpect(jsonPath("$.data.requestBody").value(payload.requestBody()))
+                .andExpect(jsonPath("$.data.response.text").value("reconstructed assistant reply"))
+                .andExpect(jsonPath("$.data.response.thinking").value("chain of thought"))
+                .andExpect(jsonPath("$.data.response.toolCalls[0].name").value("get_weather"));
+
+        mvc.perform(get("/v1/admin/workspaces/{id}/request-logs/{reqId}/payload", workspaceId, unarchivedId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("not_found"));
+
+        mvc.perform(get("/v1/admin/audit-logs")
+                        .param("workspace_id", workspaceId)
+                        .header(AdminPrincipal.HEADER, adminId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[*].action", hasItem("view_payload")))
+                .andExpect(jsonPath("$.data.items[*].objectType", hasItem("request_log")));
+    }
+
+    @TestConfiguration
+    static class ArchiveFixture {
+
+        @Bean
+        @Primary
+        InMemoryArchiveStore inMemoryArchiveStore() {
+            return new InMemoryArchiveStore();
+        }
+    }
+
+    static class InMemoryArchiveStore implements ArchiveStore {
+
+        private final Map<String, byte[]> objects = new ConcurrentHashMap<>();
+
+        @Override
+        public void ensureBucketAndLifecycle(String bucket) {
+        }
+
+        @Override
+        public void uploadSegment(String bucket, String key, Path segmentFile) {
+            try {
+                objects.put(key, Files.readAllBytes(segmentFile));
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        }
+
+        @Override
+        public byte[] downloadRange(String bucket, String key, long offset, int length) {
+            byte[] data = objects.get(key);
+            if (data == null) {
+                throw new NoSuchElementException("missing key: " + key);
+            }
+            return Arrays.copyOfRange(data, (int) offset, (int) offset + length);
+        }
     }
 
     private String createUser(String email) throws Exception {

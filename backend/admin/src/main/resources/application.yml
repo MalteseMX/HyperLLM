@@ -40,6 +40,12 @@ hyperllm:
     database: ${HYPERLLM_CLICKHOUSE_DB:hyperllm}
     username: ${HYPERLLM_CLICKHOUSE_USER:hyperllm}
     password: ${HYPERLLM_CLICKHOUSE_PASSWORD:hyperllm}
+  archive:
+    endpoint: ${RUSTFS_ENDPOINT:http://localhost:9000}
+    bucket: ${RUSTFS_ARCHIVE_BUCKET:hyperllm-archive}
+    access-key: ${RUSTFS_ACCESS_KEY:hyperllm}
+    secret-key: ${RUSTFS_SECRET_KEY:hyperllm-secret}
+    region: ${RUSTFS_REGION:us-east-1}
   credentials:
     key: ${HYPERLLM_CREDENTIAL_KEY:}
     key-version: ${HYPERLLM_CREDENTIAL_KEY_VERSION:v1}

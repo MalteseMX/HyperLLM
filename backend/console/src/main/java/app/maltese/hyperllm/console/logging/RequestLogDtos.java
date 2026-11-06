@@ -37,7 +37,9 @@ public final class RequestLogDtos {
             UsageResponse usage,
             String usageSource,
             String amount,
-            String currency
+            String currency,
+            boolean zdr,
+            String retentionTier
     ) {
     }
 
@@ -78,6 +80,8 @@ public final class RequestLogDtos {
                         event.cacheWriteTokens()),
                 event.usageSource(),
                 event.amount().toPlainString(),
-                event.currency());
+                event.currency(),
+                event.zdr(),
+                event.retentionTier());
     }
 }

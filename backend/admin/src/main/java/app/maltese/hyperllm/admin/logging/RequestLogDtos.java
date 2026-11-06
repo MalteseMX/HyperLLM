@@ -1,5 +1,6 @@
 package app.maltese.hyperllm.admin.logging;
 
+import app.maltese.hyperllm.common.archive.RequestArchivePayload;
 import app.maltese.hyperllm.common.clickhouse.RequestLogPage;
 import app.maltese.hyperllm.common.event.RequestLogEvent;
 
@@ -41,7 +42,11 @@ public final class RequestLogDtos {
             UsageResponse usage,
             String usageSource,
             String amount,
-            String currency
+            String currency,
+            boolean zdr,
+            boolean riskFlagged,
+            String retentionTier,
+            boolean hasArchive
     ) {
     }
 
@@ -50,6 +55,44 @@ public final class RequestLogDtos {
             int limit,
             int offset,
             boolean hasMore
+    ) {
+    }
+
+    public record ToolCallResponse(
+            String id,
+            String name,
+            String arguments
+    ) {
+    }
+
+    public record ArchivedResponseBody(
+            String text,
+            String thinking,
+            List<ToolCallResponse> toolCalls,
+            String finishReason,
+            String error,
+            String rawBody
+    ) {
+    }
+
+    public record RequestPayloadResponse(
+            UUID requestId,
+            Instant occurredAt,
+            UUID workspaceId,
+            UUID projectId,
+            UUID apiKeyId,
+            String model,
+            String inboundProtocol,
+            String upstreamProtocol,
+            boolean stream,
+            boolean zdr,
+            boolean riskFlagged,
+            String retentionTier,
+            int statusCode,
+            String outcome,
+            String errorType,
+            String requestBody,
+            ArchivedResponseBody response
     ) {
     }
 
@@ -86,6 +129,44 @@ public final class RequestLogDtos {
                         event.cacheWriteTokens()),
                 event.usageSource(),
                 event.amount().toPlainString(),
-                event.currency());
+                event.currency(),
+                event.zdr(),
+                event.riskFlagged(),
+                event.retentionTier(),
+                event.archivePointer() != null);
+    }
+
+    static RequestPayloadResponse map(RequestArchivePayload payload) {
+        ArchivedResponseBody response = null;
+        if (payload.response() != null) {
+            List<ToolCallResponse> calls = payload.response().toolCalls().stream()
+                    .map(c -> new ToolCallResponse(c.id(), c.name(), c.arguments()))
+                    .toList();
+            response = new ArchivedResponseBody(
+                    payload.response().text(),
+                    payload.response().thinking(),
+                    calls,
+                    payload.response().finishReason(),
+                    payload.response().error(),
+                    payload.response().rawBody());
+        }
+        return new RequestPayloadResponse(
+                payload.requestId(),
+                payload.occurredAt(),
+                payload.workspaceId(),
+                payload.projectId(),
+                payload.apiKeyId(),
+                payload.model(),
+                payload.inboundProtocol(),
+                payload.upstreamProtocol(),
+                payload.stream(),
+                payload.zdr(),
+                payload.riskFlagged(),
+                payload.retentionTier(),
+                payload.statusCode(),
+                payload.outcome(),
+                payload.errorType(),
+                payload.requestBody(),
+                response);
     }
 }
