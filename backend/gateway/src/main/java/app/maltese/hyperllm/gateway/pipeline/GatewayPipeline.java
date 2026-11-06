@@ -1,7 +1,12 @@
 package app.maltese.hyperllm.gateway.pipeline;
 
+import app.maltese.hyperllm.common.archive.ArchivePointer;
+import app.maltese.hyperllm.common.archive.RequestArchivePayload;
+import app.maltese.hyperllm.common.archive.RetentionTier;
 import app.maltese.hyperllm.common.event.BillingSettlementEvent;
 import app.maltese.hyperllm.common.event.RequestLogEvent;
+import app.maltese.hyperllm.gateway.archive.RequestArchiver;
+import app.maltese.hyperllm.gateway.archive.StreamResponseAssembler;
 import app.maltese.hyperllm.gateway.auth.ApiKeyAuthenticator;
 import app.maltese.hyperllm.gateway.auth.ApiKeyPrincipal;
 import app.maltese.hyperllm.gateway.billing.BillingService;
@@ -64,6 +69,7 @@ public class GatewayPipeline {
     private final UpstreamClient upstream;
     private final BillingService billing;
     private final RequestLogPublisher requestLogs;
+    private final RequestArchiver archiver;
     private final GatewayRuntimeProperties runtime;
 
     public GatewayPipeline(
@@ -74,6 +80,7 @@ public class GatewayPipeline {
             UpstreamClient upstream,
             BillingService billing,
             RequestLogPublisher requestLogs,
+            RequestArchiver archiver,
             GatewayRuntimeProperties runtime
     ) {
         this.authenticator = authenticator;
@@ -83,6 +90,7 @@ public class GatewayPipeline {
         this.upstream = upstream;
         this.billing = billing;
         this.requestLogs = requestLogs;
+        this.archiver = archiver;
         this.runtime = runtime;
     }
 
@@ -115,10 +123,10 @@ public class GatewayPipeline {
                                 return billing.reserve(
                                                 principal, requestId, body, selected.price())
                                         .flatMap(hold -> request.stream()
-                                                ? stream(inbound, inboundWire, request, principal,
+                                                ? stream(inbound, inboundWire, body, request, principal,
                                                         selected, requestId, hold,
                                                         occurredAt, startedNs, logged)
-                                                : nonStreaming(inbound, inboundWire, request, principal,
+                                                : nonStreaming(inbound, inboundWire, body, request, principal,
                                                         selected, requestId, hold,
                                                         features, Set.of(), 1,
                                                         occurredAt, startedNs, selectedRef, logged));
@@ -130,9 +138,11 @@ public class GatewayPipeline {
                                     startedNs,
                                     principal,
                                     inboundWire,
+                                    body,
                                     modelRef.get(),
                                     streamRef.get(),
                                     selectedRef.get(),
+                                    null,
                                     error));
                 });
     }
@@ -140,6 +150,7 @@ public class GatewayPipeline {
     private Mono<ResponseEntity<Flux<DataBuffer>>> nonStreaming(
             ProtocolAdapter inbound,
             String inboundWire,
+            String requestBody,
             IrRequest request,
             ApiKeyPrincipal principal,
             SelectedRoute selected,
@@ -163,9 +174,11 @@ public class GatewayPipeline {
                     IrResponse response = upstreamAdapter.readResponse(wire);
                     IrResponse normalized = ResponseNormalizer.normalize(
                             response, request, request.model());
-                    byte[] bytes = JsonSupport.write(inbound.writeResponse(normalized))
-                            .getBytes(StandardCharsets.UTF_8);
+                    String responseJson = JsonSupport.write(inbound.writeResponse(normalized));
+                    byte[] bytes = responseJson.getBytes(StandardCharsets.UTF_8);
                     DataBuffer encoded = DefaultDataBufferFactory.sharedInstance.wrap(bytes);
+                    RequestArchivePayload.ArchivedResponse archivedResponse =
+                            StreamResponseAssembler.fromResponse(normalized, responseJson);
                     long elapsed = elapsedMs(startedNs);
                     return billing.settle(
                                     principal,
@@ -182,19 +195,21 @@ public class GatewayPipeline {
                                         occurredAt,
                                         principal,
                                         inboundWire,
+                                        requestBody,
                                         request.model(),
                                         false,
                                         selected,
                                         elapsed,
                                         elapsed,
-                                        settlement);
+                                        settlement,
+                                        archivedResponse);
                             })
                             .thenReturn(ResponseEntity.ok()
                                     .contentType(MediaType.APPLICATION_JSON)
                                     .body(Flux.just(encoded)));
                 })
                 .onErrorResume(error -> retryOrFail(
-                        error, inbound, inboundWire, request, principal, selected, requestId,
+                        error, inbound, inboundWire, requestBody, request, principal, selected, requestId,
                         hold, features, excluded, attempt, occurredAt, startedNs, selectedRef, logged));
     }
 
@@ -202,6 +217,7 @@ public class GatewayPipeline {
             Throwable error,
             ProtocolAdapter inbound,
             String inboundWire,
+            String requestBody,
             IrRequest request,
             ApiKeyPrincipal principal,
             SelectedRoute selected,
@@ -227,7 +243,7 @@ public class GatewayPipeline {
                 SelectedRoute next = routes.select(
                         snapshots.current(), request.model(), features, nextExcluded);
                 return nonStreaming(
-                        inbound, inboundWire, request, principal, next, requestId, hold,
+                        inbound, inboundWire, requestBody, request, principal, next, requestId, hold,
                         features, nextExcluded, attempt + 1, occurredAt, startedNs, selectedRef, logged);
             } catch (GatewayException ignored) {
                 // fall through to the final error
@@ -240,6 +256,7 @@ public class GatewayPipeline {
     private Mono<ResponseEntity<Flux<DataBuffer>>> stream(
             ProtocolAdapter inbound,
             String inboundWire,
+            String requestBody,
             IrRequest request,
             ApiKeyPrincipal principal,
             SelectedRoute selected,
@@ -255,12 +272,13 @@ public class GatewayPipeline {
         AtomicReference<IrUsage> usage = new AtomicReference<>();
         AtomicLong ttftMs = new AtomicLong(-1L);
         AtomicReference<Throwable> streamError = new AtomicReference<>();
+        StreamResponseAssembler assembler = new StreamResponseAssembler();
 
         Flux<DataBuffer> bodyStream = upstream.stream(selected, request, upstreamAdapter)
                 .timeout(runtime.getRequestTimeout());
 
         Flux<DataBuffer> encoded = encodeStream(
-                bodyStream, upstreamAdapter, inbound, request, usage, streamError)
+                bodyStream, upstreamAdapter, inbound, request, usage, streamError, assembler)
                 .doOnNext(ignored -> ttftMs.compareAndSet(-1L, elapsedMs(startedNs)))
                 .concatWith(Flux.defer(() -> {
                     Throwable err = streamError.get();
@@ -273,9 +291,11 @@ public class GatewayPipeline {
                                 startedNs,
                                 principal,
                                 inboundWire,
+                                requestBody,
                                 request.model(),
                                 true,
                                 selected,
+                                assembler,
                                 err);
                         return billing.release(principal, requestId).thenMany(Flux.empty());
                     }
@@ -294,12 +314,14 @@ public class GatewayPipeline {
                                         occurredAt,
                                         principal,
                                         inboundWire,
+                                        requestBody,
                                         request.model(),
                                         true,
                                         selected,
                                         firstToken,
                                         duration,
-                                        settlement);
+                                        settlement,
+                                        assembler.build(null));
                             })
                             .thenMany(Flux.empty());
                 }))
@@ -317,9 +339,11 @@ public class GatewayPipeline {
                             startedNs,
                             principal,
                             inboundWire,
+                            requestBody,
                             request.model(),
                             true,
                             selected,
+                            assembler,
                             error);
                 })
                 .doFinally(ignored -> routes.release(selected))
@@ -332,8 +356,10 @@ public class GatewayPipeline {
                             ttftMs.get(),
                             principal,
                             inboundWire,
+                            requestBody,
                             request.model(),
-                            selected);
+                            selected,
+                            assembler);
                     billing.release(principal, requestId).subscribe();
                 });
 
@@ -350,7 +376,8 @@ public class GatewayPipeline {
             ProtocolAdapter inbound,
             IrRequest request,
             AtomicReference<IrUsage> usage,
-            AtomicReference<Throwable> streamError
+            AtomicReference<Throwable> streamError,
+            StreamResponseAssembler assembler
     ) {
         return Flux.defer(() -> {
             SseDecoder decoder = new SseDecoder();
@@ -368,6 +395,7 @@ public class GatewayPipeline {
                     .concatWith(Flux.defer(() -> Flux.fromIterable(decoder.finish())))
                     .concatMapIterable(reader::read)
                     .doOnNext(event -> {
+                        assembler.accept(event);
                         if (event instanceof IrStreamEvent.UsageEvent usageEvent) {
                             usage.set(usageEvent.usage());
                         }
@@ -397,16 +425,39 @@ public class GatewayPipeline {
             Instant occurredAt,
             ApiKeyPrincipal principal,
             String inboundWire,
+            String requestBody,
             String model,
             boolean stream,
             SelectedRoute selected,
             long ttftMs,
             long durationMs,
-            BillingSettlementEvent settlement
+            BillingSettlementEvent settlement,
+            RequestArchivePayload.ArchivedResponse archivedResponse
     ) {
         if (!logged.compareAndSet(false, true)) {
             return;
         }
+        String upstreamWire = selected.providerModel().protocol().wireValue();
+        boolean zdr = principal.zdrEnabled();
+        RetentionTier tier = RetentionTier.resolve(zdr, false);
+        ArchivePointer pointer = archiver.archive(new RequestArchivePayload(
+                requestId,
+                occurredAt,
+                principal.workspaceId(),
+                principal.projectId(),
+                principal.apiKeyId(),
+                model,
+                inboundWire,
+                upstreamWire,
+                stream,
+                zdr,
+                false,
+                tier.wireValue(),
+                200,
+                RequestLogEvent.OUTCOME_SUCCESS,
+                null,
+                requestBody,
+                archivedResponse));
         requestLogs.publish(new RequestLogEvent(
                 requestId,
                 occurredAt,
@@ -415,7 +466,7 @@ public class GatewayPipeline {
                 principal.apiKeyId(),
                 principal.walletId(),
                 inboundWire,
-                selected.providerModel().protocol().wireValue(),
+                upstreamWire,
                 model,
                 selected.provider().id(),
                 selected.providerModel().upstreamModel(),
@@ -431,7 +482,14 @@ public class GatewayPipeline {
                 settlement.cacheWriteTokens(),
                 settlement.usageSource(),
                 settlement.amount(),
-                principal.currency().code()));
+                principal.currency().code(),
+                zdr,
+                false,
+                tier.wireValue(),
+                pointer == null ? null : pointer.bucket(),
+                pointer == null ? null : pointer.key(),
+                pointer == null ? 0L : pointer.offset(),
+                pointer == null ? 0 : pointer.length()));
     }
 
     private void emitErrorLog(
@@ -441,9 +499,11 @@ public class GatewayPipeline {
             long startedNs,
             ApiKeyPrincipal principal,
             String inboundWire,
+            String requestBody,
             String model,
             boolean stream,
             SelectedRoute selected,
+            StreamResponseAssembler assembler,
             Throwable error
     ) {
         if (!logged.compareAndSet(false, true)) {
@@ -451,14 +511,42 @@ public class GatewayPipeline {
         }
         int statusCode = 500;
         String errorType = "internal";
+        String errorMessage = error.getMessage();
         if (error instanceof GatewayException gateway) {
             statusCode = gateway.httpStatus();
             errorType = gateway.error().type().name().toLowerCase(Locale.ROOT);
+            errorMessage = gateway.error().message();
         } else if (error instanceof IllegalArgumentException) {
             statusCode = 400;
             errorType = "invalid_request";
         }
         long duration = elapsedMs(startedNs);
+        String resolvedModel = model == null || model.isBlank() ? "unknown" : model;
+        String upstreamWire = selected == null ? null : selected.providerModel().protocol().wireValue();
+        boolean zdr = principal.zdrEnabled();
+        RetentionTier tier = RetentionTier.resolve(zdr, false);
+        RequestArchivePayload.ArchivedResponse archivedResponse = assembler != null
+                ? assembler.build(errorMessage)
+                : new RequestArchivePayload.ArchivedResponse(
+                        null, null, java.util.List.of(), null, errorMessage, null);
+        ArchivePointer pointer = archiver.archive(new RequestArchivePayload(
+                requestId,
+                occurredAt,
+                principal.workspaceId(),
+                principal.projectId(),
+                principal.apiKeyId(),
+                resolvedModel,
+                inboundWire,
+                upstreamWire,
+                stream,
+                zdr,
+                false,
+                tier.wireValue(),
+                statusCode,
+                RequestLogEvent.OUTCOME_ERROR,
+                errorType,
+                requestBody,
+                archivedResponse));
         requestLogs.publish(new RequestLogEvent(
                 requestId,
                 occurredAt,
@@ -467,8 +555,8 @@ public class GatewayPipeline {
                 principal.apiKeyId(),
                 principal.walletId(),
                 inboundWire,
-                selected == null ? null : selected.providerModel().protocol().wireValue(),
-                model == null || model.isBlank() ? "unknown" : model,
+                upstreamWire,
+                resolvedModel,
                 selected == null ? null : selected.provider().id(),
                 selected == null ? null : selected.providerModel().upstreamModel(),
                 stream,
@@ -483,7 +571,14 @@ public class GatewayPipeline {
                 0,
                 null,
                 BigDecimal.ZERO,
-                principal.currency().code()));
+                principal.currency().code(),
+                zdr,
+                false,
+                tier.wireValue(),
+                pointer == null ? null : pointer.bucket(),
+                pointer == null ? null : pointer.key(),
+                pointer == null ? 0L : pointer.offset(),
+                pointer == null ? 0 : pointer.length()));
     }
 
     private void emitCanceledLog(
@@ -494,14 +589,37 @@ public class GatewayPipeline {
             long ttft,
             ApiKeyPrincipal principal,
             String inboundWire,
+            String requestBody,
             String model,
-            SelectedRoute selected
+            SelectedRoute selected,
+            StreamResponseAssembler assembler
     ) {
         if (!logged.compareAndSet(false, true)) {
             return;
         }
         long duration = elapsedMs(startedNs);
         long firstToken = ttft >= 0 ? ttft : duration;
+        String upstreamWire = selected.providerModel().protocol().wireValue();
+        boolean zdr = principal.zdrEnabled();
+        RetentionTier tier = RetentionTier.resolve(zdr, false);
+        ArchivePointer pointer = archiver.archive(new RequestArchivePayload(
+                requestId,
+                occurredAt,
+                principal.workspaceId(),
+                principal.projectId(),
+                principal.apiKeyId(),
+                model,
+                inboundWire,
+                upstreamWire,
+                true,
+                zdr,
+                false,
+                tier.wireValue(),
+                499,
+                RequestLogEvent.OUTCOME_CANCELED,
+                "cancelled",
+                requestBody,
+                assembler.build("client canceled")));
         requestLogs.publish(new RequestLogEvent(
                 requestId,
                 occurredAt,
@@ -510,7 +628,7 @@ public class GatewayPipeline {
                 principal.apiKeyId(),
                 principal.walletId(),
                 inboundWire,
-                selected.providerModel().protocol().wireValue(),
+                upstreamWire,
                 model,
                 selected.provider().id(),
                 selected.providerModel().upstreamModel(),
@@ -526,7 +644,14 @@ public class GatewayPipeline {
                 0,
                 null,
                 BigDecimal.ZERO,
-                principal.currency().code()));
+                principal.currency().code(),
+                zdr,
+                false,
+                tier.wireValue(),
+                pointer == null ? null : pointer.bucket(),
+                pointer == null ? null : pointer.key(),
+                pointer == null ? 0L : pointer.offset(),
+                pointer == null ? 0 : pointer.length()));
     }
 
     private static DataBuffer encode(SseEvent event, DataBufferFactory buffers) {

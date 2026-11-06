@@ -1,9 +1,15 @@
 package app.maltese.hyperllm.gateway;
 
+import app.maltese.hyperllm.common.archive.ArchivePointer;
+import app.maltese.hyperllm.common.archive.ArchiveStore;
+import app.maltese.hyperllm.common.archive.RequestArchivePayload;
+import app.maltese.hyperllm.common.archive.RetentionTier;
+import app.maltese.hyperllm.common.archive.SegmentArchiveBundler;
 import app.maltese.hyperllm.common.crypto.ApiKeyGenerator;
 import app.maltese.hyperllm.common.event.BillingSettlementEvent;
 import app.maltese.hyperllm.common.event.RequestLogEvent;
 import app.maltese.hyperllm.common.redis.RedisKeys;
+import app.maltese.hyperllm.gateway.archive.RequestArchiver;
 import app.maltese.hyperllm.domain.apikey.ApiKeyRepository;
 import app.maltese.hyperllm.domain.apikey.NewApiKey;
 import app.maltese.hyperllm.domain.billing.NewWallet;
@@ -150,6 +156,7 @@ class GatewayChatNonStreamingTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        registry.add("hyperllm.archive.enabled", () -> "false");
     }
 
     @AfterAll
@@ -173,6 +180,8 @@ class GatewayChatNonStreamingTest {
     private CapturingBillingEventPublisher billingEvents;
     @Autowired
     private CapturingRequestLogPublisher requestLogs;
+    @Autowired
+    private CapturingRequestArchiver archiver;
     @LocalServerPort
     private int port;
 
@@ -262,6 +271,14 @@ class GatewayChatNonStreamingTest {
                     assertThat(entry.statusCode()).isEqualTo(200);
                     assertThat(entry.inputTokens()).isEqualTo(10);
                     assertThat(entry.outputTokens()).isEqualTo(2);
+                    assertThat(entry.zdr()).isFalse();
+                    assertThat(entry.retentionTier()).isEqualTo(RetentionTier.STANDARD.wireValue());
+                    assertThat(entry.archivePointer()).isNotNull();
+                    assertThat(entry.archiveKey()).startsWith("standard/");
+                    RequestArchivePayload archived = archiver.read(entry.archivePointer());
+                    assertThat(archived.requestBody()).contains("\"content\":\"hi\"");
+                    assertThat(archived.response().text()).isEqualTo("hello");
+                    assertThat(archived.response().rawBody()).contains("\"content\":\"hello\"");
                 });
     }
 
@@ -293,6 +310,47 @@ class GatewayChatNonStreamingTest {
                     assertThat(entry.outputTokens()).isEqualTo(1000);
                     assertThat(entry.ttftMs()).isGreaterThanOrEqualTo(0);
                     assertThat(entry.durationMs()).isGreaterThanOrEqualTo(entry.ttftMs());
+                    assertThat(entry.archivePointer()).isNotNull();
+                    RequestArchivePayload archived = archiver.read(entry.archivePointer());
+                    assertThat(archived.stream()).isTrue();
+                    assertThat(archived.response().text()).isEqualTo("hello");
+                    assertThat(archived.response().finishReason()).isEqualTo("stop");
+                    assertThat(archived.response().rawBody()).isNull();
+                });
+    }
+
+    @Test
+    void archivesZdrWorkspaceUnderZdrPrefix() {
+        String suffix = UUID.randomUUID().toString();
+        UUID zdrWorkspaceId = workspaces.insert(new NewWorkspace("ZDR Org", "zdr-" + suffix, true)).id();
+        UUID zdrProjectId = projects.insert(new NewProject(zdrWorkspaceId, "Default", "p-" + suffix)).id();
+        wallets.insert(new NewWallet(zdrWorkspaceId, CurrencyCode.of("USD")));
+        redis.opsForValue().set(
+                RedisKeys.of("local").walletAvailable(zdrWorkspaceId),
+                "100000000000000",
+                Duration.ofHours(1)).block();
+        var generated = ApiKeyGenerator.generate();
+        apiKeys.insert(new NewApiKey(
+                zdrWorkspaceId, zdrProjectId, "zdr-key", generated.prefix(), generated.hash(), null));
+
+        client.post().uri("/v1/chat/completions")
+                .header("Authorization", "Bearer " + generated.plaintext())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"model":"test-model","messages":[{"role":"user","content":"secret"}]}
+                        """)
+                .exchange()
+                .expectStatus().isOk();
+
+        assertThat(requestLogs.eventsFor(zdrWorkspaceId))
+                .anySatisfy(entry -> {
+                    assertThat(entry.zdr()).isTrue();
+                    assertThat(entry.retentionTier()).isEqualTo(RetentionTier.ZDR.wireValue());
+                    assertThat(entry.archiveKey()).startsWith("zdr/");
+                    RequestArchivePayload archived = archiver.read(entry.archivePointer());
+                    assertThat(archived.zdr()).isTrue();
+                    assertThat(archived.requestBody()).contains("secret");
+                    assertThat(archived.response().text()).isEqualTo("hello");
                 });
     }
 
@@ -423,6 +481,81 @@ class GatewayChatNonStreamingTest {
         @Primary
         CapturingRequestLogPublisher capturingRequestLogPublisher() {
             return new CapturingRequestLogPublisher();
+        }
+
+        @Bean
+        @Primary
+        CapturingRequestArchiver capturingRequestArchiver(tools.jackson.databind.ObjectMapper mapper) {
+            return new CapturingRequestArchiver(mapper);
+        }
+    }
+
+    static class CapturingRequestArchiver
+            implements RequestArchiver, org.springframework.beans.factory.DisposableBean {
+
+        private final tools.jackson.databind.ObjectMapper mapper;
+        private final java.util.Map<String, byte[]> objects =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        private final ArchiveStore store = new ArchiveStore() {
+            @Override
+            public void ensureBucketAndLifecycle(String bucket) {
+            }
+
+            @Override
+            public void uploadSegment(String bucket, String key, java.nio.file.Path segmentFile) {
+                try {
+                    objects.put(key, java.nio.file.Files.readAllBytes(segmentFile));
+                } catch (java.io.IOException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+
+            @Override
+            public byte[] downloadRange(String bucket, String key, long offset, int length) {
+                byte[] data = objects.get(key);
+                if (data == null) {
+                    throw new IllegalStateException("missing object: " + key);
+                }
+                return java.util.Arrays.copyOfRange(data, (int) offset, (int) offset + length);
+            }
+        };
+        private final java.util.EnumMap<RetentionTier, SegmentArchiveBundler> bundlers =
+                new java.util.EnumMap<>(RetentionTier.class);
+
+        CapturingRequestArchiver(tools.jackson.databind.ObjectMapper mapper) {
+            this.mapper = mapper;
+            try {
+                java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("hyperllm-gw-archive-");
+                for (RetentionTier tier : RetentionTier.values()) {
+                    bundlers.put(tier, new SegmentArchiveBundler(
+                            "test-archive",
+                            tier,
+                            "gw-test",
+                            dir,
+                            1024 * 1024,
+                            Duration.ofSeconds(60),
+                            store,
+                            mapper));
+                }
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+        }
+
+        @Override
+        public ArchivePointer archive(RequestArchivePayload payload) {
+            RetentionTier tier = RetentionTier.fromWire(payload.retentionTier());
+            return bundlers.get(tier).append(payload);
+        }
+
+        RequestArchivePayload read(ArchivePointer pointer) {
+            bundlers.values().forEach(SegmentArchiveBundler::flushSync);
+            return store.readPayload(pointer, mapper);
+        }
+
+        @Override
+        public void destroy() {
+            bundlers.values().forEach(SegmentArchiveBundler::close);
         }
     }
 

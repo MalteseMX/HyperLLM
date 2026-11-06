@@ -61,7 +61,8 @@ class ClickHouseRequestLogIntegrationTest {
                 workspaceA, project1, UUID.randomUUID(), UUID.randomUUID(),
                 "anthropic_messages", "openai_chat", "claude-sonnet",
                 UUID.randomUUID(), "gpt-5", true, 200, RequestLogEvent.OUTCOME_SUCCESS, null,
-                42, 1250, 1000, 250, 800, 0, "upstream", new BigDecimal("0.00450000"), "USD");
+                42, 1250, 1000, 250, 800, 0, "upstream", new BigDecimal("0.00450000"), "USD",
+                true, false, "zdr", "hyperllm-archive", "zdr/dt=2026-01-15/gw-1-seg.seg", 4096L, 512);
         RequestLogEvent e2 = new RequestLogEvent(
                 UUID.randomUUID(),
                 Instant.parse("2026-06-20T12:30:00.456Z"),
@@ -119,6 +120,24 @@ class ClickHouseRequestLogIntegrationTest {
         assertThat(jan.ttftMs()).isEqualTo(42);
         assertThat(jan.durationMs()).isEqualTo(1250);
         assertThat(jan.cacheReadTokens()).isEqualTo(800);
+        assertThat(jan.zdr()).isTrue();
+        assertThat(jan.riskFlagged()).isFalse();
+        assertThat(jan.retentionTier()).isEqualTo("zdr");
+        assertThat(jan.archivePointer()).isNotNull();
+        assertThat(jan.archivePointer().bucket()).isEqualTo("hyperllm-archive");
+        assertThat(jan.archivePointer().key()).isEqualTo("zdr/dt=2026-01-15/gw-1-seg.seg");
+        assertThat(jan.archivePointer().offset()).isEqualTo(4096L);
+        assertThat(jan.archivePointer().length()).isEqualTo(512);
+
+        // Lookup by requestId returns the exact record with its archive pointer.
+        assertThat(store.findByRequestId(workspaceA, e1.requestId()))
+                .isPresent()
+                .get()
+                .satisfies(found -> {
+                    assertThat(found.archivePointer()).isEqualTo(jan.archivePointer());
+                    assertThat(found.zdr()).isTrue();
+                });
+        assertThat(store.findByRequestId(workspaceB, e1.requestId())).isEmpty();
 
         // Filter by model + outcome + project.
         RequestLogPage filtered = store.query(new RequestLogQuery(

@@ -25,7 +25,14 @@ CREATE TABLE IF NOT EXISTS hyperllm.request_log
     cache_write_tokens UInt64 CODEC(T64, ZSTD(1)),
     usage_source       LowCardinality(Nullable(String)),
     amount             Decimal(20, 8),
-    currency           LowCardinality(Nullable(String))
+    currency           LowCardinality(Nullable(String)),
+    zdr                UInt8 DEFAULT 0,
+    risk_flagged       UInt8 DEFAULT 0,
+    retention_tier     LowCardinality(String) DEFAULT 'standard',
+    archive_bucket     LowCardinality(Nullable(String)),
+    archive_key        Nullable(String),
+    archive_offset     UInt64 DEFAULT 0,
+    archive_length     UInt32 DEFAULT 0
 )
 ENGINE = ReplacingMergeTree()
 PARTITION BY toYYYYMM(occurred_at)

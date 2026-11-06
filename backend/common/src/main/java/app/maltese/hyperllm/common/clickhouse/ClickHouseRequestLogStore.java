@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.GZIPOutputStream;
 
@@ -86,12 +87,29 @@ public class ClickHouseRequestLogStore {
                     cache_write_tokens UInt64 CODEC(T64, ZSTD(1)),
                     usage_source       LowCardinality(Nullable(String)),
                     amount             Decimal(20, 8),
-                    currency           LowCardinality(Nullable(String))
+                    currency           LowCardinality(Nullable(String)),
+                    zdr                UInt8 DEFAULT 0,
+                    risk_flagged       UInt8 DEFAULT 0,
+                    retention_tier     LowCardinality(String) DEFAULT 'standard',
+                    archive_bucket     LowCardinality(Nullable(String)),
+                    archive_key        Nullable(String),
+                    archive_offset     UInt64 DEFAULT 0,
+                    archive_length     UInt32 DEFAULT 0
                 )
                 ENGINE = ReplacingMergeTree()
                 PARTITION BY toYYYYMM(occurred_at)
                 ORDER BY (workspace_id, occurred_at, request_id)
                 SETTINGS index_granularity = 8192
+                """.formatted(database, TABLE));
+        executeDdl("""
+                ALTER TABLE %s.%s
+                    ADD COLUMN IF NOT EXISTS zdr UInt8 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS risk_flagged UInt8 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS retention_tier LowCardinality(String) DEFAULT 'standard',
+                    ADD COLUMN IF NOT EXISTS archive_bucket LowCardinality(Nullable(String)),
+                    ADD COLUMN IF NOT EXISTS archive_key Nullable(String),
+                    ADD COLUMN IF NOT EXISTS archive_offset UInt64 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS archive_length UInt32 DEFAULT 0
                 """.formatted(database, TABLE));
     }
 
@@ -146,7 +164,14 @@ public class ClickHouseRequestLogStore {
                     cache_write_tokens,
                     usage_source,
                     amount,
-                    currency
+                    currency,
+                    zdr,
+                    risk_flagged,
+                    retention_tier,
+                    archive_bucket,
+                    archive_key,
+                    archive_offset,
+                    archive_length
                 FROM %s.%s
                 WHERE workspace_id = {workspace_id:UUID}
                 """.formatted(database, TABLE));
@@ -218,6 +243,82 @@ public class ClickHouseRequestLogStore {
         return new RequestLogPage(pageItems, q.limit(), q.offset(), hasMore);
     }
 
+    public Optional<RequestLogEvent> findByRequestId(UUID workspaceId, UUID requestId) {
+        String sql = """
+                SELECT
+                    request_id,
+                    occurred_at,
+                    workspace_id,
+                    project_id,
+                    api_key_id,
+                    wallet_id,
+                    inbound_protocol,
+                    upstream_protocol,
+                    model,
+                    provider_id,
+                    provider_model,
+                    stream,
+                    status_code,
+                    outcome,
+                    error_type,
+                    ttft_ms,
+                    duration_ms,
+                    input_tokens,
+                    output_tokens,
+                    cache_read_tokens,
+                    cache_write_tokens,
+                    usage_source,
+                    amount,
+                    currency,
+                    zdr,
+                    risk_flagged,
+                    retention_tier,
+                    archive_bucket,
+                    archive_key,
+                    archive_offset,
+                    archive_length
+                FROM %s.%s
+                WHERE workspace_id = {workspace_id:UUID}
+                  AND request_id = {request_id:UUID}
+                ORDER BY occurred_at DESC
+                LIMIT 1
+                FORMAT JSONEachRow
+                """.formatted(database, TABLE);
+
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("database", database);
+        params.put("date_time_output_format", "iso");
+        params.put("output_format_json_quote_decimals", "1");
+        params.put("param_workspace_id", workspaceId.toString());
+        params.put("param_request_id", requestId.toString());
+
+        HttpRequest request = requestBuilder(buildUri(params))
+                .header("Content-Type", "text/plain; charset=utf-8")
+                .timeout(Duration.ofSeconds(15))
+                .POST(HttpRequest.BodyPublishers.ofString(sql, StandardCharsets.UTF_8))
+                .build();
+
+        HttpResponse<java.io.InputStream> response = sendStream(request);
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            String errBody = readAll(response.body());
+            throw new IllegalStateException("ClickHouse lookup failed ("
+                    + response.statusCode() + "): " + errBody);
+        }
+
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.isBlank()) {
+                    return Optional.of(decodeRow(line));
+                }
+            }
+            return Optional.empty();
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to read ClickHouse lookup response", e);
+        }
+    }
+
     private void executeDdl(String sql) {
         HttpRequest request = requestBuilder(URI.create(baseUrl + "/"))
                 .header("Content-Type", "text/plain; charset=utf-8")
@@ -260,6 +361,13 @@ public class ClickHouseRequestLogStore {
                 putNullableString(row, "usage_source", e.usageSource());
                 row.put("amount", e.amount().toPlainString());
                 putNullableString(row, "currency", e.currency());
+                row.put("zdr", e.zdr() ? 1 : 0);
+                row.put("risk_flagged", e.riskFlagged() ? 1 : 0);
+                row.put("retention_tier", e.retentionTier());
+                putNullableString(row, "archive_bucket", e.archiveBucket());
+                putNullableString(row, "archive_key", e.archiveKey());
+                row.put("archive_offset", e.archiveOffset());
+                row.put("archive_length", e.archiveLength());
 
                 gzip.write(objectMapper.writeValueAsBytes(row));
                 gzip.write('\n');
@@ -297,7 +405,26 @@ public class ClickHouseRequestLogStore {
                 node.get("cache_write_tokens").asLong(),
                 nullableString(node.get("usage_source")),
                 new BigDecimal(node.get("amount").asString()).setScale(8, RoundingMode.HALF_UP),
-                nullableString(node.get("currency")));
+                nullableString(node.get("currency")),
+                intFlag(node.get("zdr")),
+                intFlag(node.get("risk_flagged")),
+                nullableString(node.get("retention_tier")),
+                nullableString(node.get("archive_bucket")),
+                nullableString(node.get("archive_key")),
+                longOrZero(node.get("archive_offset")),
+                intOrZero(node.get("archive_length")));
+    }
+
+    private static boolean intFlag(JsonNode node) {
+        return node != null && !node.isNull() && node.asInt() != 0;
+    }
+
+    private static long longOrZero(JsonNode node) {
+        return node == null || node.isNull() ? 0L : node.asLong();
+    }
+
+    private static int intOrZero(JsonNode node) {
+        return node == null || node.isNull() ? 0 : node.asInt();
     }
 
     private HttpRequest.Builder requestBuilder(URI uri) {
