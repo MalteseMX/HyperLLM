@@ -57,8 +57,35 @@ func TestRunOne(t *testing.T) {
 	config := config{url: gateway.URL + "/v1/messages", key: "test-key", outputTokens: 1, timeout: time.Second}
 	s := &stats{errors: make(map[string]int64)}
 	body := []byte(`{"model":"test","stream":true,"max_tokens":1}`)
-	runOne(context.Background(), gateway.Client(), config, body, s, true)
+	runOne(context.Background(), gateway.Client(), config, body, "word ", s, true)
 	if s.completed.Load() != 1 || s.failed.Load() != 0 || s.active.Load() != 0 {
 		t.Fatalf("completed=%d failed=%d active=%d", s.completed.Load(), s.failed.Load(), s.active.Load())
+	}
+	if _, ok := s.decodeTps.percentileValue(0.5); !ok {
+		t.Fatal("expected decodeTps sample to be recorded")
+	}
+}
+
+func TestHistogramPrecision(t *testing.T) {
+	cases := []time.Duration{
+		25 * time.Millisecond,
+		500 * time.Millisecond,
+		5 * time.Second,
+	}
+	for _, want := range cases {
+		var h histogram
+		h.add(want)
+		gotUs, ok := h.percentileValue(0.99)
+		if !ok {
+			t.Fatalf("missing percentile for %v", want)
+		}
+		wantUs := float64(want.Microseconds())
+		relErr := (float64(gotUs) - wantUs) / wantUs
+		if relErr < 0 {
+			relErr = -relErr
+		}
+		if relErr > 0.02 {
+			t.Fatalf("want=%v got=%v relErr=%.4f", want, time.Duration(gotUs)*time.Microsecond, relErr)
+		}
 	}
 }

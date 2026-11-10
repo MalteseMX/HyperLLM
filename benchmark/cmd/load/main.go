@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/bits"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,39 +28,96 @@ type config struct {
 	ramp, warmup, duration, timeout, drain, reportInterval time.Duration
 }
 
-type histogram struct{ buckets [64]atomic.Int64 }
+const (
+	histSubBits  = 6
+	histSubCount = 1 << histSubBits
+	histGroups   = 32
+)
+
+type histogram struct {
+	buckets [histGroups * histSubCount]atomic.Int64
+}
+
+func (h *histogram) addValue(v uint64) {
+	if v == 0 {
+		v = 1
+	}
+	var idx int
+	if v < histSubCount {
+		idx = int(v)
+	} else {
+		bit := bits.Len64(v) - 1
+		group := bit - (histSubBits - 1)
+		if group >= histGroups {
+			idx = len(h.buckets) - 1
+		} else {
+			shift := uint(bit - histSubBits)
+			sub := int((v >> shift) & (histSubCount - 1))
+			idx = group*histSubCount + sub
+		}
+	}
+	h.buckets[idx].Add(1)
+}
 
 func (h *histogram) add(d time.Duration) {
-	us := uint64(max(d.Microseconds(), 1))
-	index := 0
-	for us > 1 && index < len(h.buckets)-1 {
-		us >>= 1
-		index++
-	}
-	h.buckets[index].Add(1)
+	h.addValue(uint64(max(d.Microseconds(), 1)))
 }
-func (h *histogram) percentile(p float64) string {
+
+func histogramBucketValue(idx int) uint64 {
+	group := idx / histSubCount
+	sub := uint64(idx % histSubCount)
+	if group == 0 {
+		return sub
+	}
+	shift := uint(group - 1)
+	low := (histSubCount + sub) << shift
+	if shift == 0 {
+		return low
+	}
+	return low + (uint64(1) << (shift - 1))
+}
+
+func (h *histogram) percentileValue(p float64) (uint64, bool) {
 	var total int64
 	for i := range h.buckets {
 		total += h.buckets[i].Load()
 	}
 	if total == 0 {
-		return "n/a"
+		return 0, false
 	}
 	target := int64(math.Ceil(float64(total) * p))
+	if target < 1 {
+		target = 1
+	}
 	var seen int64
 	for i := range h.buckets {
 		seen += h.buckets[i].Load()
 		if seen >= target {
-			return (time.Duration(uint64(1)<<uint(i)) * time.Microsecond).String()
+			return histogramBucketValue(i), true
 		}
 	}
-	return "n/a"
+	return 0, false
+}
+
+func (h *histogram) percentile(p float64) string {
+	v, ok := h.percentileValue(p)
+	if !ok {
+		return "n/a"
+	}
+	return (time.Duration(v) * time.Microsecond).String()
+}
+
+func (h *histogram) percentileScaled(p float64, scale float64) string {
+	v, ok := h.percentileValue(p)
+	if !ok {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.1f", float64(v)/scale)
 }
 
 type stats struct {
 	active, peak, started, completed, failed, frames, bytes, contentTokens atomic.Int64
-	firstByte, firstContent, elapsed, frameGap                             histogram
+	firstByte, firstContent, elapsed, frameGap, decodeTps                  histogram
 	mu                                                                     sync.Mutex
 	errors                                                                 map[string]int64
 }
@@ -82,7 +140,8 @@ func (s *stats) print(label string, seconds float64) {
 		errors = append(errors, fmt.Sprintf("%s=%d", k, s.errors[k]))
 	}
 	s.mu.Unlock()
-	log.Printf("%s active=%d peak=%d started=%d completed=%d failed=%d content_frames=%d output_bytes=%d simulated_tokens=%d completed_per_second=%.2f response_headers_p50/p95/p99=%s/%s/%s first_content_p50/p95/p99=%s/%s/%s duration_p50/p95/p99=%s/%s/%s frame_gap_p50/p95/p99=%s/%s/%s errors=[%s]", label, s.active.Load(), s.peak.Load(), s.started.Load(), s.completed.Load(), s.failed.Load(), s.frames.Load(), s.bytes.Load(), s.contentTokens.Load(), float64(s.completed.Load())/max(seconds, 0.001), s.firstByte.percentile(.5), s.firstByte.percentile(.95), s.firstByte.percentile(.99), s.firstContent.percentile(.5), s.firstContent.percentile(.95), s.firstContent.percentile(.99), s.elapsed.percentile(.5), s.elapsed.percentile(.95), s.elapsed.percentile(.99), s.frameGap.percentile(.5), s.frameGap.percentile(.95), s.frameGap.percentile(.99), strings.Join(errors, ", "))
+	denom := max(seconds, 0.001)
+	log.Printf("%s active=%d peak=%d started=%d completed=%d failed=%d content_frames=%d output_bytes=%d simulated_tokens=%d completed_per_second=%.2f agg_output_tps=%.1f response_headers_p50/p95/p99=%s/%s/%s first_content_p50/p95/p99=%s/%s/%s duration_p50/p95/p99=%s/%s/%s frame_gap_p50/p95/p99=%s/%s/%s decode_tps_p01/p05/p50=%s/%s/%s errors=[%s]", label, s.active.Load(), s.peak.Load(), s.started.Load(), s.completed.Load(), s.failed.Load(), s.frames.Load(), s.bytes.Load(), s.contentTokens.Load(), float64(s.completed.Load())/denom, float64(s.contentTokens.Load())/denom, s.firstByte.percentile(.5), s.firstByte.percentile(.95), s.firstByte.percentile(.99), s.firstContent.percentile(.5), s.firstContent.percentile(.95), s.firstContent.percentile(.99), s.elapsed.percentile(.5), s.elapsed.percentile(.95), s.elapsed.percentile(.99), s.frameGap.percentile(.5), s.frameGap.percentile(.95), s.frameGap.percentile(.99), s.decodeTps.percentileScaled(.01, 100), s.decodeTps.percentileScaled(.05, 100), s.decodeTps.percentileScaled(.5, 100), strings.Join(errors, ", "))
 }
 
 func main() {
@@ -122,6 +181,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	expectedText := strings.Repeat("word ", c.outputTokens)
 	log.Printf("input_bytes=%d input_runes=%d configured_simulated_input_tokens=%d request_bytes=%d concurrency=%d", len(input), len([]rune(input)), c.inputTokens, len(body), c.concurrency)
 	transport := &http.Transport{MaxIdleConns: c.concurrency, MaxIdleConnsPerHost: c.concurrency, MaxConnsPerHost: c.concurrency, IdleConnTimeout: 90 * time.Second, ForceAttemptHTTP2: false}
 	defer transport.CloseIdleConnections()
@@ -148,7 +208,7 @@ func main() {
 			}
 			for ctx.Err() == nil && time.Now().Before(measurementEnd) {
 				measured := !time.Now().Before(measurementStart)
-				runOne(requestsCtx, client, c, body, s, measured)
+				runOne(requestsCtx, client, c, body, expectedText, s, measured)
 				if requestsCtx.Err() != nil {
 					return
 				}
@@ -185,7 +245,7 @@ func main() {
 	s.print("final", min(c.duration.Seconds(), max(0, time.Since(measurementStart).Seconds())))
 }
 
-func runOne(parent context.Context, client *http.Client, c config, body []byte, s *stats, measured bool) {
+func runOne(parent context.Context, client *http.Client, c config, body []byte, expectedText string, s *stats, measured bool) {
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
 	started := time.Now()
@@ -238,7 +298,7 @@ func runOne(parent context.Context, client *http.Client, c config, body []byte, 
 		fail("invalid_stream")
 		return
 	}
-	if result.text != strings.Repeat("word ", c.outputTokens) {
+	if result.text != expectedText {
 		fail("output_mismatch")
 		return
 	}
@@ -247,15 +307,30 @@ func runOne(parent context.Context, client *http.Client, c config, body []byte, 
 		return
 	}
 	if measured {
+		elapsed := time.Since(started)
 		s.completed.Add(1)
-		s.elapsed.add(time.Since(started))
+		s.elapsed.add(elapsed)
 		s.contentTokens.Add(int64(c.outputTokens))
+		var tps float64
+		if result.contentFrames >= 2 && result.lastContentAt.After(result.firstContentAt) && c.outputTokens > result.firstFrameTokens {
+			decodeSecs := result.lastContentAt.Sub(result.firstContentAt).Seconds()
+			tps = float64(c.outputTokens-result.firstFrameTokens) / decodeSecs
+		} else if elapsed > 0 {
+			tps = float64(c.outputTokens) / elapsed.Seconds()
+		}
+		if tps > 0 {
+			s.decodeTps.addValue(uint64(max(int64(math.Round(tps*100)), 1)))
+		}
 	}
 }
 
 type streamResult struct {
-	text         string
-	outputTokens int
+	text             string
+	outputTokens     int
+	contentFrames    int
+	firstFrameTokens int
+	firstContentAt   time.Time
+	lastContentAt    time.Time
 }
 
 func readStream(body io.Reader, started time.Time, s *stats, measured bool) (streamResult, error) {
@@ -266,7 +341,8 @@ func readStream(body io.Reader, started time.Time, s *stats, measured bool) (str
 	var text strings.Builder
 	var startedMessage, stoppedMessage, firstContent, blockOpen, messageDelta bool
 	outputTokens := -1
-	var lastContent time.Time
+	var contentFrames, firstFrameTokens int
+	var firstContentAt, lastContent time.Time
 	process := func() error {
 		if len(data) == 0 {
 			event = ""
@@ -316,7 +392,12 @@ func readStream(body io.Reader, started time.Time, s *stats, measured bool) (str
 					s.frames.Add(1)
 					s.bytes.Add(int64(len(payload.Delta.Text)))
 				}
+				if !firstContent {
+					firstContentAt = now
+					firstFrameTokens = strings.Count(payload.Delta.Text, "word ")
+				}
 				firstContent = true
+				contentFrames++
 				lastContent = now
 				text.WriteString(payload.Delta.Text)
 			}
@@ -362,5 +443,12 @@ func readStream(body io.Reader, started time.Time, s *stats, measured bool) (str
 	if !startedMessage || !stoppedMessage {
 		return streamResult{}, fmt.Errorf("incomplete stream")
 	}
-	return streamResult{text: text.String(), outputTokens: outputTokens}, nil
+	return streamResult{
+		text:             text.String(),
+		outputTokens:     outputTokens,
+		contentFrames:    contentFrames,
+		firstFrameTokens: firstFrameTokens,
+		firstContentAt:   firstContentAt,
+		lastContentAt:    lastContent,
+	}, nil
 }
