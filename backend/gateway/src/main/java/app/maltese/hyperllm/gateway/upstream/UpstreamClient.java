@@ -4,6 +4,7 @@ import app.maltese.hyperllm.common.crypto.CredentialCipher;
 import app.maltese.hyperllm.common.crypto.EncryptedSecret;
 import app.maltese.hyperllm.domain.catalog.UpstreamProtocol;
 import app.maltese.hyperllm.domain.shared.EncryptedCredential;
+import app.maltese.hyperllm.gateway.config.GatewayRuntimeProperties;
 import app.maltese.hyperllm.gateway.error.GatewayException;
 import app.maltese.hyperllm.gateway.error.Protocols;
 import app.maltese.hyperllm.gateway.routing.SelectedRoute;
@@ -37,17 +38,26 @@ public class UpstreamClient {
 
     public UpstreamClient(
             @Value("${hyperllm.credentials.key:}") String credentialKey,
-            @Value("${hyperllm.credentials.key-version:v1}") String credentialKeyVersion
+            @Value("${hyperllm.credentials.key-version:v1}") String credentialKeyVersion,
+            GatewayRuntimeProperties runtime
     ) {
         this.credentialKey = credentialKey;
         this.credentialKeyVersion = credentialKeyVersion;
+        int maxConnections = Math.max(1, runtime.getUpstreamMaxConnections());
+        Duration pendingAcquireTimeout = runtime.getUpstreamPendingAcquireTimeout() != null
+                ? runtime.getUpstreamPendingAcquireTimeout()
+                : Duration.ofSeconds(10);
+        Duration responseTimeout = runtime.getRequestTimeout() != null
+                ? runtime.getRequestTimeout()
+                : Duration.ofSeconds(180);
         ConnectionProvider connections = ConnectionProvider.builder("gateway-upstream")
-                .maxConnections(512)
-                .pendingAcquireTimeout(Duration.ofSeconds(10))
+                .maxConnections(maxConnections)
+                .pendingAcquireMaxCount(Math.max(maxConnections * 2, 1024))
+                .pendingAcquireTimeout(pendingAcquireTimeout)
                 .build();
         HttpClient httpClient = HttpClient.create(connections)
                 .option(ChannelOption.TCP_NODELAY, true)
-                .responseTimeout(Duration.ofSeconds(180));
+                .responseTimeout(responseTimeout);
         this.webClient = WebClient.builder()
                 .clientConnector(new org.springframework.http.client.reactive.ReactorClientHttpConnector(httpClient))
                 .build();

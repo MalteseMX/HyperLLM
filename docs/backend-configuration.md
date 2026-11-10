@@ -17,3 +17,8 @@ Admin、Console、Gateway 和 Worker 启动时会读取 `.env`。从当前工作
 `HYPERLLM_CREDENTIAL_KEY` 是 Base64 编码的 32 字节密钥。Admin、Console 和
 Gateway 需要使用同一个密钥，才能分别处理两步验证密钥和供应商凭据。已有加密数据时，
 重启服务须继续使用原密钥。
+
+Gateway 上游连接池支持通过环境变量调整：
+
+- `HYPERLLM_UPSTREAM_MAX_CONNECTIONS`（默认 `512`）：上游 Reactor Netty 连接池最大连接数；
+- `HYPERLLM_UPSTREAM_PENDING_ACQUIRE_TIMEOUT`（默认 `10s`）：等待可用上游连接的超时时间。

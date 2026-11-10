@@ -33,6 +33,8 @@ hyperllm:
     redis-env: ${HYPERLLM_REDIS_ENV:local}
     system-admission-limit: ${HYPERLLM_SYSTEM_ADMISSION_LIMIT:0}
     available-ttl: ${HYPERLLM_WALLET_AVAILABLE_TTL:24h}
+    upstream-max-connections: ${HYPERLLM_UPSTREAM_MAX_CONNECTIONS:512}
+    upstream-pending-acquire-timeout: ${HYPERLLM_UPSTREAM_PENDING_ACQUIRE_TIMEOUT:10s}
   estimate:
     chars-per-token: ${HYPERLLM_ESTIMATE_CHARS_PER_TOKEN:4}
     cache-hit-rate: ${HYPERLLM_ESTIMATE_CACHE_HIT_RATE:0.95}

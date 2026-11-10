@@ -14,6 +14,8 @@ public class GatewayRuntimeProperties {
     private Duration availableTtl = Duration.ofHours(24);
     private Duration authCacheTtl = Duration.ofMinutes(5);
     private Duration requestTimeout = Duration.ofSeconds(180);
+    private int upstreamMaxConnections = 512;
+    private Duration upstreamPendingAcquireTimeout = Duration.ofSeconds(10);
     private int maxUpstreamAttempts = 3;
     private String billingWalPath = System.getProperty("java.io.tmpdir") + "/hyperllm-gateway-billing.wal";
     private int billingWalMaxPending = 10_000;
@@ -65,6 +67,22 @@ public class GatewayRuntimeProperties {
 
     public void setRequestTimeout(Duration requestTimeout) {
         this.requestTimeout = requestTimeout;
+    }
+
+    public int getUpstreamMaxConnections() {
+        return upstreamMaxConnections;
+    }
+
+    public void setUpstreamMaxConnections(int upstreamMaxConnections) {
+        this.upstreamMaxConnections = upstreamMaxConnections;
+    }
+
+    public Duration getUpstreamPendingAcquireTimeout() {
+        return upstreamPendingAcquireTimeout;
+    }
+
+    public void setUpstreamPendingAcquireTimeout(Duration upstreamPendingAcquireTimeout) {
+        this.upstreamPendingAcquireTimeout = upstreamPendingAcquireTimeout;
     }
 
     public int getMaxUpstreamAttempts() {
