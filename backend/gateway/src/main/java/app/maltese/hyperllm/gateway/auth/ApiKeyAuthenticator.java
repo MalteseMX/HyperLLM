@@ -60,6 +60,7 @@ public class ApiKeyAuthenticator {
         String hash = ApiKeyGenerator.hash(plaintext);
         String key = keys.authKey(hash);
         return redis.opsForValue().get(key)
+                .publishOn(Schedulers.parallel())
                 .flatMap(json -> parse(json))
                 .switchIfEmpty(Mono.defer(() -> loadFromDatabase(hash, key)))
                 .flatMap(entry -> validate(entry))
@@ -94,7 +95,8 @@ public class ApiKeyAuthenticator {
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(entry -> redis.opsForValue()
                         .set(cacheKey, write(entry), cacheTtl)
-                        .thenReturn(entry));
+                        .thenReturn(entry)
+                        .publishOn(Schedulers.parallel()));
     }
 
     private Mono<CachedApiKey> parse(String json) {

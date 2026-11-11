@@ -10,6 +10,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StreamUtils;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -56,6 +57,7 @@ public class HoldService {
                                 Long.toString(availableTtl.toSeconds())))
                 .next()
                 .defaultIfEmpty(-1L)
+                .publishOn(Schedulers.parallel())
                 .map(ReserveResult::new)
                 .onErrorMap(error -> GatewayException.of(
                         IrErrorType.OVERLOADED, "billing store unavailable"));
@@ -71,6 +73,7 @@ public class HoldService {
                 .next()
                 .defaultIfEmpty(0L)
                 .then()
+                .publishOn(Schedulers.parallel())
                 .onErrorMap(error -> GatewayException.of(
                         IrErrorType.OVERLOADED, "could not settle hold"));
     }
@@ -83,6 +86,7 @@ public class HoldService {
                 .next()
                 .defaultIfEmpty(0L)
                 .then()
+                .publishOn(Schedulers.parallel())
                 .onErrorMap(error -> GatewayException.of(
                         IrErrorType.OVERLOADED, "could not release hold"));
     }
