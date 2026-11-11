@@ -25,7 +25,7 @@ public class GatewayController {
             path = "/v1/chat/completions",
             consumes = MediaType.APPLICATION_JSON_VALUE)
     public Mono<ResponseEntity<Flux<DataBuffer>>> chatCompletions(
-            @RequestBody String body,
+            @RequestBody byte[] body,
             ServerWebExchange exchange
     ) {
         return pipeline.handle(Protocol.OPENAI_CHAT, body, exchange);
@@ -35,7 +35,7 @@ public class GatewayController {
             path = "/v1/responses",
             consumes = MediaType.APPLICATION_JSON_VALUE)
     public Mono<ResponseEntity<Flux<DataBuffer>>> responses(
-            @RequestBody String body,
+            @RequestBody byte[] body,
             ServerWebExchange exchange
     ) {
         return pipeline.handle(Protocol.OPENAI_RESPONSES, body, exchange);
@@ -45,7 +45,7 @@ public class GatewayController {
             path = "/v1/messages",
             consumes = MediaType.APPLICATION_JSON_VALUE)
     public Mono<ResponseEntity<Flux<DataBuffer>>> messages(
-            @RequestBody String body,
+            @RequestBody byte[] body,
             ServerWebExchange exchange
     ) {
         return pipeline.handle(Protocol.ANTHROPIC_MESSAGES, body, exchange);

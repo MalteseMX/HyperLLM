@@ -23,6 +23,15 @@ public class BillingEstimator {
         int characters = requestBody == null
                 ? 0
                 : requestBody.codePointCount(0, requestBody.length());
+        return estimateFromCharacters(characters, price);
+    }
+
+    public Estimate estimate(byte[] utf8RequestBody, PriceVersion price) {
+        int characters = utf8CodePointCount(utf8RequestBody);
+        return estimateFromCharacters(characters, price);
+    }
+
+    private Estimate estimateFromCharacters(int characters, PriceVersion price) {
         int estimatedInput = characters == 0
                 ? 1
                 : Math.max(1, (int) Math.ceil(
@@ -38,6 +47,19 @@ public class BillingEstimator {
         TokenUsage usage = new TokenUsage(netInput, output, cacheRead, 0);
         Money cost = CostCalculator.calculate(price, usage);
         return new Estimate(usage, cost);
+    }
+
+    static int utf8CodePointCount(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return 0;
+        }
+        int count = 0;
+        for (byte b : bytes) {
+            if ((b & 0xC0) != 0x80) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public record Estimate(TokenUsage usage, Money cost) {

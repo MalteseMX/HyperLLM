@@ -82,22 +82,24 @@ public class UpstreamClient {
             IrRequest request,
             ProtocolAdapter upstreamAdapter
     ) {
-        JsonNode body = upstreamAdapter.writeRequest(request);
+        byte[] body = JsonSupport.writeBytes(upstreamAdapter.writeRequest(request));
         URI uri = URI.create(trimTrailingSlash(selected.provider().baseUrl().toString())
                 + Protocols.path(Protocols.fromUpstream(selected.providerModel().protocol())));
         WebClient.RequestHeadersSpec<?> spec = webClient.post()
                 .uri(uri)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON)
+                .contentLength(body.length)
                 .headers(headers -> applyHeaders(headers, selected))
                 .bodyValue(body);
 
         return spec.exchangeToMono(response -> {
             if (response.statusCode().is2xxSuccessful()) {
-                return response.bodyToMono(JsonNode.class);
+                return response.bodyToMono(byte[].class)
+                        .map(JsonSupport::parse);
             }
-            return response.bodyToMono(String.class)
-                    .defaultIfEmpty("")
+            return response.bodyToMono(byte[].class)
+                    .defaultIfEmpty(new byte[0])
                     .map(errorBody -> {
                         IrError error = readError(upstreamAdapter, errorBody);
                         throw new GatewayException(error, response.statusCode().value());
@@ -112,13 +114,14 @@ public class UpstreamClient {
             IrRequest request,
             ProtocolAdapter upstreamAdapter
     ) {
-        JsonNode body = upstreamAdapter.writeRequest(request);
+        byte[] body = JsonSupport.writeBytes(upstreamAdapter.writeRequest(request));
         URI uri = URI.create(trimTrailingSlash(selected.provider().baseUrl().toString())
                 + Protocols.path(Protocols.fromUpstream(selected.providerModel().protocol())));
         WebClient.RequestHeadersSpec<?> spec = webClient.post()
                 .uri(uri)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.TEXT_EVENT_STREAM)
+                .contentLength(body.length)
                 .headers(headers -> applyHeaders(headers, selected))
                 .bodyValue(body);
 
@@ -126,8 +129,8 @@ public class UpstreamClient {
             if (response.statusCode().is2xxSuccessful()) {
                 return response.bodyToFlux(DataBuffer.class);
             }
-            return response.bodyToMono(String.class)
-                    .defaultIfEmpty("")
+            return response.bodyToMono(byte[].class)
+                    .defaultIfEmpty(new byte[0])
                     .flatMapMany(errorBody -> {
                         IrError error = readError(upstreamAdapter, errorBody);
                         return Flux.error(new GatewayException(
@@ -184,7 +187,7 @@ public class UpstreamClient {
         }
     }
 
-    private static IrError readError(ProtocolAdapter adapter, String body) {
+    private static IrError readError(ProtocolAdapter adapter, byte[] body) {
         try {
             JsonNode json = JsonSupport.parse(body);
             return adapter.readError(json);

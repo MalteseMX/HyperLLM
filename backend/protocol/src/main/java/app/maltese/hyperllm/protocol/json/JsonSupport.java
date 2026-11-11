@@ -59,6 +59,17 @@ public final class JsonSupport {
         }
     }
 
+    public static byte[] writeBytes(JsonNode node) {
+        if (node == null) {
+            throw ProtocolException.invalidRequest("JSON node must not be null");
+        }
+        try {
+            return MAPPER.writeValueAsBytes(node);
+        } catch (JacksonException e) {
+            throw ProtocolException.internal("failed to write JSON", e);
+        }
+    }
+
     public static ObjectNode objectNode() {
         return JsonNodeFactory.instance.objectNode();
     }

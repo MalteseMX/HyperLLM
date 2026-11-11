@@ -48,12 +48,28 @@ public class BillingService {
             String requestBody,
             PriceVersion price
     ) {
+        return reserveWithEstimate(principal, requestId, estimator.estimate(requestBody, price));
+    }
+
+    public Mono<Hold> reserve(
+            ApiKeyPrincipal principal,
+            UUID requestId,
+            byte[] utf8RequestBody,
+            PriceVersion price
+    ) {
+        return reserveWithEstimate(principal, requestId, estimator.estimate(utf8RequestBody, price));
+    }
+
+    private Mono<Hold> reserveWithEstimate(
+            ApiKeyPrincipal principal,
+            UUID requestId,
+            BillingEstimator.Estimate estimate
+    ) {
         if (publisher.isBackpressured()) {
             return Mono.error(GatewayException.of(
                     IrErrorType.OVERLOADED, "billing pipeline backpressured"));
         }
 
-        BillingEstimator.Estimate estimate = estimator.estimate(requestBody, price);
         long estimatedUnits = MoneyUnits.toUnits(estimate.cost().amount());
         long systemLimitUnits = MoneyUnits.toUnits(runtime.getSystemAdmissionLimit());
 
