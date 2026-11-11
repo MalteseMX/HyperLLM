@@ -10,9 +10,12 @@ import app.maltese.hyperllm.gateway.error.Protocols;
 import app.maltese.hyperllm.gateway.routing.SelectedRoute;
 import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
 import app.maltese.hyperllm.protocol.ir.IrError;
+import app.maltese.hyperllm.protocol.ir.IrErrorType;
 import app.maltese.hyperllm.protocol.ir.IrRequest;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import io.netty.channel.ChannelOption;
+import io.netty.handler.timeout.ReadTimeoutException;
+import io.netty.handler.timeout.ReadTimeoutHandler;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -28,9 +31,12 @@ import tools.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class UpstreamClient {
+
+    private static final String READ_TIMEOUT_HANDLER = "hyperllm.upstream.readTimeout";
 
     private final WebClient webClient;
     private final String credentialKey;
@@ -50,6 +56,7 @@ public class UpstreamClient {
         Duration responseTimeout = runtime.getRequestTimeout() != null
                 ? runtime.getRequestTimeout()
                 : Duration.ofSeconds(180);
+        long readTimeoutMs = Math.max(1L, responseTimeout.toMillis());
         ConnectionProvider connections = ConnectionProvider.builder("gateway-upstream")
                 .maxConnections(maxConnections)
                 .pendingAcquireMaxCount(Math.max(maxConnections * 2, 1024))
@@ -57,7 +64,14 @@ public class UpstreamClient {
                 .build();
         HttpClient httpClient = HttpClient.create(connections)
                 .option(ChannelOption.TCP_NODELAY, true)
-                .responseTimeout(responseTimeout);
+                .responseTimeout(responseTimeout)
+                .doOnRequest((req, conn) -> {
+                    conn.removeHandler(READ_TIMEOUT_HANDLER);
+                    conn.addHandlerLast(
+                            READ_TIMEOUT_HANDLER,
+                            new ReadTimeoutHandler(readTimeoutMs, TimeUnit.MILLISECONDS));
+                })
+                .doAfterResponseSuccess((resp, conn) -> conn.removeHandler(READ_TIMEOUT_HANDLER));
         this.webClient = WebClient.builder()
                 .clientConnector(new org.springframework.http.client.reactive.ReactorClientHttpConnector(httpClient))
                 .build();
@@ -90,7 +104,7 @@ public class UpstreamClient {
                     });
         }).onErrorMap(
                 error -> !(error instanceof GatewayException),
-                error -> GatewayException.upstream("upstream request failed"));
+                error -> mapUpstreamError(error, "upstream request failed"));
     }
 
     public Flux<DataBuffer> stream(
@@ -121,7 +135,25 @@ public class UpstreamClient {
                     });
         }).onErrorMap(
                 error -> !(error instanceof GatewayException),
-                error -> GatewayException.upstream("upstream stream failed"));
+                error -> mapUpstreamError(error, "upstream stream failed"));
+    }
+
+    private static GatewayException mapUpstreamError(Throwable error, String fallbackMessage) {
+        if (hasCause(error, ReadTimeoutException.class)) {
+            return GatewayException.of(IrErrorType.TIMEOUT, "upstream read timed out");
+        }
+        return GatewayException.upstream(fallbackMessage);
+    }
+
+    private static boolean hasCause(Throwable error, Class<? extends Throwable> type) {
+        Throwable cursor = error;
+        while (cursor != null) {
+            if (type.isInstance(cursor)) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     private void applyHeaders(HttpHeaders headers, SelectedRoute selected) {
