@@ -27,7 +27,7 @@ spring:
       properties:
         enable.idempotence: true
         linger.ms: 5
-        delivery.timeout.ms: 30000
+        delivery.timeout.ms: 120000
 
 hyperllm:
   gateway:
