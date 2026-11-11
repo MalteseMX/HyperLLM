@@ -36,6 +36,7 @@ import app.maltese.hyperllm.protocol.sse.SseEncoder;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferFactory;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -57,14 +58,22 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Service
-public class GatewayPipeline {
+public class GatewayPipeline implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayPipeline.class);
+    private static final int ARCHIVE_LOG_THREADS = 2;
+    private static final int ARCHIVE_LOG_QUEUE_CAPACITY = 4096;
 
     private final ApiKeyAuthenticator authenticator;
     private final GatewaySnapshotStore snapshots;
@@ -75,6 +84,8 @@ public class GatewayPipeline {
     private final RequestLogPublisher requestLogs;
     private final RequestArchiver archiver;
     private final GatewayRuntimeProperties runtime;
+    private final ExecutorService archiveLogExecutor;
+    private final AtomicLong droppedArchiveCount = new AtomicLong();
 
     public GatewayPipeline(
             ApiKeyAuthenticator authenticator,
@@ -96,6 +107,33 @@ public class GatewayPipeline {
         this.requestLogs = requestLogs;
         this.archiver = archiver;
         this.runtime = runtime;
+        AtomicInteger workerSeq = new AtomicInteger(1);
+        this.archiveLogExecutor = new ThreadPoolExecutor(
+                ARCHIVE_LOG_THREADS,
+                ARCHIVE_LOG_THREADS,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(ARCHIVE_LOG_QUEUE_CAPACITY),
+                runnable -> {
+                    Thread thread = new Thread(
+                            runnable, "gateway-archive-log-" + workerSeq.getAndIncrement());
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    @Override
+    public void destroy() {
+        archiveLogExecutor.shutdown();
+        try {
+            if (!archiveLogExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
+                archiveLogExecutor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            archiveLogExecutor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     public Mono<ResponseEntity<Flux<DataBuffer>>> handle(
@@ -455,7 +493,7 @@ public class GatewayPipeline {
         String upstreamWire = selected.providerModel().protocol().wireValue();
         boolean zdr = principal.zdrEnabled();
         RetentionTier tier = RetentionTier.resolve(zdr, false);
-        ArchivePointer pointer = archiver.archive(new RequestArchivePayload(
+        RequestArchivePayload archivePayload = new RequestArchivePayload(
                 requestId,
                 occurredAt,
                 principal.workspaceId(),
@@ -472,8 +510,8 @@ public class GatewayPipeline {
                 RequestLogEvent.OUTCOME_SUCCESS,
                 null,
                 requestBody,
-                archivedResponse));
-        requestLogs.publish(new RequestLogEvent(
+                archivedResponse);
+        dispatchArchiveAndLog(requestId, archivePayload, pointer -> new RequestLogEvent(
                 requestId,
                 occurredAt,
                 principal.workspaceId(),
@@ -544,7 +582,7 @@ public class GatewayPipeline {
                 ? assembler.build(errorMessage)
                 : new RequestArchivePayload.ArchivedResponse(
                         null, null, java.util.List.of(), null, errorMessage, null);
-        ArchivePointer pointer = archiver.archive(new RequestArchivePayload(
+        RequestArchivePayload archivePayload = new RequestArchivePayload(
                 requestId,
                 occurredAt,
                 principal.workspaceId(),
@@ -561,8 +599,12 @@ public class GatewayPipeline {
                 RequestLogEvent.OUTCOME_ERROR,
                 errorType,
                 requestBody,
-                archivedResponse));
-        requestLogs.publish(new RequestLogEvent(
+                archivedResponse);
+        UUID providerId = selected == null ? null : selected.provider().id();
+        String upstreamModel = selected == null ? null : selected.providerModel().upstreamModel();
+        String finalErrorType = errorType;
+        int finalStatusCode = statusCode;
+        dispatchArchiveAndLog(requestId, archivePayload, pointer -> new RequestLogEvent(
                 requestId,
                 occurredAt,
                 principal.workspaceId(),
@@ -572,12 +614,12 @@ public class GatewayPipeline {
                 inboundWire,
                 upstreamWire,
                 resolvedModel,
-                selected == null ? null : selected.provider().id(),
-                selected == null ? null : selected.providerModel().upstreamModel(),
+                providerId,
+                upstreamModel,
                 stream,
-                statusCode,
+                finalStatusCode,
                 RequestLogEvent.OUTCOME_ERROR,
-                errorType,
+                finalErrorType,
                 duration,
                 duration,
                 0,
@@ -617,7 +659,7 @@ public class GatewayPipeline {
         String upstreamWire = selected.providerModel().protocol().wireValue();
         boolean zdr = principal.zdrEnabled();
         RetentionTier tier = RetentionTier.resolve(zdr, false);
-        ArchivePointer pointer = archiver.archive(new RequestArchivePayload(
+        RequestArchivePayload archivePayload = new RequestArchivePayload(
                 requestId,
                 occurredAt,
                 principal.workspaceId(),
@@ -634,8 +676,8 @@ public class GatewayPipeline {
                 RequestLogEvent.OUTCOME_CANCELED,
                 "cancelled",
                 requestBody,
-                assembler.build("client canceled")));
-        requestLogs.publish(new RequestLogEvent(
+                assembler.build("client canceled"));
+        dispatchArchiveAndLog(requestId, archivePayload, pointer -> new RequestLogEvent(
                 requestId,
                 occurredAt,
                 principal.workspaceId(),
@@ -667,6 +709,39 @@ public class GatewayPipeline {
                 pointer == null ? null : pointer.key(),
                 pointer == null ? 0L : pointer.offset(),
                 pointer == null ? 0 : pointer.length()));
+    }
+
+    private void dispatchArchiveAndLog(
+            UUID requestId,
+            RequestArchivePayload archivePayload,
+            java.util.function.Function<ArchivePointer, RequestLogEvent> eventFactory
+    ) {
+        try {
+            archiveLogExecutor.execute(() -> {
+                ArchivePointer pointer = null;
+                try {
+                    pointer = archiver.archive(archivePayload);
+                } catch (RuntimeException e) {
+                    log.warn("Failed archiving request {}: {}", requestId, e.getMessage());
+                }
+                try {
+                    requestLogs.publish(eventFactory.apply(pointer));
+                } catch (RuntimeException e) {
+                    log.warn("Failed publishing request log {}: {}", requestId, e.getMessage());
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            long dropped = droppedArchiveCount.incrementAndGet();
+            if (dropped == 1 || dropped % 100 == 0) {
+                log.warn("Async archive/log queue full (dropped={} total); skipping archive for request {}",
+                        dropped, requestId);
+            }
+            try {
+                requestLogs.publish(eventFactory.apply(null));
+            } catch (RuntimeException e) {
+                log.warn("Failed publishing fallback request log {}: {}", requestId, e.getMessage());
+            }
+        }
     }
 
     private static DataBuffer encode(SseEvent event, DataBufferFactory buffers) {

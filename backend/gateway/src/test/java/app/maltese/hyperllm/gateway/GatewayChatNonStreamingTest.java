@@ -263,7 +263,7 @@ class GatewayChatNonStreamingTest {
                     assertThat(entry.usageSource()).isEqualTo(UsageSource.UPSTREAM.wireValue());
                     assertThat(entry.inputTokens()).isEqualTo(10);
                 });
-        assertThat(requestLogs.eventsFor(wallet.workspaceId()))
+        assertThat(awaitRequestLogs(wallet.workspaceId()))
                 .anySatisfy(entry -> {
                     assertThat(entry.model()).isEqualTo("test-model");
                     assertThat(entry.stream()).isFalse();
@@ -280,6 +280,8 @@ class GatewayChatNonStreamingTest {
                     assertThat(archived.response().text()).isEqualTo("hello");
                     assertThat(archived.response().rawBody()).contains("\"content\":\"hello\"");
                 });
+        assertThat(archiver.lastThreadName()).startsWith("gateway-archive-log-");
+        assertThat(requestLogs.lastThreadName()).startsWith("gateway-archive-log-");
     }
 
     @Test
@@ -302,7 +304,7 @@ class GatewayChatNonStreamingTest {
                     assertThat(entry.usageSource()).isEqualTo(UsageSource.ESTIMATED.wireValue());
                     assertThat(entry.outputTokens()).isEqualTo(1000);
                 });
-        assertThat(requestLogs.eventsFor(wallet.workspaceId()))
+        assertThat(awaitRequestLogs(wallet.workspaceId()))
                 .anySatisfy(entry -> {
                     assertThat(entry.model()).isEqualTo("test-model");
                     assertThat(entry.stream()).isTrue();
@@ -317,6 +319,8 @@ class GatewayChatNonStreamingTest {
                     assertThat(archived.response().finishReason()).isEqualTo("stop");
                     assertThat(archived.response().rawBody()).isNull();
                 });
+        assertThat(archiver.lastThreadName()).startsWith("gateway-archive-log-");
+        assertThat(requestLogs.lastThreadName()).startsWith("gateway-archive-log-");
     }
 
     @Test
@@ -342,7 +346,7 @@ class GatewayChatNonStreamingTest {
                 .exchange()
                 .expectStatus().isOk();
 
-        assertThat(requestLogs.eventsFor(zdrWorkspaceId))
+        assertThat(awaitRequestLogs(zdrWorkspaceId))
                 .anySatisfy(entry -> {
                     assertThat(entry.zdr()).isTrue();
                     assertThat(entry.retentionTier()).isEqualTo(RetentionTier.ZDR.wireValue());
@@ -466,6 +470,23 @@ class GatewayChatNonStreamingTest {
         long finalUnits = Long.parseLong(redis.opsForValue().get(walletKey).block());
         assertThat(finalUnits).isLessThan(initialUnits);
         assertThat(billingEvents.eventsFor(wallet.id())).hasSize(4);
+    }
+
+    private List<RequestLogEvent> awaitRequestLogs(UUID workspaceId) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        while (System.nanoTime() < deadline) {
+            List<RequestLogEvent> found = requestLogs.eventsFor(workspaceId);
+            if (!found.isEmpty()) {
+                return found;
+            }
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return requestLogs.eventsFor(workspaceId);
     }
 
     private static PriceVersion price(UUID downstreamId, Instant now, CurrencyCode usd) {
@@ -609,10 +630,18 @@ class GatewayChatNonStreamingTest {
             }
         }
 
+        private final java.util.concurrent.atomic.AtomicReference<String> lastThread =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
         @Override
         public ArchivePointer archive(RequestArchivePayload payload) {
+            lastThread.set(Thread.currentThread().getName());
             RetentionTier tier = RetentionTier.fromWire(payload.retentionTier());
             return bundlers.get(tier).append(payload);
+        }
+
+        String lastThreadName() {
+            return lastThread.get();
         }
 
         RequestArchivePayload read(ArchivePointer pointer) {
@@ -630,10 +659,17 @@ class GatewayChatNonStreamingTest {
 
         private final java.util.concurrent.CopyOnWriteArrayList<RequestLogEvent> events =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final java.util.concurrent.atomic.AtomicReference<String> lastThread =
+                new java.util.concurrent.atomic.AtomicReference<>();
 
         @Override
         public void publish(RequestLogEvent event) {
+            lastThread.set(Thread.currentThread().getName());
             events.add(event);
+        }
+
+        String lastThreadName() {
+            return lastThread.get();
         }
 
         List<RequestLogEvent> eventsFor(UUID workspaceId) {
