@@ -11,6 +11,7 @@ end
 if avail + limit < estimated then
   return -3
 end
-redis.call('SET', KEYS[1], tostring(avail - estimated), 'EX', ARGV[4])
+redis.call('DECRBY', KEYS[1], ARGV[1])
+redis.call('EXPIRE', KEYS[1], ARGV[4])
 redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[3])
 return 0

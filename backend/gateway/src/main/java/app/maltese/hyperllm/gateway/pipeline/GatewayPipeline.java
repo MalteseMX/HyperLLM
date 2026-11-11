@@ -34,6 +34,8 @@ import app.maltese.hyperllm.protocol.mapping.ResponseNormalizer;
 import app.maltese.hyperllm.protocol.sse.SseDecoder;
 import app.maltese.hyperllm.protocol.sse.SseEncoder;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferFactory;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -61,6 +63,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class GatewayPipeline {
+
+    private static final Logger log = LoggerFactory.getLogger(GatewayPipeline.class);
 
     private final ApiKeyAuthenticator authenticator;
     private final GatewaySnapshotStore snapshots;
@@ -297,7 +301,13 @@ public class GatewayPipeline {
                                 selected,
                                 assembler,
                                 err);
-                        return billing.release(principal, requestId).thenMany(Flux.empty());
+                        return billing.release(principal, requestId)
+                                .onErrorResume(releaseError -> {
+                                    log.warn("Failed to release hold after stream error for request {}: {}",
+                                            requestId, releaseError.getMessage());
+                                    return Mono.empty();
+                                })
+                                .thenMany(Flux.empty());
                     }
                     return billing.settle(
                                     principal,
@@ -322,6 +332,11 @@ public class GatewayPipeline {
                                         duration,
                                         settlement,
                                         assembler.build(null));
+                            })
+                            .onErrorResume(settleError -> {
+                                log.error("Failed to settle hold after committed stream for request {}: {}",
+                                        requestId, settleError.getMessage());
+                                return Mono.empty();
                             })
                             .thenMany(Flux.empty());
                 }))

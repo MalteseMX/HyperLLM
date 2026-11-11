@@ -440,6 +440,34 @@ class GatewayChatNonStreamingTest {
                         .isEqualTo("invalid_request_error"));
     }
 
+    @Test
+    void largeWalletBalanceAbove1e14RemainsExactIntegerAcrossReserveAndSettle() {
+        String walletKey = RedisKeys.of("local").walletAvailable(wallet.workspaceId());
+        long initialUnits = 10_000_000_000_000_000L; // $100,000,000 (above Lua 1e14 & 2^53)
+        redis.opsForValue().set(walletKey, Long.toString(initialUnits), Duration.ofHours(1)).block();
+
+        for (int i = 0; i < 4; i++) {
+            client.post()
+                    .uri("/v1/chat/completions")
+                    .header(HttpHeaderNames.AUTHORIZATION.toString(), "Bearer " + apiKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("""
+                            {"model":"test-model","stream":true,"messages":[{"role":"user","content":"hi"}]}
+                            """)
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody(String.class)
+                    .value(body -> assertThat(body).contains("[DONE]"));
+
+            String current = redis.opsForValue().get(walletKey).block();
+            assertThat(current).isNotNull().matches("^-?[0-9]+$");
+        }
+
+        long finalUnits = Long.parseLong(redis.opsForValue().get(walletKey).block());
+        assertThat(finalUnits).isLessThan(initialUnits);
+        assertThat(billingEvents.eventsFor(wallet.id())).hasSize(4);
+    }
+
     private static PriceVersion price(UUID downstreamId, Instant now, CurrencyCode usd) {
         return new PriceVersion(
                 PRICE_ID, PriceScope.DOWNSTREAM, downstreamId, null, usd,
