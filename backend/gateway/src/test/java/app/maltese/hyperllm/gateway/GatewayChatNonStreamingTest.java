@@ -401,6 +401,45 @@ class GatewayChatNonStreamingTest {
                 .value(body -> assertThat(body.get("error")).isNotNull());
     }
 
+    @Test
+    void acceptsRequestBodyLargerThan256KbWithinConfigured2MbLimit() {
+        String largePrompt = "a".repeat(350_000);
+        String payload = """
+                {"model":"test-model","messages":[{"role":"user","content":"%s"}]}
+                """.formatted(largePrompt);
+
+        client.post()
+                .uri("/v1/chat/completions")
+                .header(HttpHeaderNames.AUTHORIZATION.toString(), "Bearer " + apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(payload)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(JsonNode.class)
+                .value(body -> assertThat(body.get("choices").get(0)
+                        .get("message").get("content").asString()).isEqualTo("hello"));
+    }
+
+    @Test
+    void returns413WhenRequestBodyExceedsConfigured2MbLimit() {
+        String oversizedPrompt = "a".repeat(2_200_000);
+        String payload = """
+                {"model":"test-model","messages":[{"role":"user","content":"%s"}]}
+                """.formatted(oversizedPrompt);
+
+        client.post()
+                .uri("/v1/messages")
+                .header("x-api-key", apiKey)
+                .header("anthropic-version", "2023-06-01")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(payload)
+                .exchange()
+                .expectStatus().isEqualTo(413)
+                .expectBody(JsonNode.class)
+                .value(body -> assertThat(body.get("error").get("type").asString())
+                        .isEqualTo("invalid_request_error"));
+    }
+
     private static PriceVersion price(UUID downstreamId, Instant now, CurrencyCode usd) {
         return new PriceVersion(
                 PRICE_ID, PriceScope.DOWNSTREAM, downstreamId, null, usd,

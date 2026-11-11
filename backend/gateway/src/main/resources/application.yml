@@ -8,8 +8,9 @@ spring:
     url: ${HYPERLLM_JDBC_URL:jdbc:postgresql://localhost:5432/hyperllm}
     username: ${HYPERLLM_DB_USER:hyperllm}
     password: ${HYPERLLM_DB_PASSWORD:hyperllm}
-  codec:
-    max-in-memory-size: 2MB
+  http:
+    codecs:
+      max-in-memory-size: 2MB
   data:
     redis:
       host: ${HYPERLLM_REDIS_HOST:localhost}
