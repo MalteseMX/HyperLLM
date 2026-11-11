@@ -48,7 +48,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
@@ -756,8 +755,7 @@ public class GatewayPipeline implements DisposableBean {
     }
 
     private Mono<IrRequest> parse(byte[] body, ProtocolAdapter inbound) {
-        return Mono.fromCallable(() -> inbound.readRequest(JsonSupport.parse(body)))
-                .subscribeOn(Schedulers.boundedElastic());
+        return Mono.fromCallable(() -> inbound.readRequest(JsonSupport.parse(body)));
     }
 
     private static long elapsedMs(long startedNs) {
