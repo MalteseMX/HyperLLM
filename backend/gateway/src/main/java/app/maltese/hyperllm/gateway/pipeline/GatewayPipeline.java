@@ -33,8 +33,7 @@ import app.maltese.hyperllm.protocol.ir.IrUsage;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.mapping.ResponseNormalizer;
 import app.maltese.hyperllm.protocol.sse.SseDecoder;
-import app.maltese.hyperllm.protocol.sse.SseEncoder;
-import app.maltese.hyperllm.protocol.sse.SseEvent;
+import app.maltese.hyperllm.protocol.sse.SseFrameConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -50,6 +49,7 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -68,6 +68,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 @Service
@@ -469,25 +470,52 @@ public class GatewayPipeline implements DisposableBean {
             ProtocolStreamWriter writer = inbound.streamWriter(streamContext);
             DataBufferFactory buffers = DefaultDataBufferFactory.sharedInstance;
 
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream(512);
+            byte[][] readBufHolder = new byte[][]{new byte[2048]};
+
+            Consumer<IrStreamEvent> irConsumer = event -> {
+                if (assembler != null) {
+                    assembler.accept(event);
+                }
+                if (event instanceof IrStreamEvent.UsageEvent usageEvent) {
+                    usage.set(usageEvent.usage());
+                }
+                writer.writeTo(event, outBuf);
+            };
+            SseFrameConsumer frameConsumer = (evName, data, off, len, id, retry) ->
+                    reader.read(data, off, len, irConsumer);
+
             return upstreamBody
-                    .concatMap(buffer -> {
-                        byte[] bytes = new byte[buffer.readableByteCount()];
-                        buffer.read(bytes);
-                        DataBufferUtils.release(buffer);
-                        return Flux.fromIterable(decoder.feed(bytes));
-                    })
-                    .concatWith(Flux.defer(() -> Flux.fromIterable(decoder.finish())))
-                    .concatMapIterable(reader::read)
-                    .doOnNext(event -> {
-                        if (assembler != null) {
-                            assembler.accept(event);
+                    .<DataBuffer>handle((buffer, sink) -> {
+                        int readable;
+                        byte[] readBuf;
+                        try {
+                            readable = buffer.readableByteCount();
+                            readBuf = readBufHolder[0];
+                            if (readable > readBuf.length) {
+                                readBuf = new byte[readable];
+                                readBufHolder[0] = readBuf;
+                            }
+                            if (readable > 0) {
+                                buffer.read(readBuf, 0, readable);
+                            }
+                        } finally {
+                            DataBufferUtils.release(buffer);
                         }
-                        if (event instanceof IrStreamEvent.UsageEvent usageEvent) {
-                            usage.set(usageEvent.usage());
+                        if (readable == 0) {
+                            return;
+                        }
+                        outBuf.reset();
+                        decoder.feed(readBuf, 0, readable, frameConsumer);
+                        if (outBuf.size() > 0) {
+                            sink.next(buffers.wrap(outBuf.toByteArray()));
                         }
                     })
-                    .concatMapIterable(writer::write)
-                    .map(event -> encode(event, buffers))
+                    .concatWith(Mono.fromCallable(() -> {
+                        outBuf.reset();
+                        decoder.finish(frameConsumer);
+                        return outBuf.size() > 0 ? buffers.wrap(outBuf.toByteArray()) : null;
+                    }))
                     .onErrorResume(error -> {
                         streamError.set(error);
                         IrError irError = error instanceof GatewayException gateway
@@ -498,9 +526,11 @@ public class GatewayPipeline implements DisposableBean {
                                         "upstream stream failed",
                                         false,
                                         null);
-                        return Flux.fromIterable(writer.write(
-                                        new IrStreamEvent.ErrorEvent(irError)))
-                                .map(event -> encode(event, buffers));
+                        ByteArrayOutputStream errOut = new ByteArrayOutputStream(256);
+                        writer.writeTo(new IrStreamEvent.ErrorEvent(irError), errOut);
+                        return errOut.size() > 0
+                                ? Mono.just(buffers.wrap(errOut.toByteArray()))
+                                : Mono.empty();
                     });
         });
     }
@@ -894,10 +924,6 @@ public class GatewayPipeline implements DisposableBean {
                 reqPtr == null ? 0 : reqPtr.length(),
                 reqPtr == null ? 0 : reqPtr.recordOffset(),
                 reqPtr == null ? 0 : reqPtr.recordLength());
-    }
-
-    private static DataBuffer encode(SseEvent event, DataBufferFactory buffers) {
-        return buffers.wrap(SseEncoder.encode(event));
     }
 
     private Mono<IrRequest> parse(byte[] body, ProtocolAdapter inbound) {
