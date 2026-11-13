@@ -49,7 +49,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -762,7 +761,7 @@ public class GatewayPipeline implements DisposableBean {
     }
 
     private Mono<IrRequest> parse(byte[] body, ProtocolAdapter inbound) {
-        return Mono.fromCallable(() -> inbound.readRequest(JsonSupport.parse(body)));
+        return Mono.fromCallable(() -> inbound.readRequest(body));
     }
 
     private static long elapsedMs(long startedNs) {
