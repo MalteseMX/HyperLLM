@@ -26,13 +26,14 @@ import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.json.JsonText;
 import app.maltese.hyperllm.protocol.json.Utf8JsonCursor;
-import app.maltese.hyperllm.protocol.sse.SseEvent;
+import app.maltese.hyperllm.protocol.sse.SseFrameWriter;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -1291,6 +1292,24 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         }
     }
 
+    private static void writeUsage(IrUsage usage, JsonGenerator gen) {
+        gen.writeStartObject();
+        gen.writeNumberProperty("prompt_tokens", usage.inputTokens());
+        gen.writeNumberProperty("completion_tokens", usage.outputTokens());
+        gen.writeNumberProperty("total_tokens", usage.totalTokens());
+        if (usage.cacheReadTokens() > 0) {
+            gen.writeObjectPropertyStart("prompt_tokens_details");
+            gen.writeNumberProperty("cached_tokens", usage.cacheReadTokens());
+            gen.writeEndObject();
+        }
+        if (usage.reasoningTokens() > 0) {
+            gen.writeObjectPropertyStart("completion_tokens_details");
+            gen.writeNumberProperty("reasoning_tokens", usage.reasoningTokens());
+            gen.writeEndObject();
+        }
+        gen.writeEndObject();
+    }
+
     private static ObjectNode writeUsage(IrUsage usage) {
         ObjectNode out = JsonSupport.objectNode();
         out.put("prompt_tokens", usage.inputTokens());
@@ -1809,154 +1828,184 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         }
 
         @Override
-        public List<SseEvent> write(IrStreamEvent event) {
+        public void writeTo(IrStreamEvent event, OutputStream sseOut) {
             if (event == null) {
                 throw new IllegalArgumentException("event must not be null");
+            }
+            if (sseOut == null) {
+                throw new IllegalArgumentException("sseOut must not be null");
             }
             if (terminal) {
                 throw ProtocolException.invalidRequest(
                         "chat writer received an event after terminal event");
             }
-            return switch (event) {
-                case IrStreamEvent.ResponseStart start -> start(start);
-                case IrStreamEvent.MessageStart ignored -> List.of();
-                case IrStreamEvent.ContentBlockStart start -> contentBlockStart(start);
-                case IrStreamEvent.ContentBlockDelta delta -> contentBlockDelta(delta);
-                case IrStreamEvent.ContentBlockStop ignored -> List.of();
-                case IrStreamEvent.ToolInputDelta delta -> toolInputDelta(delta);
+            switch (event) {
+                case IrStreamEvent.ResponseStart start -> start(start, sseOut);
+                case IrStreamEvent.MessageStart ignored -> {
+                }
+                case IrStreamEvent.ContentBlockStart start -> contentBlockStart(start, sseOut);
+                case IrStreamEvent.ContentBlockDelta delta -> contentBlockDelta(delta, sseOut);
+                case IrStreamEvent.ContentBlockStop ignored -> {
+                }
+                case IrStreamEvent.ToolInputDelta delta -> toolInputDelta(delta, sseOut);
                 case IrStreamEvent.ThinkingSignatureDelta ignored ->
                         throw ProtocolException.invalidRequest(
                                 "chat does not support thinking signatures");
                 case IrStreamEvent.ThinkingBlockCompleted ignored ->
-                        throw ProtocolException.invalidRequest("chat does not support thinking replay");
-                case IrStreamEvent.UsageEvent usageEvent -> {
-                    usage = usageEvent.usage();
-                    yield List.of();
-                }
-                case IrStreamEvent.ResponseCompleted completed -> complete(completed);
-                case IrStreamEvent.ErrorEvent error -> error(error);
-            };
+                        throw ProtocolException.invalidRequest(
+                                "chat does not support thinking replay");
+                case IrStreamEvent.UsageEvent usageEvent -> usage = usageEvent.usage();
+                case IrStreamEvent.ResponseCompleted completed -> complete(completed, sseOut);
+                case IrStreamEvent.ErrorEvent error -> error(error, sseOut);
+            }
         }
 
-        private List<SseEvent> start(IrStreamEvent.ResponseStart start) {
+        private void start(IrStreamEvent.ResponseStart start, OutputStream sseOut) {
             id = start.id();
             model = start.model();
             created = start.createdAt();
             started = true;
-            ObjectNode delta = JsonSupport.objectNode();
-            delta.put("role", "assistant");
-            return List.of(chunk(delta, null));
+            writeChunk(sseOut, null, gen -> gen.writeStringProperty("role", "assistant"));
         }
 
-        private List<SseEvent> contentBlockStart(IrStreamEvent.ContentBlockStart start) {
+        private void contentBlockStart(
+                IrStreamEvent.ContentBlockStart start,
+                OutputStream sseOut
+        ) {
             requireStarted();
-            return switch (start.type()) {
-                case TEXT, REFUSAL -> List.of();
+            switch (start.type()) {
+                case TEXT, REFUSAL -> {
+                }
                 case TOOL_CALL -> {
                     int toolIndex = nextToolIndex++;
                     toolIndexByBlock.put(start.index(), toolIndex);
-                    ObjectNode toolCall = JsonSupport.objectNode();
-                    toolCall.put("index", toolIndex);
-                    toolCall.put("id", start.id());
-                    toolCall.put("type", "function");
-                    ObjectNode function = JsonSupport.objectNode();
-                    function.put("name", start.name());
-                    function.put("arguments", "");
-                    toolCall.set("function", function);
-                    ArrayNode toolCalls = JsonSupport.arrayNode().add(toolCall);
-                    ObjectNode delta = JsonSupport.objectNode();
-                    delta.set("tool_calls", toolCalls);
-                    yield List.of(chunk(delta, null));
+                    writeChunk(sseOut, null, gen -> {
+                        gen.writeArrayPropertyStart("tool_calls");
+                        gen.writeStartObject();
+                        gen.writeNumberProperty("index", toolIndex);
+                        gen.writeStringProperty("id", start.id());
+                        gen.writeStringProperty("type", "function");
+                        gen.writeObjectPropertyStart("function");
+                        gen.writeStringProperty("name", start.name());
+                        gen.writeStringProperty("arguments", "");
+                        gen.writeEndObject();
+                        gen.writeEndObject();
+                        gen.writeEndArray();
+                    });
                 }
                 default -> throw ProtocolException.invalidRequest(
                         "chat does not support " + start.type() + " output blocks");
-            };
+            }
         }
 
-        private List<SseEvent> contentBlockDelta(IrStreamEvent.ContentBlockDelta delta) {
+        private void contentBlockDelta(
+                IrStreamEvent.ContentBlockDelta delta,
+                OutputStream sseOut
+        ) {
             requireStarted();
-            ObjectNode body = JsonSupport.objectNode();
             switch (delta.type()) {
-                case TEXT -> body.put("content", delta.delta());
-                case REFUSAL -> body.put("refusal", delta.delta());
+                case TEXT -> writeChunk(sseOut, null,
+                        gen -> gen.writeStringProperty("content", delta.delta()));
+                case REFUSAL -> writeChunk(sseOut, null,
+                        gen -> gen.writeStringProperty("refusal", delta.delta()));
                 default -> throw ProtocolException.invalidRequest(
                         "chat does not support " + delta.type() + " deltas");
             }
-            return List.of(chunk(body, null));
         }
 
-        private List<SseEvent> toolInputDelta(IrStreamEvent.ToolInputDelta delta) {
+        private void toolInputDelta(IrStreamEvent.ToolInputDelta delta, OutputStream sseOut) {
             requireStarted();
             Integer toolIndex = toolIndexByBlock.get(delta.index());
             if (toolIndex == null) {
                 throw ProtocolException.invalidRequest(
                         "chat tool input delta references unknown block " + delta.index());
             }
-            ObjectNode toolCall = JsonSupport.objectNode();
-            toolCall.put("index", toolIndex);
-            ObjectNode function = JsonSupport.objectNode();
-            function.put("arguments", delta.partialJson());
-            toolCall.set("function", function);
-            ObjectNode body = JsonSupport.objectNode();
-            body.set("tool_calls", JsonSupport.arrayNode().add(toolCall));
-            return List.of(chunk(body, null));
+            int resolvedToolIndex = toolIndex;
+            writeChunk(sseOut, null, gen -> {
+                gen.writeArrayPropertyStart("tool_calls");
+                gen.writeStartObject();
+                gen.writeNumberProperty("index", resolvedToolIndex);
+                gen.writeObjectPropertyStart("function");
+                gen.writeStringProperty("arguments", delta.partialJson());
+                gen.writeEndObject();
+                gen.writeEndObject();
+                gen.writeEndArray();
+            });
         }
 
-        private List<SseEvent> complete(IrStreamEvent.ResponseCompleted completed) {
+        private void complete(IrStreamEvent.ResponseCompleted completed, OutputStream sseOut) {
             requireStarted();
             terminal = true;
-            List<SseEvent> events = new ArrayList<>();
-            events.add(chunk(JsonSupport.objectNode(), mapFinishReason(completed.finishReason())));
+            writeChunk(sseOut, mapFinishReason(completed.finishReason()), gen -> {
+            });
             if (context.includeUsage() && usage != null) {
-                events.add(usageChunk(usage));
+                writeUsageChunk(usage, sseOut);
             }
-            events.add(SseEvent.message("[DONE]"));
-            return events;
+            SseFrameWriter.writeDone(sseOut);
         }
 
-        private List<SseEvent> error(IrStreamEvent.ErrorEvent error) {
+        private void error(IrStreamEvent.ErrorEvent error, OutputStream sseOut) {
             requireStarted();
             terminal = true;
-            ObjectNode body = JsonSupport.objectNode();
-            body.put("message", error.error().message());
-            body.put("type", mapErrorType(error.error().type()));
-            if (error.error().code() != null) {
-                body.put("code", error.error().code());
-            }
-            ObjectNode envelope = JsonSupport.objectNode();
-            envelope.set("error", body);
-            return List.of(
-                    SseEvent.message(JsonSupport.write(envelope)),
-                    SseEvent.message("[DONE]"));
+            SseFrameWriter.writeJsonMessage(sseOut, gen -> {
+                gen.writeStartObject();
+                gen.writeObjectPropertyStart("error");
+                gen.writeStringProperty("message", error.error().message());
+                gen.writeStringProperty("type", mapErrorType(error.error().type()));
+                if (error.error().code() != null) {
+                    gen.writeStringProperty("code", error.error().code());
+                }
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
+            SseFrameWriter.writeDone(sseOut);
         }
 
-        private SseEvent chunk(ObjectNode delta, String finishReason) {
-            ObjectNode out = JsonSupport.objectNode();
-            out.put("id", id == null ? "chatcmpl-unknown" : id);
-            out.put("object", "chat.completion.chunk");
-            out.put("created", created);
-            out.put("model", model == null ? context.model() : model);
-            ArrayNode choices = out.putArray("choices");
-            ObjectNode choice = choices.addObject();
-            choice.put("index", 0);
-            choice.set("delta", delta);
-            if (finishReason == null) {
-                choice.putNull("finish_reason");
-            } else {
-                choice.put("finish_reason", finishReason);
-            }
-            return SseEvent.message(JsonSupport.write(out));
+        private void writeChunk(
+                OutputStream sseOut,
+                String finishReason,
+                Consumer<JsonGenerator> deltaWriter
+        ) {
+            String resolvedId = id == null ? "chatcmpl-unknown" : id;
+            String resolvedModel = model == null ? context.model() : model;
+            SseFrameWriter.writeJsonMessage(sseOut, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("id", resolvedId);
+                gen.writeStringProperty("object", "chat.completion.chunk");
+                gen.writeNumberProperty("created", created);
+                gen.writeStringProperty("model", resolvedModel);
+                gen.writeArrayPropertyStart("choices");
+                gen.writeStartObject();
+                gen.writeNumberProperty("index", 0);
+                gen.writeObjectPropertyStart("delta");
+                deltaWriter.accept(gen);
+                gen.writeEndObject();
+                if (finishReason == null) {
+                    gen.writeNullProperty("finish_reason");
+                } else {
+                    gen.writeStringProperty("finish_reason", finishReason);
+                }
+                gen.writeEndObject();
+                gen.writeEndArray();
+                gen.writeEndObject();
+            });
         }
 
-        private SseEvent usageChunk(IrUsage usage) {
-            ObjectNode out = JsonSupport.objectNode();
-            out.put("id", id == null ? "chatcmpl-unknown" : id);
-            out.put("object", "chat.completion.chunk");
-            out.put("created", created);
-            out.put("model", model == null ? context.model() : model);
-            out.putArray("choices");
-            out.set("usage", writeUsage(usage));
-            return SseEvent.message(JsonSupport.write(out));
+        private void writeUsageChunk(IrUsage usage, OutputStream sseOut) {
+            String resolvedId = id == null ? "chatcmpl-unknown" : id;
+            String resolvedModel = model == null ? context.model() : model;
+            SseFrameWriter.writeJsonMessage(sseOut, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("id", resolvedId);
+                gen.writeStringProperty("object", "chat.completion.chunk");
+                gen.writeNumberProperty("created", created);
+                gen.writeStringProperty("model", resolvedModel);
+                gen.writeArrayPropertyStart("choices");
+                gen.writeEndArray();
+                gen.writeName("usage");
+                writeUsage(usage, gen);
+                gen.writeEndObject();
+            });
         }
 
         private void requireStarted() {

@@ -28,13 +28,16 @@ import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.json.JsonText;
 import app.maltese.hyperllm.protocol.json.Utf8JsonCursor;
-import app.maltese.hyperllm.protocol.sse.SseEvent;
+import app.maltese.hyperllm.protocol.sse.SseFrameWriter;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -1837,6 +1840,22 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         }
     }
 
+    private static final byte[] SSE_MESSAGE_START =
+            SseFrameWriter.eventDataPrefix("message_start");
+    private static final byte[] SSE_CONTENT_BLOCK_START =
+            SseFrameWriter.eventDataPrefix("content_block_start");
+    private static final byte[] SSE_CONTENT_BLOCK_DELTA =
+            SseFrameWriter.eventDataPrefix("content_block_delta");
+    private static final byte[] SSE_CONTENT_BLOCK_STOP =
+            SseFrameWriter.eventDataPrefix("content_block_stop");
+    private static final byte[] SSE_MESSAGE_DELTA =
+            SseFrameWriter.eventDataPrefix("message_delta");
+    private static final byte[] SSE_MESSAGE_STOP_FRAME =
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                    .getBytes(StandardCharsets.UTF_8);
+    private static final byte[] SSE_ERROR =
+            SseFrameWriter.eventDataPrefix("error");
+
     private final class AnthropicStreamWriter implements ProtocolStreamWriter {
 
         private boolean terminal;
@@ -1846,132 +1865,194 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         }
 
         @Override
-        public List<SseEvent> write(IrStreamEvent event) {
+        public void writeTo(IrStreamEvent event, OutputStream sseOut) {
             if (event == null) {
                 throw new IllegalArgumentException("event must not be null");
+            }
+            if (sseOut == null) {
+                throw new IllegalArgumentException("sseOut must not be null");
             }
             if (terminal) {
                 throw ProtocolException.invalidRequest(
                         "anthropic writer received an event after terminal event");
             }
-            return switch (event) {
-                case IrStreamEvent.ResponseStart start -> writeMessageStart(start);
-                case IrStreamEvent.MessageStart ignored -> List.of();
-                case IrStreamEvent.ContentBlockStart start -> writeContentBlockStart(start);
-                case IrStreamEvent.ContentBlockDelta delta -> writeContentBlockDelta(delta);
-                case IrStreamEvent.ContentBlockStop stop -> List.of(sse(
-                        "content_block_stop",
-                        object("type", "content_block_stop")
-                                .put("index", stop.index())));
-                case IrStreamEvent.ToolInputDelta delta -> List.of(sse(
-                        "content_block_delta",
-                        object("type", "content_block_delta")
-                                .put("index", delta.index())
-                                .set("delta", object("type", "input_json_delta")
-                                        .put("partial_json", delta.partialJson()))));
-                case IrStreamEvent.ThinkingSignatureDelta delta -> List.of(sse(
-                        "content_block_delta",
-                        object("type", "content_block_delta")
-                                .put("index", delta.index())
-                                .set("delta", object("type", "signature_delta")
-                                        .put("signature", delta.signature()))));
+            switch (event) {
+                case IrStreamEvent.ResponseStart start -> writeMessageStart(start, sseOut);
+                case IrStreamEvent.MessageStart ignored -> {
+                }
+                case IrStreamEvent.ContentBlockStart start -> writeContentBlockStart(start, sseOut);
+                case IrStreamEvent.ContentBlockDelta delta -> writeContentBlockDelta(delta, sseOut);
+                case IrStreamEvent.ContentBlockStop stop -> SseFrameWriter.writeJsonEvent(
+                        sseOut, SSE_CONTENT_BLOCK_STOP, gen -> {
+                            gen.writeStartObject();
+                            gen.writeStringProperty("type", "content_block_stop");
+                            gen.writeNumberProperty("index", stop.index());
+                            gen.writeEndObject();
+                        });
+                case IrStreamEvent.ToolInputDelta delta -> SseFrameWriter.writeJsonEvent(
+                        sseOut, SSE_CONTENT_BLOCK_DELTA, gen -> {
+                            gen.writeStartObject();
+                            gen.writeStringProperty("type", "content_block_delta");
+                            gen.writeNumberProperty("index", delta.index());
+                            gen.writeObjectPropertyStart("delta");
+                            gen.writeStringProperty("type", "input_json_delta");
+                            gen.writeStringProperty("partial_json", delta.partialJson());
+                            gen.writeEndObject();
+                            gen.writeEndObject();
+                        });
+                case IrStreamEvent.ThinkingSignatureDelta delta -> SseFrameWriter.writeJsonEvent(
+                        sseOut, SSE_CONTENT_BLOCK_DELTA, gen -> {
+                            gen.writeStartObject();
+                            gen.writeStringProperty("type", "content_block_delta");
+                            gen.writeNumberProperty("index", delta.index());
+                            gen.writeObjectPropertyStart("delta");
+                            gen.writeStringProperty("type", "signature_delta");
+                            gen.writeStringProperty("signature", delta.signature());
+                            gen.writeEndObject();
+                            gen.writeEndObject();
+                        });
                 case IrStreamEvent.ThinkingBlockCompleted completed -> {
                     if (!(completed.block().replay() instanceof IrThinkingReplay.Anthropic)) {
-                        throw ProtocolException.invalidRequest("anthropic cannot replay foreign thinking data");
+                        throw ProtocolException.invalidRequest(
+                                "anthropic cannot replay foreign thinking data");
                     }
-                    yield List.of();
                 }
-                case IrStreamEvent.UsageEvent usageEvent -> {
-                    usage = usageEvent.usage();
-                    yield List.of();
-                }
-                case IrStreamEvent.ResponseCompleted completed -> writeCompleted(completed);
-                case IrStreamEvent.ErrorEvent error -> writeError(error);
-            };
+                case IrStreamEvent.UsageEvent usageEvent -> usage = usageEvent.usage();
+                case IrStreamEvent.ResponseCompleted completed -> writeCompleted(completed, sseOut);
+                case IrStreamEvent.ErrorEvent error -> writeError(error, sseOut);
+            }
         }
 
-        private List<SseEvent> writeMessageStart(IrStreamEvent.ResponseStart start) {
-            ObjectNode message = object("id", start.id())
-                    .put("type", "message")
-                    .put("role", "assistant")
-                    .put("model", start.model());
-            message.putArray("content");
-            message.putNull("stop_reason");
-            message.putNull("stop_sequence");
-            message.set("usage", object("input_tokens", 0).put("output_tokens", 0));
-            ObjectNode event = object("type", "message_start");
-            event.set("message", message);
-            return List.of(sse("message_start", event));
+        private void writeMessageStart(IrStreamEvent.ResponseStart start, OutputStream sseOut) {
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_MESSAGE_START, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "message_start");
+                gen.writeObjectPropertyStart("message");
+                gen.writeStringProperty("id", start.id());
+                gen.writeStringProperty("type", "message");
+                gen.writeStringProperty("role", "assistant");
+                gen.writeStringProperty("model", start.model());
+                gen.writeArrayPropertyStart("content");
+                gen.writeEndArray();
+                gen.writeNullProperty("stop_reason");
+                gen.writeNullProperty("stop_sequence");
+                gen.writeObjectPropertyStart("usage");
+                gen.writeNumberProperty("input_tokens", 0);
+                gen.writeNumberProperty("output_tokens", 0);
+                gen.writeEndObject();
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
         }
 
-        private List<SseEvent> writeContentBlockStart(IrStreamEvent.ContentBlockStart start) {
+        private void writeContentBlockStart(
+                IrStreamEvent.ContentBlockStart start,
+                OutputStream sseOut
+        ) {
             if (start.thinkingReplay() != null
                     && !(start.thinkingReplay() instanceof IrThinkingReplay.Anthropic)) {
-                throw ProtocolException.invalidRequest("anthropic cannot replay foreign thinking data");
+                throw ProtocolException.invalidRequest(
+                        "anthropic cannot replay foreign thinking data");
             }
-            ObjectNode block = switch (start.type()) {
-                case TEXT -> object("type", "text").put("text", "");
-                case THINKING -> object("type", "thinking")
-                        .put("thinking", "");
-                case TOOL_CALL -> object("type", "tool_use")
-                        .put("id", start.id())
-                        .put("name", start.name())
-                        .set("input", JsonSupport.objectNode());
+            switch (start.type()) {
+                case TEXT, THINKING, TOOL_CALL -> {
+                }
                 default -> throw ProtocolException.invalidRequest(
                         "anthropic output does not support " + start.type());
-            };
-            ObjectNode event = object("type", "content_block_start")
-                    .put("index", start.index());
-            event.set("content_block", block);
-            return List.of(sse("content_block_start", event));
+            }
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_CONTENT_BLOCK_START, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "content_block_start");
+                gen.writeNumberProperty("index", start.index());
+                gen.writeObjectPropertyStart("content_block");
+                switch (start.type()) {
+                    case TEXT -> {
+                        gen.writeStringProperty("type", "text");
+                        gen.writeStringProperty("text", "");
+                    }
+                    case THINKING -> {
+                        gen.writeStringProperty("type", "thinking");
+                        gen.writeStringProperty("thinking", "");
+                    }
+                    case TOOL_CALL -> {
+                        gen.writeStringProperty("type", "tool_use");
+                        gen.writeStringProperty("id", start.id());
+                        gen.writeStringProperty("name", start.name());
+                        gen.writeObjectPropertyStart("input");
+                        gen.writeEndObject();
+                    }
+                    default -> throw ProtocolException.invalidRequest(
+                            "anthropic output does not support " + start.type());
+                }
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
         }
 
-        private List<SseEvent> writeContentBlockDelta(IrStreamEvent.ContentBlockDelta delta) {
-            ObjectNode deltaNode = switch (delta.type()) {
-                case TEXT -> object("type", "text_delta").put("text", delta.delta());
-                case THINKING -> object("type", "thinking_delta")
-                        .put("thinking", delta.delta());
+        private void writeContentBlockDelta(
+                IrStreamEvent.ContentBlockDelta delta,
+                OutputStream sseOut
+        ) {
+            switch (delta.type()) {
+                case TEXT -> SseFrameWriter.writeJsonEvent(sseOut, SSE_CONTENT_BLOCK_DELTA, gen -> {
+                    gen.writeStartObject();
+                    gen.writeStringProperty("type", "content_block_delta");
+                    gen.writeNumberProperty("index", delta.index());
+                    gen.writeObjectPropertyStart("delta");
+                    gen.writeStringProperty("type", "text_delta");
+                    gen.writeStringProperty("text", delta.delta());
+                    gen.writeEndObject();
+                    gen.writeEndObject();
+                });
+                case THINKING -> SseFrameWriter.writeJsonEvent(sseOut, SSE_CONTENT_BLOCK_DELTA, gen -> {
+                    gen.writeStartObject();
+                    gen.writeStringProperty("type", "content_block_delta");
+                    gen.writeNumberProperty("index", delta.index());
+                    gen.writeObjectPropertyStart("delta");
+                    gen.writeStringProperty("type", "thinking_delta");
+                    gen.writeStringProperty("thinking", delta.delta());
+                    gen.writeEndObject();
+                    gen.writeEndObject();
+                });
                 default -> throw ProtocolException.invalidRequest(
                         "anthropic output does not support " + delta.type() + " deltas");
-            };
-            ObjectNode event = object("type", "content_block_delta")
-                    .put("index", delta.index());
-            event.set("delta", deltaNode);
-            return List.of(sse("content_block_delta", event));
+            }
         }
 
-        private List<SseEvent> writeCompleted(IrStreamEvent.ResponseCompleted completed) {
+        private void writeCompleted(IrStreamEvent.ResponseCompleted completed, OutputStream sseOut) {
             terminal = true;
-            ObjectNode delta = object("type", "message_delta");
-            ObjectNode deltaBody = object("stop_reason", mapFinishReason(completed.finishReason()));
-            deltaBody.putNull("stop_sequence");
-            delta.set("delta", deltaBody);
-            delta.set("usage", object("output_tokens",
-                    usage == null ? 0 : usage.outputTokens()));
-            return List.of(
-                    sse("message_delta", delta),
-                    sse("message_stop", object("type", "message_stop")));
+            String stopReason = mapFinishReason(completed.finishReason());
+            int outputTokens = usage == null ? 0 : usage.outputTokens();
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_MESSAGE_DELTA, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "message_delta");
+                gen.writeObjectPropertyStart("delta");
+                gen.writeStringProperty("stop_reason", stopReason);
+                gen.writeNullProperty("stop_sequence");
+                gen.writeEndObject();
+                gen.writeObjectPropertyStart("usage");
+                gen.writeNumberProperty("output_tokens", outputTokens);
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
+            try {
+                sseOut.write(SSE_MESSAGE_STOP_FRAME);
+            } catch (IOException e) {
+                throw ProtocolException.internal("failed to write SSE message_stop frame", e);
+            }
         }
 
-        private List<SseEvent> writeError(IrStreamEvent.ErrorEvent error) {
+        private void writeError(IrStreamEvent.ErrorEvent error, OutputStream sseOut) {
             terminal = true;
-            ObjectNode body = object("type", mapErrorType(error.error().type()))
-                    .put("message", error.error().message());
-            ObjectNode event = object("type", "error");
-            event.set("error", body);
-            return List.of(sse("error", event));
-        }
-
-        private SseEvent sse(String type, ObjectNode payload) {
-            return SseEvent.event(type, JsonSupport.write(payload));
-        }
-
-        private ObjectNode object(String key, String value) {
-            return JsonSupport.objectNode().put(key, value);
-        }
-
-        private ObjectNode object(String key, int value) {
-            return JsonSupport.objectNode().put(key, value);
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_ERROR, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "error");
+                gen.writeObjectPropertyStart("error");
+                gen.writeStringProperty("type", mapErrorType(error.error().type()));
+                gen.writeStringProperty("message", error.error().message());
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
         }
     }
 }

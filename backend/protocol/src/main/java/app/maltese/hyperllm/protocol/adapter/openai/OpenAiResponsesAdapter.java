@@ -29,13 +29,14 @@ import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.json.JsonText;
 import app.maltese.hyperllm.protocol.json.Utf8JsonCursor;
-import app.maltese.hyperllm.protocol.sse.SseEvent;
+import app.maltese.hyperllm.protocol.sse.SseFrameWriter;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -2218,6 +2219,31 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         }
     }
 
+    private static final byte[] SSE_RESPONSE_CREATED =
+            SseFrameWriter.eventDataPrefix("response.created");
+    private static final byte[] SSE_OUTPUT_ITEM_ADDED =
+            SseFrameWriter.eventDataPrefix("response.output_item.added");
+    private static final byte[] SSE_CONTENT_PART_ADDED =
+            SseFrameWriter.eventDataPrefix("response.content_part.added");
+    private static final byte[] SSE_OUTPUT_TEXT_DELTA =
+            SseFrameWriter.eventDataPrefix("response.output_text.delta");
+    private static final byte[] SSE_REFUSAL_DELTA =
+            SseFrameWriter.eventDataPrefix("response.refusal.delta");
+    private static final byte[] SSE_REASONING_SUMMARY_DELTA =
+            SseFrameWriter.eventDataPrefix("response.reasoning_summary_text.delta");
+    private static final byte[] SSE_FUNCTION_ARGS_DELTA =
+            SseFrameWriter.eventDataPrefix("response.function_call_arguments.delta");
+    private static final byte[] SSE_CONTENT_PART_DONE =
+            SseFrameWriter.eventDataPrefix("response.content_part.done");
+    private static final byte[] SSE_OUTPUT_ITEM_DONE =
+            SseFrameWriter.eventDataPrefix("response.output_item.done");
+    private static final byte[] SSE_RESPONSE_COMPLETED =
+            SseFrameWriter.eventDataPrefix("response.completed");
+    private static final byte[] SSE_RESPONSE_INCOMPLETE =
+            SseFrameWriter.eventDataPrefix("response.incomplete");
+    private static final byte[] SSE_RESPONSE_FAILED =
+            SseFrameWriter.eventDataPrefix("response.failed");
+
     private final class ResponsesStreamWriter implements ProtocolStreamWriter {
 
         private final StreamWriteContext context;
@@ -2239,80 +2265,103 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         }
 
         @Override
-        public List<SseEvent> write(IrStreamEvent event) {
+        public void writeTo(IrStreamEvent event, OutputStream sseOut) {
             if (event == null) {
                 throw new IllegalArgumentException("event must not be null");
+            }
+            if (sseOut == null) {
+                throw new IllegalArgumentException("sseOut must not be null");
             }
             if (terminal) {
                 throw ProtocolException.invalidRequest(
                         "responses writer received an event after terminal event");
             }
-            return switch (event) {
-                case IrStreamEvent.ResponseStart start -> start(start);
-                case IrStreamEvent.MessageStart ignored -> {
-                    messageOutputIndex = null;
-                    yield List.of();
-                }
-                case IrStreamEvent.ContentBlockStart start -> contentBlockStart(start);
-                case IrStreamEvent.ContentBlockDelta delta -> contentBlockDelta(delta);
-                case IrStreamEvent.ContentBlockStop stop -> contentBlockStop(stop);
-                case IrStreamEvent.ToolInputDelta delta -> toolInputDelta(delta);
+            switch (event) {
+                case IrStreamEvent.ResponseStart start -> start(start, sseOut);
+                case IrStreamEvent.MessageStart ignored -> messageOutputIndex = null;
+                case IrStreamEvent.ContentBlockStart start -> contentBlockStart(start, sseOut);
+                case IrStreamEvent.ContentBlockDelta delta -> contentBlockDelta(delta, sseOut);
+                case IrStreamEvent.ContentBlockStop stop -> contentBlockStop(stop.index(), sseOut);
+                case IrStreamEvent.ToolInputDelta delta -> toolInputDelta(delta, sseOut);
                 case IrStreamEvent.ThinkingSignatureDelta ignored ->
                         throw ProtocolException.invalidRequest(
                                 "responses cannot replay anthropic thinking signatures");
-                case IrStreamEvent.ThinkingBlockCompleted completed -> thinkingCompleted(completed);
-                case IrStreamEvent.UsageEvent usageEvent -> {
-                    usage = usageEvent.usage();
-                    yield List.of();
-                }
-                case IrStreamEvent.ResponseCompleted completed -> complete(completed);
-                case IrStreamEvent.ErrorEvent error -> failed(error);
-            };
+                case IrStreamEvent.ThinkingBlockCompleted completed ->
+                        thinkingCompleted(completed, sseOut);
+                case IrStreamEvent.UsageEvent usageEvent -> usage = usageEvent.usage();
+                case IrStreamEvent.ResponseCompleted completed -> complete(completed, sseOut);
+                case IrStreamEvent.ErrorEvent error -> failed(error, sseOut);
+            }
         }
 
-        private List<SseEvent> start(IrStreamEvent.ResponseStart start) {
+        private void start(IrStreamEvent.ResponseStart start, OutputStream sseOut) {
             id = start.id();
             model = start.model();
             createdAt = start.createdAt();
             started = true;
-            ObjectNode response = baseResponse("in_progress");
-            response.putArray("output");
-            return List.of(sse("response.created", event("response.created", response)));
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_RESPONSE_CREATED, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "response.created");
+                gen.writeObjectPropertyStart("response");
+                writeBaseResponseFields(gen, "in_progress");
+                gen.writeArrayPropertyStart("output");
+                gen.writeEndArray();
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
         }
 
-        private List<SseEvent> contentBlockStart(IrStreamEvent.ContentBlockStart start) {
+        private void contentBlockStart(
+                IrStreamEvent.ContentBlockStart start,
+                OutputStream sseOut
+        ) {
             requireStarted();
-            return switch (start.type()) {
+            switch (start.type()) {
                 case TEXT, REFUSAL -> {
-                    List<SseEvent> events = new ArrayList<>();
                     if (messageOutputIndex == null) {
                         messageOutputIndex = nextOutputIndex++;
                         nextContentIndex = 0;
-                        ObjectNode message = JsonSupport.objectNode();
-                        message.put("type", "message");
-                        message.put("id", "msg_" + id + "_" + messageOutputIndex);
-                        message.put("role", "assistant");
-                        message.put("status", "in_progress");
-                        message.putArray("content");
-                        ObjectNode added = event("response.output_item.added", null);
-                        added.put("output_index", messageOutputIndex);
-                        added.set("item", message);
-                        events.add(sse("response.output_item.added", added));
+                        int msgOutIdx = messageOutputIndex;
+                        String msgId = "msg_" + id + "_" + msgOutIdx;
+                        SseFrameWriter.writeJsonEvent(sseOut, SSE_OUTPUT_ITEM_ADDED, gen -> {
+                            gen.writeStartObject();
+                            gen.writeStringProperty("type", "response.output_item.added");
+                            gen.writeNumberProperty("output_index", msgOutIdx);
+                            gen.writeObjectPropertyStart("item");
+                            gen.writeStringProperty("type", "message");
+                            gen.writeStringProperty("id", msgId);
+                            gen.writeStringProperty("role", "assistant");
+                            gen.writeStringProperty("status", "in_progress");
+                            gen.writeArrayPropertyStart("content");
+                            gen.writeEndArray();
+                            gen.writeEndObject();
+                            gen.writeEndObject();
+                        });
                     }
                     int contentIndex = nextContentIndex++;
                     OutputBlock block = new OutputBlock(
                             start.type(), messageOutputIndex, contentIndex, null, null);
                     block.itemId = "msg_" + id + "_" + messageOutputIndex;
                     outputBlocks.put(start.index(), block);
-                    ObjectNode part = writeContentPart(start.type() == TEXT
-                            ? new IrContentBlock.TextBlock("") : new IrContentBlock.RefusalBlock(""), true);
-                    ObjectNode added = event("response.content_part.added", null);
-                    added.put("item_id", block.itemId);
-                    added.put("output_index", block.outputIndex);
-                    added.put("content_index", contentIndex);
-                    added.set("part", part);
-                    events.add(sse("response.content_part.added", added));
-                    yield events;
+                    SseFrameWriter.writeJsonEvent(sseOut, SSE_CONTENT_PART_ADDED, gen -> {
+                        gen.writeStartObject();
+                        gen.writeStringProperty("type", "response.content_part.added");
+                        gen.writeStringProperty("item_id", block.itemId);
+                        gen.writeNumberProperty("output_index", block.outputIndex);
+                        gen.writeNumberProperty("content_index", contentIndex);
+                        gen.writeObjectPropertyStart("part");
+                        if (start.type() == TEXT) {
+                            gen.writeStringProperty("type", "output_text");
+                            gen.writeStringProperty("text", "");
+                            gen.writeArrayPropertyStart("annotations");
+                            gen.writeEndArray();
+                        } else {
+                            gen.writeStringProperty("type", "refusal");
+                            gen.writeStringProperty("refusal", "");
+                        }
+                        gen.writeEndObject();
+                        gen.writeEndObject();
+                    });
                 }
                 case TOOL_CALL -> {
                     messageOutputIndex = null;
@@ -2321,17 +2370,20 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                             TOOL_CALL, outputIndex, 0, start.id(), start.name());
                     block.itemId = "fc_" + nextToolIndex++;
                     outputBlocks.put(start.index(), block);
-                    ObjectNode item = JsonSupport.objectNode();
-                    item.put("type", "function_call");
-                    item.put("id", block.itemId);
-                    item.put("call_id", start.id());
-                    item.put("name", start.name());
-                    item.put("arguments", "");
-                    item.put("status", "in_progress");
-                    ObjectNode added = event("response.output_item.added", null);
-                    added.put("output_index", outputIndex);
-                    added.set("item", item);
-                    yield List.of(sse("response.output_item.added", added));
+                    SseFrameWriter.writeJsonEvent(sseOut, SSE_OUTPUT_ITEM_ADDED, gen -> {
+                        gen.writeStartObject();
+                        gen.writeStringProperty("type", "response.output_item.added");
+                        gen.writeNumberProperty("output_index", outputIndex);
+                        gen.writeObjectPropertyStart("item");
+                        gen.writeStringProperty("type", "function_call");
+                        gen.writeStringProperty("id", block.itemId);
+                        gen.writeStringProperty("call_id", start.id());
+                        gen.writeStringProperty("name", start.name());
+                        gen.writeStringProperty("arguments", "");
+                        gen.writeStringProperty("status", "in_progress");
+                        gen.writeEndObject();
+                        gen.writeEndObject();
+                    });
                 }
                 case THINKING -> {
                     messageOutputIndex = null;
@@ -2354,53 +2406,69 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     if (block.replay == null) {
                         item.putArray("summary");
                     }
-                    ObjectNode added = event("response.output_item.added", null);
-                    added.put("output_index", outputIndex);
-                    added.set("item", item);
-                    yield List.of(sse("response.output_item.added", added));
+                    SseFrameWriter.writeJsonEvent(sseOut, SSE_OUTPUT_ITEM_ADDED, gen -> {
+                        gen.writeStartObject();
+                        gen.writeStringProperty("type", "response.output_item.added");
+                        gen.writeNumberProperty("output_index", outputIndex);
+                        gen.writeName("item");
+                        gen.writeTree(item);
+                        gen.writeEndObject();
+                    });
                 }
                 default -> throw ProtocolException.invalidRequest(
                         "responses does not support " + start.type() + " output blocks");
-            };
+            }
         }
 
-        private List<SseEvent> contentBlockDelta(IrStreamEvent.ContentBlockDelta delta) {
+        private void contentBlockDelta(
+                IrStreamEvent.ContentBlockDelta delta,
+                OutputStream sseOut
+        ) {
             requireStarted();
             OutputBlock block = requireBlock(delta.index());
-            return switch (delta.type()) {
+            switch (delta.type()) {
                 case TEXT -> {
                     block.text.append(delta.delta());
-                    ObjectNode event = event("response.output_text.delta", null);
-                    event.put("item_id", block.itemId);
-                    event.put("output_index", block.outputIndex);
-                    event.put("content_index", block.contentIndex);
-                    event.put("delta", delta.delta());
-                    yield List.of(sse("response.output_text.delta", event));
+                    SseFrameWriter.writeJsonEvent(sseOut, SSE_OUTPUT_TEXT_DELTA, gen -> {
+                        gen.writeStartObject();
+                        gen.writeStringProperty("type", "response.output_text.delta");
+                        gen.writeStringProperty("item_id", block.itemId);
+                        gen.writeNumberProperty("output_index", block.outputIndex);
+                        gen.writeNumberProperty("content_index", block.contentIndex);
+                        gen.writeStringProperty("delta", delta.delta());
+                        gen.writeEndObject();
+                    });
                 }
                 case REFUSAL -> {
                     block.text.append(delta.delta());
-                    ObjectNode event = event("response.refusal.delta", null);
-                    event.put("item_id", block.itemId);
-                    event.put("output_index", block.outputIndex);
-                    event.put("content_index", block.contentIndex);
-                    event.put("delta", delta.delta());
-                    yield List.of(sse("response.refusal.delta", event));
+                    SseFrameWriter.writeJsonEvent(sseOut, SSE_REFUSAL_DELTA, gen -> {
+                        gen.writeStartObject();
+                        gen.writeStringProperty("type", "response.refusal.delta");
+                        gen.writeStringProperty("item_id", block.itemId);
+                        gen.writeNumberProperty("output_index", block.outputIndex);
+                        gen.writeNumberProperty("content_index", block.contentIndex);
+                        gen.writeStringProperty("delta", delta.delta());
+                        gen.writeEndObject();
+                    });
                 }
                 case THINKING -> {
                     block.thinking.append(delta.delta());
-                    ObjectNode event = event("response.reasoning_summary_text.delta", null);
-                    event.put("item_id", block.itemId);
-                    event.put("output_index", block.outputIndex);
-                    event.put("summary_index", 0);
-                    event.put("delta", delta.delta());
-                    yield List.of(sse("response.reasoning_summary_text.delta", event));
+                    SseFrameWriter.writeJsonEvent(sseOut, SSE_REASONING_SUMMARY_DELTA, gen -> {
+                        gen.writeStartObject();
+                        gen.writeStringProperty("type", "response.reasoning_summary_text.delta");
+                        gen.writeStringProperty("item_id", block.itemId);
+                        gen.writeNumberProperty("output_index", block.outputIndex);
+                        gen.writeNumberProperty("summary_index", 0);
+                        gen.writeStringProperty("delta", delta.delta());
+                        gen.writeEndObject();
+                    });
                 }
                 default -> throw ProtocolException.invalidRequest(
                         "responses does not support " + delta.type() + " deltas");
-            };
+            }
         }
 
-        private List<SseEvent> toolInputDelta(IrStreamEvent.ToolInputDelta delta) {
+        private void toolInputDelta(IrStreamEvent.ToolInputDelta delta, OutputStream sseOut) {
             requireStarted();
             OutputBlock block = requireBlock(delta.index());
             if (block.type != TOOL_CALL) {
@@ -2408,88 +2476,161 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                         "responses tool input delta references a non-tool block");
             }
             block.arguments.append(delta.partialJson());
-            ObjectNode event = event("response.function_call_arguments.delta", null);
-            event.put("item_id", block.itemId);
-            event.put("output_index", block.outputIndex);
-            event.put("delta", delta.partialJson());
-            return List.of(sse("response.function_call_arguments.delta", event));
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_FUNCTION_ARGS_DELTA, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "response.function_call_arguments.delta");
+                gen.writeStringProperty("item_id", block.itemId);
+                gen.writeNumberProperty("output_index", block.outputIndex);
+                gen.writeStringProperty("delta", delta.partialJson());
+                gen.writeEndObject();
+            });
         }
 
-        private List<SseEvent> contentBlockStop(IrStreamEvent.ContentBlockStop stop) {
-            OutputBlock block = requireBlock(stop.index());
+        private void contentBlockStop(int blockIndex, OutputStream sseOut) {
+            OutputBlock block = requireBlock(blockIndex);
             if (block.stopped || (block.type != TEXT && block.type != REFUSAL)) {
-                return List.of();
+                return;
             }
             block.stopped = true;
-            ObjectNode done = event("response.content_part.done", null);
-            done.put("item_id", block.itemId);
-            done.put("output_index", block.outputIndex);
-            done.put("content_index", block.contentIndex);
-            done.set("part", writeContentPart(block.type == TEXT
-                    ? new IrContentBlock.TextBlock(block.text.toString())
-                    : new IrContentBlock.RefusalBlock(block.text.toString()), true));
-            return List.of(sse("response.content_part.done", done));
+            String textValue = block.text.toString();
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_CONTENT_PART_DONE, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "response.content_part.done");
+                gen.writeStringProperty("item_id", block.itemId);
+                gen.writeNumberProperty("output_index", block.outputIndex);
+                gen.writeNumberProperty("content_index", block.contentIndex);
+                gen.writeObjectPropertyStart("part");
+                if (block.type == TEXT) {
+                    gen.writeStringProperty("type", "output_text");
+                    gen.writeStringProperty("text", textValue);
+                    gen.writeArrayPropertyStart("annotations");
+                    gen.writeEndArray();
+                } else {
+                    gen.writeStringProperty("type", "refusal");
+                    gen.writeStringProperty("refusal", textValue);
+                }
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
         }
 
-        private List<SseEvent> thinkingCompleted(IrStreamEvent.ThinkingBlockCompleted completed) {
+        private void thinkingCompleted(
+                IrStreamEvent.ThinkingBlockCompleted completed,
+                OutputStream sseOut
+        ) {
             OutputBlock block = requireBlock(completed.index());
             if (block.type != THINKING
                     || !(completed.block().replay() instanceof IrThinkingReplay.OpenAiResponses replay)
                     || !replay.id().equals(block.itemId)) {
-                throw ProtocolException.invalidRequest("responses thinking completion has incompatible replay data");
+                throw ProtocolException.invalidRequest(
+                        "responses thinking completion has incompatible replay data");
             }
             block.replay = replay;
             block.thinkingCompleted = true;
-            ObjectNode done = event("response.output_item.done", null);
-            done.put("output_index", block.outputIndex);
-            done.set("item", writeReasoningItem(completed.block()));
-            return List.of(sse("response.output_item.done", done));
+            ObjectNode reasoningItem = writeReasoningItem(completed.block());
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_OUTPUT_ITEM_DONE, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "response.output_item.done");
+                gen.writeNumberProperty("output_index", block.outputIndex);
+                gen.writeName("item");
+                gen.writeTree(reasoningItem);
+                gen.writeEndObject();
+            });
         }
 
-        private List<SseEvent> complete(IrStreamEvent.ResponseCompleted completed) {
+        private void complete(IrStreamEvent.ResponseCompleted completed, OutputStream sseOut) {
             requireStarted();
-            ObjectNode response = baseResponse(responseStatus(completed.finishReason()));
-            ArrayNode output = response.putArray("output");
+            ArrayNode output = JsonSupport.arrayNode();
             writeStreamOutput(output);
-            if (usage != null) {
-                response.set("usage", writeUsage(usage));
-            }
-            if (completed.finishReason() == IrFinishReason.LENGTH) {
-                response.putObject("incomplete_details").put("reason", "max_output_tokens");
-            } else if (completed.finishReason() == IrFinishReason.CONTENT_FILTER) {
-                response.putObject("incomplete_details").put("reason", "content_filter");
-            }
-            String eventName = completed.finishReason() == IrFinishReason.LENGTH
-                    || completed.finishReason() == IrFinishReason.CONTENT_FILTER
-                    ? "response.incomplete" : "response.completed";
-            List<SseEvent> events = new ArrayList<>();
             for (int index : outputBlocks.keySet()) {
-                events.addAll(contentBlockStop(new IrStreamEvent.ContentBlockStop(index)));
+                contentBlockStop(index, sseOut);
             }
             for (int outputIndex = 0; outputIndex < output.size(); outputIndex++) {
                 final int current = outputIndex;
-                boolean alreadyDone = outputBlocks.values().stream().anyMatch(block ->
-                        block.outputIndex == current && block.thinkingCompleted);
+                boolean alreadyDone = false;
+                for (OutputBlock block : outputBlocks.values()) {
+                    if (block.outputIndex == current && block.thinkingCompleted) {
+                        alreadyDone = true;
+                        break;
+                    }
+                }
                 if (!alreadyDone) {
-                    ObjectNode done = event("response.output_item.done", null);
-                    done.put("output_index", outputIndex);
-                    done.set("item", output.get(outputIndex));
-                    events.add(sse("response.output_item.done", done));
+                    JsonNode itemNode = output.get(outputIndex);
+                    SseFrameWriter.writeJsonEvent(sseOut, SSE_OUTPUT_ITEM_DONE, gen -> {
+                        gen.writeStartObject();
+                        gen.writeStringProperty("type", "response.output_item.done");
+                        gen.writeNumberProperty("output_index", current);
+                        gen.writeName("item");
+                        gen.writeTree(itemNode);
+                        gen.writeEndObject();
+                    });
                 }
             }
-            events.add(sse(eventName, event(eventName, response)));
+            boolean incomplete = completed.finishReason() == IrFinishReason.LENGTH
+                    || completed.finishReason() == IrFinishReason.CONTENT_FILTER;
+            byte[] prefix = incomplete ? SSE_RESPONSE_INCOMPLETE : SSE_RESPONSE_COMPLETED;
+            String eventName = incomplete ? "response.incomplete" : "response.completed";
+            String status = responseStatus(completed.finishReason());
+            ObjectNode usageNode = usage == null ? null : writeUsage(usage);
+            SseFrameWriter.writeJsonEvent(sseOut, prefix, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", eventName);
+                gen.writeObjectPropertyStart("response");
+                writeBaseResponseFields(gen, status);
+                gen.writeName("output");
+                gen.writeTree(output);
+                if (usageNode != null) {
+                    gen.writeName("usage");
+                    gen.writeTree(usageNode);
+                }
+                if (completed.finishReason() == IrFinishReason.LENGTH) {
+                    gen.writeObjectPropertyStart("incomplete_details");
+                    gen.writeStringProperty("reason", "max_output_tokens");
+                    gen.writeEndObject();
+                } else if (completed.finishReason() == IrFinishReason.CONTENT_FILTER) {
+                    gen.writeObjectPropertyStart("incomplete_details");
+                    gen.writeStringProperty("reason", "content_filter");
+                    gen.writeEndObject();
+                }
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
             terminal = true;
-            return events;
         }
 
-        private List<SseEvent> failed(IrStreamEvent.ErrorEvent error) {
+        private void failed(IrStreamEvent.ErrorEvent error, OutputStream sseOut) {
             terminal = true;
-            ObjectNode response = baseResponse("failed");
-            ObjectNode errorNode = response.putObject("error");
-            errorNode.put("code", error.error().code() == null
-                    ? error.error().type().name().toLowerCase() : error.error().code());
-            errorNode.put("message", error.error().message());
-            return List.of(sse("response.failed", event("response.failed", response)));
+            String code = error.error().code() == null
+                    ? error.error().type().name().toLowerCase() : error.error().code();
+            SseFrameWriter.writeJsonEvent(sseOut, SSE_RESPONSE_FAILED, gen -> {
+                gen.writeStartObject();
+                gen.writeStringProperty("type", "response.failed");
+                gen.writeObjectPropertyStart("response");
+                writeBaseResponseFields(gen, "failed");
+                gen.writeObjectPropertyStart("error");
+                gen.writeStringProperty("code", code);
+                gen.writeStringProperty("message", error.error().message());
+                gen.writeEndObject();
+                gen.writeEndObject();
+                gen.writeEndObject();
+            });
+        }
+
+        private void writeBaseResponseFields(JsonGenerator gen, String status) {
+            if (id == null) {
+                gen.writeNullProperty("id");
+            } else {
+                gen.writeStringProperty("id", id);
+            }
+            gen.writeStringProperty("object", "response");
+            gen.writeNumberProperty("created_at", createdAt);
+            String resolvedModel = model == null ? context.model() : model;
+            if (resolvedModel == null) {
+                gen.writeNullProperty("model");
+            } else {
+                gen.writeStringProperty("model", resolvedModel);
+            }
+            gen.writeStringProperty("status", status);
         }
 
         private void writeStreamOutput(ArrayNode output) {
@@ -2529,28 +2670,6 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                 }
             }
             items.values().forEach(output::add);
-        }
-
-        private ObjectNode baseResponse(String status) {
-            ObjectNode response = JsonSupport.objectNode();
-            response.put("id", id);
-            response.put("object", "response");
-            response.put("created_at", createdAt);
-            response.put("model", model == null ? context.model() : model);
-            response.put("status", status);
-            return response;
-        }
-
-        private ObjectNode event(String type, ObjectNode payload) {
-            ObjectNode event = JsonSupport.objectNode().put("type", type);
-            if (payload != null) {
-                event.set("response", payload);
-            }
-            return event;
-        }
-
-        private SseEvent sse(String type, ObjectNode payload) {
-            return SseEvent.event(type, JsonSupport.write(payload));
         }
 
         private void requireStarted() {
