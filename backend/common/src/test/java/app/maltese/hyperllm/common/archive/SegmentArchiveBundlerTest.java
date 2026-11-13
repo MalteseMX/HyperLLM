@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -15,7 +16,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,6 +73,123 @@ class SegmentArchiveBundlerTest {
     }
 
     @Test
+    void batchesAsyncRecordsIntoSingleZstdMicroBlockAndMergesSameBlockRangeRead(@TempDir Path spoolDir) throws Exception {
+        InMemoryArchiveStore store = new InMemoryArchiveStore();
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-04-01T10:00:00Z"), ZoneOffset.UTC);
+
+        try (SegmentArchiveBundler bundler = new SegmentArchiveBundler(
+                "hyperllm-archive",
+                RetentionTier.STANDARD,
+                "gw-batch",
+                spoolDir,
+                10 * 1024 * 1024,
+                Duration.ofSeconds(60),
+                2 * 1024 * 1024,
+                Duration.ofMillis(40),
+                16 * 1024 * 1024,
+                1,
+                store,
+                objectMapper,
+                fixedClock)) {
+
+            String rawReq = "{\"model\":\"bench\",\"messages\":[{\"role\":\"user\",\"content\":\""
+                    + "repeated context ".repeat(1000) + "\"}]}";
+            RequestArchivePayload full = samplePayload("reply body", false).withRequestBody(rawReq);
+            RequestArchivePayload metaOnly = full.withRequestBody(null);
+
+            byte[] reqBytes = rawReq.getBytes(StandardCharsets.UTF_8);
+            byte[] metaBytes = objectMapper.writeValueAsBytes(metaOnly);
+
+            CompletableFuture<ArchivePointer> reqFuture = bundler.appendAsync(reqBytes);
+            CompletableFuture<ArchivePointer> metaFuture = bundler.appendAsync(metaBytes);
+
+            ArchivePointer reqPtr = reqFuture.get(5, TimeUnit.SECONDS);
+            ArchivePointer metaPtr = metaFuture.get(5, TimeUnit.SECONDS);
+
+            assertThat(reqPtr).isNotNull();
+            assertThat(metaPtr).isNotNull();
+            assertThat(reqPtr.sameBlock(metaPtr)).isTrue();
+            assertThat(reqPtr.recordOffset()).isZero();
+            assertThat(reqPtr.recordLength()).isEqualTo(reqBytes.length);
+            assertThat(metaPtr.recordOffset()).isEqualTo(reqBytes.length);
+            assertThat(metaPtr.recordLength()).isEqualTo(metaBytes.length);
+            assertThat(bundler.queuedBytes()).isZero();
+
+            bundler.flushSync();
+
+            store.downloadCalls.set(0);
+            RequestArchivePayload reconstructed = store.readPayload(reqPtr, metaPtr, objectMapper);
+            assertThat(reconstructed).isEqualTo(full);
+            // Same-block optimization: only 1 S3 range download needed for both request and metadata!
+            assertThat(store.downloadCalls.get()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void readsSplitRequestAndResponseAcrossDifferentBlocks(@TempDir Path spoolDir) throws Exception {
+        InMemoryArchiveStore store = new InMemoryArchiveStore();
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-04-01T10:00:00Z"), ZoneOffset.UTC);
+
+        try (SegmentArchiveBundler bundler = new SegmentArchiveBundler(
+                "hyperllm-archive",
+                RetentionTier.STANDARD,
+                "gw-split",
+                spoolDir,
+                10 * 1024 * 1024,
+                Duration.ofSeconds(60),
+                1024,
+                Duration.ofMillis(10),
+                16 * 1024 * 1024,
+                1,
+                store,
+                objectMapper,
+                fixedClock)) {
+
+            String rawReq = "{\"prompt\":\"" + "x".repeat(2048) + "\"}";
+            RequestArchivePayload full = samplePayload("later response", false).withRequestBody(rawReq);
+            RequestArchivePayload metaOnly = full.withRequestBody(null);
+
+            ArchivePointer reqPtr = bundler.appendAsync(rawReq.getBytes(StandardCharsets.UTF_8))
+                    .get(5, TimeUnit.SECONDS);
+            ArchivePointer metaPtr = bundler.appendAsync(objectMapper.writeValueAsBytes(metaOnly))
+                    .get(5, TimeUnit.SECONDS);
+
+            assertThat(reqPtr.sameBlock(metaPtr)).isFalse();
+            bundler.flushSync();
+
+            RequestArchivePayload reconstructed = store.readPayload(reqPtr, metaPtr, objectMapper);
+            assertThat(reconstructed).isEqualTo(full);
+        }
+    }
+
+    @Test
+    void dropsRecordsWhenByteBudgetIsExceededWithoutBlocking(@TempDir Path spoolDir) throws Exception {
+        InMemoryArchiveStore store = new InMemoryArchiveStore();
+
+        try (SegmentArchiveBundler bundler = new SegmentArchiveBundler(
+                "hyperllm-archive",
+                RetentionTier.STANDARD,
+                "gw-budget",
+                spoolDir,
+                10 * 1024 * 1024,
+                Duration.ofSeconds(60),
+                1024 * 1024,
+                Duration.ofMillis(50),
+                1024, // 1KB byte budget
+                1,
+                store,
+                objectMapper,
+                Clock.systemUTC())) {
+
+            // Single record exceeding entire byte budget is immediately dropped
+            ArchivePointer dropped = bundler.appendAsync(new byte[2048]).get(2, TimeUnit.SECONDS);
+            assertThat(dropped).isNull();
+            assertThat(bundler.droppedCount()).isEqualTo(1);
+            assertThat(bundler.queuedBytes()).isZero();
+        }
+    }
+
+    @Test
     void rotatesSegmentWhenMaxBundleBytesIsReached(@TempDir Path spoolDir) throws Exception {
         InMemoryArchiveStore store = new InMemoryArchiveStore();
         Clock fixedClock = Clock.fixed(Instant.parse("2026-04-01T10:00:00Z"), ZoneOffset.UTC);
@@ -79,7 +199,7 @@ class SegmentArchiveBundlerTest {
                 RetentionTier.ZDR,
                 "gw-2",
                 spoolDir,
-                350,
+                200,
                 Duration.ofSeconds(60),
                 store,
                 objectMapper,
@@ -176,6 +296,7 @@ class SegmentArchiveBundlerTest {
     private static final class InMemoryArchiveStore implements ArchiveStore {
         private final Map<String, byte[]> objects = new ConcurrentHashMap<>();
         private final AtomicInteger failNextUploads = new AtomicInteger(0);
+        private final AtomicInteger downloadCalls = new AtomicInteger(0);
 
         @Override
         public void ensureBucketAndLifecycle(String bucket) {
@@ -195,6 +316,7 @@ class SegmentArchiveBundlerTest {
 
         @Override
         public byte[] downloadRange(String bucket, String key, long offset, int length) {
+            downloadCalls.incrementAndGet();
             byte[] data = objects.get(key);
             if (data == null) {
                 throw new IllegalArgumentException("missing key: " + key);

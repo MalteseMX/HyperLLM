@@ -24,6 +24,27 @@ public record RequestArchivePayload(
         ArchivedResponse response
 ) {
 
+    public RequestArchivePayload withRequestBody(String updatedRequestBody) {
+        return new RequestArchivePayload(
+                requestId,
+                occurredAt,
+                workspaceId,
+                projectId,
+                apiKeyId,
+                model,
+                inboundProtocol,
+                upstreamProtocol,
+                stream,
+                zdr,
+                riskFlagged,
+                retentionTier,
+                statusCode,
+                outcome,
+                errorType,
+                updatedRequestBody,
+                response);
+    }
+
     public record ArchivedResponse(
             String text,
             String thinking,
