@@ -7,11 +7,18 @@ import app.maltese.hyperllm.domain.shared.TokenUsage;
 import app.maltese.hyperllm.gateway.config.EstimateProperties;
 import org.springframework.stereotype.Service;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.ByteOrder;
 
 @Service
 public class BillingEstimator {
+
+    private static final VarHandle LONG_ARRAY_VIEW =
+            MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.nativeOrder());
+    private static final long HIGH_BITS = 0x8080808080808080L;
 
     private final EstimateProperties properties;
 
@@ -53,13 +60,20 @@ public class BillingEstimator {
         if (bytes == null || bytes.length == 0) {
             return 0;
         }
-        int count = 0;
-        for (byte b : bytes) {
-            if ((b & 0xC0) != 0x80) {
-                count++;
+        int len = bytes.length;
+        int continuations = 0;
+        int i = 0;
+        int limit = len & ~7;
+        for (; i < limit; i += 8) {
+            long w = (long) LONG_ARRAY_VIEW.get(bytes, i);
+            continuations += Long.bitCount(w & (~w << 1) & HIGH_BITS);
+        }
+        for (; i < len; i++) {
+            if ((bytes[i] & 0xC0) == 0x80) {
+                continuations++;
             }
         }
-        return count;
+        return len - continuations;
     }
 
     public record Estimate(TokenUsage usage, Money cost) {
