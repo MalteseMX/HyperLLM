@@ -22,3 +22,14 @@ Gateway 上游连接池支持通过环境变量调整：
 
 - `HYPERLLM_UPSTREAM_MAX_CONNECTIONS`（默认 `512`）：上游 Reactor Netty 连接池最大连接数；
 - `HYPERLLM_UPSTREAM_PENDING_ACQUIRE_TIMEOUT`（默认 `10s`）：等待可用上游连接的超时时间。
+
+Gateway 请求/响应归档采用微块级 Zstd 压缩与请求/响应分离异步落盘，支持通过环境变量调整：
+
+- `HYPERLLM_ARCHIVE_ENABLED`（默认 `true`）：是否开启请求与响应载荷归档；
+- `HYPERLLM_ARCHIVE_SPOOL_DIR`（默认 `${java.io.tmpdir}/hyperllm-archive-spool`）：本地待上传段目录（生产环境建议指向独立 NVMe 盘）；
+- `HYPERLLM_ARCHIVE_MAX_BUNDLE_BYTES`（默认 `104857600`，100 MiB）：单个 `.seg` 对象轮转大小；
+- `HYPERLLM_ARCHIVE_FLUSH_INTERVAL`（默认 `30s`）：活跃 `.seg` 对象最长刷盘间隔；
+- `HYPERLLM_ARCHIVE_MAX_BLOCK_RAW_BYTES`（默认 `2097152`，2 MiB）：单个 Zstd 微块最大未压缩字节数；
+- `HYPERLLM_ARCHIVE_MAX_BLOCK_LINGER`（默认 `50ms`）：微块最长攒批等待时间；
+- `HYPERLLM_ARCHIVE_MAX_QUEUED_BYTES`（默认 `67108864`，64 MiB）：每个保留层级待归档队列的内存字节上限，超限时降级跳过归档以保护在线转发；
+- `HYPERLLM_ARCHIVE_COMPRESSION_LEVEL`（默认 `1`）：Zstd 压缩级别。
