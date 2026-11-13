@@ -17,6 +17,10 @@ public interface ProtocolAdapter {
 
     IrRequest readRequest(JsonNode wire);
 
+    default IrRequest readRequest(byte[] utf8Body) {
+        return readRequest(JsonSupport.parse(utf8Body));
+    }
+
     void writeRequest(IrRequest request, JsonGenerator generator);
 
     default JsonNode writeRequest(IrRequest request) {

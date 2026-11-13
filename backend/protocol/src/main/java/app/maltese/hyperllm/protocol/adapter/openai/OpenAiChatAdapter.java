@@ -25,8 +25,10 @@ import app.maltese.hyperllm.protocol.ir.UsageSource;
 import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.json.JsonText;
+import app.maltese.hyperllm.protocol.json.Utf8JsonCursor;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
 import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -111,6 +113,99 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
     @Override
     public Protocol protocol() {
         return Protocol.OPENAI_CHAT;
+    }
+
+    private static final int PART_BIT_TYPE = 1 << 0;
+    private static final int PART_BIT_TEXT = 1 << 1;
+    private static final int PART_BIT_IMAGE_URL = 1 << 2;
+    private static final int PART_BIT_FILE = 1 << 3;
+
+    private static final int PART_MASK_TEXT = PART_BIT_TYPE | PART_BIT_TEXT;
+    private static final int PART_MASK_IMAGE_URL = PART_BIT_TYPE | PART_BIT_IMAGE_URL;
+    private static final int PART_MASK_FILE = PART_BIT_TYPE | PART_BIT_FILE;
+
+    @Override
+    public IrRequest readRequest(byte[] utf8Body) {
+        try (Utf8JsonCursor cursor = new Utf8JsonCursor(utf8Body)) {
+            if (cursor.nextToken() == null) {
+                throw ProtocolException.invalidRequest("JSON body must not be empty");
+            }
+            cursor.requireObject("chat request");
+
+            String model = null;
+            List<IrMessage> messages = null;
+            Double temperature = null;
+            Double topP = null;
+            Integer maxTokens = null;
+            Integer maxCompletionTokens = null;
+            List<String> stop = List.of();
+            boolean stream = false;
+            boolean includeUsage = false;
+            JsonNode toolsNode = null;
+            JsonNode toolChoiceNode = null;
+            Boolean parallelToolCalls = null;
+
+            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                String field = cursor.currentName();
+                cursor.nextToken();
+                switch (field) {
+                    case "model" -> model = cursor.readRequiredString("chat request", "model");
+                    case "messages" -> {
+                        cursor.requireArray("chat request", "messages");
+                        messages = new ArrayList<>();
+                        int index = 0;
+                        while (cursor.nextToken() != JsonToken.END_ARRAY) {
+                            messages.add(readMessage(cursor, "chat message[" + index + "]"));
+                            index++;
+                        }
+                    }
+                    case "temperature" -> temperature = cursor.readDouble("chat request", "temperature");
+                    case "top_p" -> topP = cursor.readDouble("chat request", "top_p");
+                    case "max_tokens" -> maxTokens = cursor.readInt("chat request", "max_tokens");
+                    case "max_completion_tokens" -> maxCompletionTokens = cursor.readInt(
+                            "chat request", "max_completion_tokens");
+                    case "stop" -> stop = readStop(cursor);
+                    case "stream" -> stream = cursor.readBoolean("chat request", "stream");
+                    case "stream_options" -> includeUsage = readStreamOptions(cursor);
+                    case "tools" -> toolsNode = cursor.readTree();
+                    case "tool_choice" -> toolChoiceNode = cursor.readTree();
+                    case "parallel_tool_calls" -> parallelToolCalls = cursor.readBoolean(
+                            "chat request", "parallel_tool_calls");
+                    default -> throw ProtocolException.invalidRequest(
+                            "chat request contains unknown field '" + field + "'");
+                }
+            }
+
+            if (model == null) {
+                throw ProtocolException.invalidRequest("chat request requires field 'model'");
+            }
+            if (messages == null) {
+                throw ProtocolException.invalidRequest("chat request requires field 'messages'");
+            }
+            if (messages.isEmpty()) {
+                throw ProtocolException.invalidRequest("chat request requires messages");
+            }
+            if (maxTokens != null && maxCompletionTokens != null) {
+                throw ProtocolException.invalidRequest(
+                        "chat request cannot contain both max_tokens and max_completion_tokens");
+            }
+            Integer resolvedMaxTokens = maxTokens != null ? maxTokens : maxCompletionTokens;
+            List<IrTool> tools = readTools(toolsNode);
+            IrToolChoice toolChoice = readToolChoice(toolChoiceNode, tools);
+
+            return new IrRequest(
+                    model,
+                    messages,
+                    stream,
+                    includeUsage,
+                    resolvedMaxTokens,
+                    temperature,
+                    topP,
+                    stop,
+                    tools,
+                    toolChoice,
+                    parallelToolCalls);
+        }
     }
 
     @Override
@@ -365,6 +460,250 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             throw new IllegalArgumentException("context must not be null");
         }
         return new OpenAiChatStreamWriter(context);
+    }
+
+    private static boolean readStreamOptions(Utf8JsonCursor cursor) {
+        cursor.requireObject("chat stream_options");
+        boolean includeUsage = false;
+        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+            String field = cursor.currentName();
+            cursor.nextToken();
+            if ("include_usage".equals(field)) {
+                includeUsage = cursor.readBoolean("chat stream_options", "include_usage");
+            } else {
+                throw ProtocolException.invalidRequest(
+                        "chat stream_options contains unknown field '" + field + "'");
+            }
+        }
+        return includeUsage;
+    }
+
+    private static List<String> readStop(Utf8JsonCursor cursor) {
+        if (cursor.currentToken() == JsonToken.VALUE_STRING) {
+            return List.of(cursor.readCurrentString());
+        }
+        if (cursor.currentToken() != JsonToken.START_ARRAY) {
+            throw ProtocolException.invalidRequest(
+                    "chat stop must be a string or an array of strings");
+        }
+        List<String> values = new ArrayList<>();
+        while (cursor.nextToken() != JsonToken.END_ARRAY) {
+            if (cursor.currentToken() != JsonToken.VALUE_STRING) {
+                throw ProtocolException.invalidRequest(
+                        "chat stop must be a string or an array of strings");
+            }
+            values.add(cursor.readCurrentString());
+        }
+        return List.copyOf(values);
+    }
+
+    private static IrMessage readMessage(Utf8JsonCursor cursor, String context) {
+        cursor.requireObject(context);
+        String role = null;
+        boolean hasContent = false;
+        boolean contentNull = false;
+        List<IrContentBlock> contentBlocks = null;
+        JsonNode toolCallsNode = null;
+        boolean hasToolCallId = false;
+        JsonNode toolCallIdNode = null;
+        JsonNode refusalNode = null;
+
+        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+            String field = cursor.currentName();
+            cursor.nextToken();
+            switch (field) {
+                case "role" -> role = cursor.readRequiredString(context, "role");
+                case "content" -> {
+                    hasContent = true;
+                    if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                        contentNull = true;
+                        contentBlocks = null;
+                    } else {
+                        contentNull = false;
+                        contentBlocks = readContent(cursor, context + " content");
+                    }
+                }
+                case "tool_calls" -> toolCallsNode = cursor.readTree();
+                case "tool_call_id" -> {
+                    hasToolCallId = true;
+                    toolCallIdNode = cursor.readTree();
+                }
+                case "refusal" -> refusalNode = cursor.readTree();
+                default -> throw ProtocolException.invalidRequest(
+                        context + " contains unknown field '" + field + "'");
+            }
+        }
+
+        if (role == null) {
+            throw ProtocolException.invalidRequest(context + " requires field 'role'");
+        }
+        return switch (role) {
+            case "system" -> {
+                if (!hasContent || contentNull) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'content'");
+                }
+                yield new IrMessage(IrRole.SYSTEM, contentBlocks);
+            }
+            case "developer" -> {
+                if (!hasContent || contentNull) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'content'");
+                }
+                yield new IrMessage(IrRole.DEVELOPER, contentBlocks);
+            }
+            case "user" -> {
+                if (!hasContent || contentNull) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'content'");
+                }
+                yield new IrMessage(IrRole.USER, contentBlocks);
+            }
+            case "assistant" -> {
+                if (hasToolCallId) {
+                    throw ProtocolException.invalidRequest(
+                            context + " assistant message cannot contain tool_call_id");
+                }
+                List<IrContentBlock> combined = new ArrayList<>();
+                if (hasContent && !contentNull && contentBlocks != null) {
+                    combined.addAll(contentBlocks);
+                }
+                if (toolCallsNode != null && !toolCallsNode.isNull()) {
+                    combined.addAll(readToolCalls(toolCallsNode, context + " tool_calls"));
+                }
+                if (refusalNode != null && !refusalNode.isNull()) {
+                    if (!refusalNode.isString()) {
+                        throw ProtocolException.invalidRequest(
+                                context + " field 'refusal' must be a string");
+                    }
+                    combined.add(new IrContentBlock.RefusalBlock(refusalNode.asString()));
+                }
+                if (combined.isEmpty()) {
+                    throw ProtocolException.invalidRequest(
+                            context + " assistant message requires content, tool_calls, or refusal");
+                }
+                yield new IrMessage(IrRole.ASSISTANT, combined);
+            }
+            case "tool" -> {
+                if ((toolCallsNode != null && !toolCallsNode.isNull())
+                        || (refusalNode != null && !refusalNode.isNull())) {
+                    throw ProtocolException.invalidRequest(
+                            context + " tool message cannot contain tool_calls or refusal");
+                }
+                if (!hasToolCallId || toolCallIdNode == null || toolCallIdNode.isNull()) {
+                    throw ProtocolException.invalidRequest(
+                            context + " requires field 'tool_call_id'");
+                }
+                if (!toolCallIdNode.isString()) {
+                    throw ProtocolException.invalidRequest(
+                            context + " field 'tool_call_id' must be a string");
+                }
+                if (!hasContent || contentNull) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'content'");
+                }
+                yield new IrMessage(IrRole.TOOL, List.of(
+                        new IrContentBlock.ToolResultBlock(
+                                toolCallIdNode.asString(), contentBlocks, false)));
+            }
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported role '" + role + "'");
+        };
+    }
+
+    private static List<IrContentBlock> readContent(Utf8JsonCursor cursor, String context) {
+        if (cursor.currentToken() == JsonToken.VALUE_STRING) {
+            return List.of(new IrContentBlock.TextBlock(cursor.readRawText()));
+        }
+        if (cursor.currentToken() != JsonToken.START_ARRAY) {
+            throw ProtocolException.invalidRequest(
+                    context + " must be a string or an array");
+        }
+        List<IrContentBlock> blocks = new ArrayList<>();
+        int index = 0;
+        while (cursor.nextToken() != JsonToken.END_ARRAY) {
+            blocks.add(readContentPart(cursor, context + "[" + index + "]"));
+            index++;
+        }
+        return List.copyOf(blocks);
+    }
+
+    private static IrContentBlock readContentPart(Utf8JsonCursor cursor, String context) {
+        cursor.requireObject(context);
+        int seenMask = 0;
+        String type = null;
+        JsonText text = null;
+        JsonNode imageUrl = null;
+        JsonNode file = null;
+
+        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+            String field = cursor.currentName();
+            cursor.nextToken();
+            switch (field) {
+                case "type" -> {
+                    seenMask |= PART_BIT_TYPE;
+                    type = cursor.readRequiredString(context, "type");
+                }
+                case "text" -> {
+                    seenMask |= PART_BIT_TEXT;
+                    text = cursor.readRequiredRawText(context, "text");
+                }
+                case "image_url" -> {
+                    seenMask |= PART_BIT_IMAGE_URL;
+                    imageUrl = cursor.readTree();
+                }
+                case "file" -> {
+                    seenMask |= PART_BIT_FILE;
+                    file = cursor.readTree();
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        context + " contains unknown field '" + field + "'");
+            }
+        }
+        if (type == null) {
+            throw ProtocolException.invalidRequest(context + " requires field 'type'");
+        }
+        return switch (type) {
+            case "text" -> {
+                requirePartMask(seenMask, PART_MASK_TEXT, context);
+                if (text == null) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'text'");
+                }
+                yield new IrContentBlock.TextBlock(text);
+            }
+            case "image_url" -> {
+                requirePartMask(seenMask, PART_MASK_IMAGE_URL, context);
+                if (imageUrl == null || imageUrl.isNull()) {
+                    throw ProtocolException.invalidRequest(
+                            context + " requires field 'image_url'");
+                }
+                JsonFields.requireOnly(imageUrl, context + " image_url", IMAGE_URL_FIELDS);
+                String url = JsonFields.requireString(imageUrl, "url", context + " image_url");
+                yield new IrContentBlock.ImageBlock(
+                        parseImageUrl(url),
+                        optionalNullableString(imageUrl, "detail", context + " image_url"));
+            }
+            case "file" -> {
+                requirePartMask(seenMask, PART_MASK_FILE, context);
+                if (file == null || file.isNull()) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'file'");
+                }
+                JsonFields.requireOnly(file, context + " file", FILE_FIELDS);
+                yield new IrContentBlock.FileBlock(
+                        new IrMediaSource.FileId(
+                                JsonFields.requireString(file, "file_id", context + " file")),
+                        optionalNullableString(file, "filename", context + " file"));
+            }
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported content part type '" + type + "'");
+        };
+    }
+
+    private static void requirePartMask(int seenMask, int allowedMask, String context) {
+        int extra = seenMask & ~allowedMask;
+        if (extra != 0) {
+            String field = (extra & PART_BIT_TEXT) != 0 ? "text"
+                    : (extra & PART_BIT_IMAGE_URL) != 0 ? "image_url"
+                    : "file";
+            throw ProtocolException.invalidRequest(
+                    context + " contains unknown field '" + field + "'");
+        }
     }
 
     private static Integer readMaxTokens(JsonNode wire) {

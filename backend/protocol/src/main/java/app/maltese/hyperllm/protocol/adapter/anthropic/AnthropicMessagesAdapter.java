@@ -26,8 +26,11 @@ import app.maltese.hyperllm.protocol.ir.IrUsage;
 import app.maltese.hyperllm.protocol.ir.UsageSource;
 import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
+import app.maltese.hyperllm.protocol.json.JsonText;
+import app.maltese.hyperllm.protocol.json.Utf8JsonCursor;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
 import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -107,6 +110,115 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
     @Override
     public Protocol protocol() {
         return Protocol.ANTHROPIC_MESSAGES;
+    }
+
+    private static final int BIT_TYPE = 1 << 0;
+    private static final int BIT_TEXT = 1 << 1;
+    private static final int BIT_SOURCE = 1 << 2;
+    private static final int BIT_TITLE = 1 << 3;
+    private static final int BIT_ID = 1 << 4;
+    private static final int BIT_NAME = 1 << 5;
+    private static final int BIT_INPUT = 1 << 6;
+    private static final int BIT_TOOL_USE_ID = 1 << 7;
+    private static final int BIT_CONTENT = 1 << 8;
+    private static final int BIT_IS_ERROR = 1 << 9;
+    private static final int BIT_THINKING = 1 << 10;
+    private static final int BIT_SIGNATURE = 1 << 11;
+
+    private static final int MASK_TEXT_BLOCK = BIT_TYPE | BIT_TEXT;
+    private static final int MASK_IMAGE_BLOCK = BIT_TYPE | BIT_SOURCE;
+    private static final int MASK_DOCUMENT_BLOCK = BIT_TYPE | BIT_SOURCE | BIT_TITLE;
+    private static final int MASK_TOOL_USE_BLOCK = BIT_TYPE | BIT_ID | BIT_NAME | BIT_INPUT;
+    private static final int MASK_TOOL_RESULT_BLOCK =
+            BIT_TYPE | BIT_TOOL_USE_ID | BIT_CONTENT | BIT_IS_ERROR;
+    private static final int MASK_THINKING_BLOCK = BIT_TYPE | BIT_THINKING | BIT_SIGNATURE;
+
+    @Override
+    public IrRequest readRequest(byte[] utf8Body) {
+        try (Utf8JsonCursor cursor = new Utf8JsonCursor(utf8Body)) {
+            if (cursor.nextToken() == null) {
+                throw ProtocolException.invalidRequest("JSON body must not be empty");
+            }
+            cursor.requireObject("anthropic request");
+
+            String model = null;
+            int maxTokens = DEFAULT_MAX_TOKENS;
+            List<IrContentBlock> system = null;
+            List<IrMessage> bodyMessages = null;
+            JsonNode toolsNode = null;
+            JsonNode toolChoiceNode = null;
+            boolean stream = false;
+            Double temperature = null;
+            Double topP = null;
+            List<String> stopSequences = List.of();
+
+            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                String field = cursor.currentName();
+                cursor.nextToken();
+                switch (field) {
+                    case "model" -> model = cursor.readRequiredString("anthropic request", "model");
+                    case "max_tokens" -> maxTokens = cursor.readInt("anthropic request", "max_tokens");
+                    case "system" -> system = readSystem(cursor);
+                    case "messages" -> {
+                        cursor.requireArray("anthropic request", "messages");
+                        bodyMessages = new ArrayList<>();
+                        int index = 0;
+                        while (cursor.nextToken() != JsonToken.END_ARRAY) {
+                            bodyMessages.addAll(readMessages(
+                                    cursor, "anthropic message[" + index + "]"));
+                            index++;
+                        }
+                    }
+                    case "temperature" -> temperature = cursor.readDouble("anthropic request", "temperature");
+                    case "top_p" -> topP = cursor.readDouble("anthropic request", "top_p");
+                    case "stop_sequences" -> stopSequences = cursor.readStringList(
+                            "anthropic request", "stop_sequences");
+                    case "stream" -> stream = cursor.readBoolean("anthropic request", "stream");
+                    case "tools" -> toolsNode = cursor.readTree();
+                    case "tool_choice" -> toolChoiceNode = cursor.readTree();
+                    default -> throw ProtocolException.invalidRequest(
+                            "anthropic request contains unknown field '" + field + "'");
+                }
+            }
+
+            if (model == null) {
+                throw ProtocolException.invalidRequest("anthropic request requires field 'model'");
+            }
+            if (maxTokens <= 0) {
+                throw ProtocolException.invalidRequest("anthropic max_tokens must be positive");
+            }
+            if (bodyMessages == null) {
+                throw ProtocolException.invalidRequest("anthropic request requires field 'messages'");
+            }
+            if (bodyMessages.isEmpty()) {
+                throw ProtocolException.invalidRequest("anthropic request requires messages");
+            }
+
+            List<IrMessage> messages;
+            if (system != null && !system.isEmpty()) {
+                messages = new ArrayList<>(bodyMessages.size() + 1);
+                messages.add(new IrMessage(IrRole.SYSTEM, system));
+                messages.addAll(bodyMessages);
+            } else {
+                messages = bodyMessages;
+            }
+
+            List<IrTool> tools = readTools(toolsNode);
+            ToolChoiceResult choice = readToolChoice(toolChoiceNode, tools);
+
+            return new IrRequest(
+                    model,
+                    messages,
+                    stream,
+                    true,
+                    maxTokens,
+                    temperature,
+                    topP,
+                    stopSequences,
+                    tools,
+                    choice.choice(),
+                    choice.parallel());
+        }
     }
 
     @Override
@@ -332,6 +444,290 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
             throw new IllegalArgumentException("context must not be null");
         }
         return new AnthropicStreamWriter();
+    }
+
+    private static List<IrContentBlock> readSystem(Utf8JsonCursor cursor) {
+        if (cursor.currentToken() == JsonToken.VALUE_STRING) {
+            return List.of(new IrContentBlock.TextBlock(cursor.readRawText()));
+        }
+        if (cursor.currentToken() != JsonToken.START_ARRAY) {
+            throw ProtocolException.invalidRequest(
+                    "anthropic system must be a string or an array of text blocks");
+        }
+        List<IrContentBlock> blocks = new ArrayList<>();
+        int index = 0;
+        while (cursor.nextToken() != JsonToken.END_ARRAY) {
+            String context = "anthropic system[" + index + "]";
+            cursor.requireObject(context);
+            String type = null;
+            JsonText text = null;
+            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                String field = cursor.currentName();
+                cursor.nextToken();
+                switch (field) {
+                    case "type" -> type = cursor.readRequiredString(context, "type");
+                    case "text" -> text = cursor.readRequiredRawText(context, "text");
+                    default -> throw ProtocolException.invalidRequest(
+                            context + " contains unknown field '" + field + "'");
+                }
+            }
+            if (type == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'type'");
+            }
+            if (!"text".equals(type)) {
+                throw ProtocolException.invalidRequest(context + " must be a text block");
+            }
+            if (text == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'text'");
+            }
+            blocks.add(new IrContentBlock.TextBlock(text));
+            index++;
+        }
+        return List.copyOf(blocks);
+    }
+
+    private static List<IrMessage> readMessages(Utf8JsonCursor cursor, String context) {
+        cursor.requireObject(context);
+        String role = null;
+        List<IrContentBlock> content = null;
+        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+            String field = cursor.currentName();
+            cursor.nextToken();
+            switch (field) {
+                case "role" -> role = cursor.readRequiredString(context, "role");
+                case "content" -> {
+                    if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                        throw ProtocolException.invalidRequest(
+                                context + " requires field 'content'");
+                    }
+                    content = readContent(cursor, context + " content");
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        context + " contains unknown field '" + field + "'");
+            }
+        }
+        if (role == null) {
+            throw ProtocolException.invalidRequest(context + " requires field 'role'");
+        }
+        if (content == null) {
+            throw ProtocolException.invalidRequest(context + " requires field 'content'");
+        }
+        if ("assistant".equals(role)) {
+            return List.of(new IrMessage(IrRole.ASSISTANT, content));
+        }
+        if (!"user".equals(role)) {
+            throw ProtocolException.invalidRequest(
+                    context + " has unsupported role '" + role + "'");
+        }
+
+        IrRole irRole = !content.isEmpty() && content.stream()
+                .allMatch(IrContentBlock.ToolResultBlock.class::isInstance)
+                ? IrRole.TOOL : IrRole.USER;
+        try {
+            return List.of(new IrMessage(irRole, content));
+        } catch (IllegalArgumentException e) {
+            throw ProtocolException.invalidRequest(context + " " + e.getMessage());
+        }
+    }
+
+    private static List<IrContentBlock> readContent(Utf8JsonCursor cursor, String context) {
+        if (cursor.currentToken() == JsonToken.VALUE_STRING) {
+            return List.of(new IrContentBlock.TextBlock(cursor.readRawText()));
+        }
+        if (cursor.currentToken() != JsonToken.START_ARRAY) {
+            throw ProtocolException.invalidRequest(
+                    context + " must be a string or an array");
+        }
+        return readContentArray(cursor, context);
+    }
+
+    private static List<IrContentBlock> readContentArray(Utf8JsonCursor cursor, String context) {
+        List<IrContentBlock> blocks = new ArrayList<>();
+        int index = 0;
+        while (cursor.nextToken() != JsonToken.END_ARRAY) {
+            blocks.add(readContentBlock(cursor, context + "[" + index + "]"));
+            index++;
+        }
+        return List.copyOf(blocks);
+    }
+
+    private static IrContentBlock readContentBlock(Utf8JsonCursor cursor, String context) {
+        cursor.requireObject(context);
+        int seenMask = 0;
+        String type = null;
+        JsonText text = null;
+        JsonNode source = null;
+        String title = null;
+        String id = null;
+        String name = null;
+        JsonNode input = null;
+        String toolUseId = null;
+        List<IrContentBlock> toolResultContent = null;
+        boolean isError = false;
+        String thinking = null;
+        String signature = null;
+
+        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+            String field = cursor.currentName();
+            cursor.nextToken();
+            switch (field) {
+                case "type" -> {
+                    seenMask |= BIT_TYPE;
+                    type = cursor.readRequiredString(context, "type");
+                }
+                case "text" -> {
+                    seenMask |= BIT_TEXT;
+                    text = cursor.readRequiredRawText(context, "text");
+                }
+                case "source" -> {
+                    seenMask |= BIT_SOURCE;
+                    source = cursor.readTree();
+                }
+                case "title" -> {
+                    seenMask |= BIT_TITLE;
+                    title = cursor.readString(context, "title");
+                }
+                case "id" -> {
+                    seenMask |= BIT_ID;
+                    id = cursor.readRequiredString(context, "id");
+                }
+                case "name" -> {
+                    seenMask |= BIT_NAME;
+                    name = cursor.readRequiredString(context, "name");
+                }
+                case "input" -> {
+                    seenMask |= BIT_INPUT;
+                    input = cursor.readTree();
+                }
+                case "tool_use_id" -> {
+                    seenMask |= BIT_TOOL_USE_ID;
+                    toolUseId = cursor.readRequiredString(context, "tool_use_id");
+                }
+                case "content" -> {
+                    seenMask |= BIT_CONTENT;
+                    toolResultContent = readToolResultContent(cursor, context + " content");
+                }
+                case "is_error" -> {
+                    seenMask |= BIT_IS_ERROR;
+                    isError = cursor.readBoolean(context, "is_error");
+                }
+                case "thinking" -> {
+                    seenMask |= BIT_THINKING;
+                    thinking = cursor.readRequiredString(context, "thinking");
+                }
+                case "signature" -> {
+                    seenMask |= BIT_SIGNATURE;
+                    signature = cursor.readString(context, "signature");
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        context + " contains unknown field '" + field + "'");
+            }
+        }
+
+        if (type == null) {
+            throw ProtocolException.invalidRequest(context + " requires field 'type'");
+        }
+        return switch (type) {
+            case "text" -> {
+                requireAllowedMask(seenMask, MASK_TEXT_BLOCK, context);
+                if (text == null) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'text'");
+                }
+                yield new IrContentBlock.TextBlock(text);
+            }
+            case "image" -> {
+                requireAllowedMask(seenMask, MASK_IMAGE_BLOCK, context);
+                if (source == null || source.isNull()) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'source'");
+                }
+                yield new IrContentBlock.ImageBlock(readImageSource(source, context), null);
+            }
+            case "document" -> {
+                requireAllowedMask(seenMask, MASK_DOCUMENT_BLOCK, context);
+                if (source == null || source.isNull()) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'source'");
+                }
+                yield new IrContentBlock.FileBlock(readDocumentSource(source, context), title);
+            }
+            case "tool_use" -> {
+                requireAllowedMask(seenMask, MASK_TOOL_USE_BLOCK, context);
+                if (id == null) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'id'");
+                }
+                if (name == null) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'name'");
+                }
+                if (input == null || input.isNull()) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'input'");
+                }
+                if (!input.isObject()) {
+                    throw ProtocolException.invalidRequest(
+                            context + " field 'input' must be an object");
+                }
+                yield new IrContentBlock.ToolCallBlock(id, name, input);
+            }
+            case "tool_result" -> {
+                requireAllowedMask(seenMask, MASK_TOOL_RESULT_BLOCK, context);
+                if (toolUseId == null) {
+                    throw ProtocolException.invalidRequest(
+                            context + " requires field 'tool_use_id'");
+                }
+                yield new IrContentBlock.ToolResultBlock(
+                        toolUseId,
+                        toolResultContent == null ? List.of() : toolResultContent,
+                        isError);
+            }
+            case "thinking" -> {
+                requireAllowedMask(seenMask, MASK_THINKING_BLOCK, context);
+                if (thinking == null) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'thinking'");
+                }
+                yield new IrContentBlock.ThinkingBlock(
+                        thinking, new IrThinkingReplay.Anthropic(signature));
+            }
+            case "redacted_thinking" -> throw ProtocolException.invalidRequest(
+                    context + " redacted_thinking is not supported by ir-v1");
+            default -> throw ProtocolException.invalidRequest(
+                    context + " has unsupported content type '" + type + "'");
+        };
+    }
+
+    private static List<IrContentBlock> readToolResultContent(
+            Utf8JsonCursor cursor, String context
+    ) {
+        if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+            return List.of();
+        }
+        if (cursor.currentToken() == JsonToken.VALUE_STRING) {
+            return List.of(new IrContentBlock.TextBlock(cursor.readRawText()));
+        }
+        if (cursor.currentToken() != JsonToken.START_ARRAY) {
+            throw ProtocolException.invalidRequest(context + " must be a string or an array");
+        }
+        return readContentArray(cursor, context);
+    }
+
+    private static void requireAllowedMask(int seenMask, int allowedMask, String context) {
+        int extra = seenMask & ~allowedMask;
+        if (extra != 0) {
+            throw ProtocolException.invalidRequest(
+                    context + " contains unknown field '" + firstBitName(extra) + "'");
+        }
+    }
+
+    private static String firstBitName(int mask) {
+        if ((mask & BIT_TEXT) != 0) return "text";
+        if ((mask & BIT_SOURCE) != 0) return "source";
+        if ((mask & BIT_TITLE) != 0) return "title";
+        if ((mask & BIT_ID) != 0) return "id";
+        if ((mask & BIT_NAME) != 0) return "name";
+        if ((mask & BIT_INPUT) != 0) return "input";
+        if ((mask & BIT_TOOL_USE_ID) != 0) return "tool_use_id";
+        if ((mask & BIT_CONTENT) != 0) return "content";
+        if ((mask & BIT_IS_ERROR) != 0) return "is_error";
+        if ((mask & BIT_THINKING) != 0) return "thinking";
+        if ((mask & BIT_SIGNATURE) != 0) return "signature";
+        return "type";
     }
 
     private static List<IrContentBlock> readSystem(JsonNode system) {

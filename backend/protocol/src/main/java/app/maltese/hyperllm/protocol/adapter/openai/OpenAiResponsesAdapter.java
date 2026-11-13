@@ -28,8 +28,10 @@ import app.maltese.hyperllm.protocol.ir.UsageSource;
 import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.json.JsonText;
+import app.maltese.hyperllm.protocol.json.Utf8JsonCursor;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
 import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -137,6 +139,132 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
     @Override
     public Protocol protocol() {
         return Protocol.OPENAI_RESPONSES;
+    }
+
+    private static final int ITEM_BIT_TYPE = 1 << 0;
+    private static final int ITEM_BIT_ROLE = 1 << 1;
+    private static final int ITEM_BIT_CONTENT = 1 << 2;
+    private static final int ITEM_BIT_ID = 1 << 3;
+    private static final int ITEM_BIT_CALL_ID = 1 << 4;
+    private static final int ITEM_BIT_NAME = 1 << 5;
+    private static final int ITEM_BIT_ARGUMENTS = 1 << 6;
+    private static final int ITEM_BIT_OUTPUT = 1 << 7;
+    private static final int ITEM_BIT_STATUS = 1 << 8;
+    private static final int ITEM_BIT_SUMMARY = 1 << 9;
+    private static final int ITEM_BIT_ENCRYPTED_CONTENT = 1 << 10;
+
+    private static final int ITEM_MASK_MESSAGE = ITEM_BIT_TYPE | ITEM_BIT_ROLE | ITEM_BIT_CONTENT;
+    private static final int ITEM_MASK_FUNCTION_CALL =
+            ITEM_BIT_TYPE | ITEM_BIT_ID | ITEM_BIT_CALL_ID | ITEM_BIT_NAME
+                    | ITEM_BIT_ARGUMENTS | ITEM_BIT_STATUS;
+    private static final int ITEM_MASK_FUNCTION_CALL_OUTPUT =
+            ITEM_BIT_TYPE | ITEM_BIT_ID | ITEM_BIT_CALL_ID | ITEM_BIT_OUTPUT | ITEM_BIT_STATUS;
+    private static final int ITEM_MASK_REASONING =
+            ITEM_BIT_TYPE | ITEM_BIT_ID | ITEM_BIT_SUMMARY | ITEM_BIT_CONTENT
+                    | ITEM_BIT_ENCRYPTED_CONTENT | ITEM_BIT_STATUS;
+
+    private static final int RPART_BIT_TYPE = 1 << 0;
+    private static final int RPART_BIT_TEXT = 1 << 1;
+    private static final int RPART_BIT_ANNOTATIONS = 1 << 2;
+    private static final int RPART_BIT_IMAGE_URL = 1 << 3;
+    private static final int RPART_BIT_FILE_ID = 1 << 4;
+    private static final int RPART_BIT_DETAIL = 1 << 5;
+    private static final int RPART_BIT_FILENAME = 1 << 6;
+    private static final int RPART_BIT_REFUSAL = 1 << 7;
+
+    private static final int RPART_MASK_INPUT_TEXT = RPART_BIT_TYPE | RPART_BIT_TEXT;
+    private static final int RPART_MASK_OUTPUT_TEXT =
+            RPART_BIT_TYPE | RPART_BIT_TEXT | RPART_BIT_ANNOTATIONS;
+    private static final int RPART_MASK_IMAGE =
+            RPART_BIT_TYPE | RPART_BIT_IMAGE_URL | RPART_BIT_FILE_ID | RPART_BIT_DETAIL;
+    private static final int RPART_MASK_FILE =
+            RPART_BIT_TYPE | RPART_BIT_FILE_ID | RPART_BIT_FILENAME;
+    private static final int RPART_MASK_REFUSAL = RPART_BIT_TYPE | RPART_BIT_REFUSAL;
+
+    @Override
+    public IrRequest readRequest(byte[] utf8Body) {
+        try (Utf8JsonCursor cursor = new Utf8JsonCursor(utf8Body)) {
+            if (cursor.nextToken() == null) {
+                throw ProtocolException.invalidRequest("JSON body must not be empty");
+            }
+            cursor.requireObject("responses request");
+
+            String model = null;
+            String instructions = null;
+            List<IrMessage> messages = null;
+            JsonNode toolsNode = null;
+            JsonNode toolChoiceNode = null;
+            Integer maxOutputTokens = null;
+            Double temperature = null;
+            Double topP = null;
+            boolean stream = false;
+            Boolean store = null;
+            String previousResponseId = null;
+            Boolean background = null;
+            Boolean parallelToolCalls = null;
+
+            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                String field = cursor.currentName();
+                cursor.nextToken();
+                switch (field) {
+                    case "model" -> model = cursor.readRequiredString("responses request", "model");
+                    case "instructions" -> instructions = cursor.readNullableString(
+                            "responses request", "instructions");
+                    case "input" -> {
+                        if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses request requires field 'input'");
+                        }
+                        messages = readInput(cursor);
+                    }
+                    case "tools" -> toolsNode = cursor.readTree();
+                    case "tool_choice" -> toolChoiceNode = cursor.readTree();
+                    case "max_output_tokens" -> maxOutputTokens = cursor.readInt(
+                            "responses request", "max_output_tokens");
+                    case "temperature" -> temperature = cursor.readDouble(
+                            "responses request", "temperature");
+                    case "top_p" -> topP = cursor.readDouble("responses request", "top_p");
+                    case "stream" -> stream = cursor.readBoolean("responses request", "stream");
+                    case "store" -> store = cursor.readNullableBoolean(
+                            "responses request", "store");
+                    case "previous_response_id" -> previousResponseId = cursor.readNullableString(
+                            "responses request", "previous_response_id");
+                    case "background" -> background = cursor.readNullableBoolean(
+                            "responses request", "background");
+                    case "parallel_tool_calls" -> parallelToolCalls = cursor.readNullableBoolean(
+                            "responses request", "parallel_tool_calls");
+                    default -> throw ProtocolException.invalidRequest(
+                            "responses request contains unknown field '" + field + "'");
+                }
+            }
+
+            if (model == null) {
+                throw ProtocolException.invalidRequest("responses request requires field 'model'");
+            }
+            if (messages == null) {
+                throw ProtocolException.invalidRequest("responses request requires field 'input'");
+            }
+
+            List<IrTool> tools = readTools(toolsNode);
+            IrToolChoice toolChoice = readToolChoice(toolChoiceNode, tools);
+            IrState state = new IrState(previousResponseId, store, background);
+            requireStateCapabilities(state);
+
+            return new IrRequest(
+                    model,
+                    messages,
+                    stream,
+                    true,
+                    maxOutputTokens,
+                    temperature,
+                    topP,
+                    List.of(),
+                    tools,
+                    toolChoice,
+                    parallelToolCalls,
+                    state,
+                    instructions);
+        }
     }
 
     @Override
@@ -331,6 +459,400 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             throw new IllegalArgumentException("context must not be null");
         }
         return new ResponsesStreamWriter(context);
+    }
+
+    private static List<IrMessage> readInput(Utf8JsonCursor cursor) {
+        if (cursor.currentToken() == JsonToken.VALUE_STRING) {
+            return List.of(new IrMessage(
+                    IrRole.USER,
+                    List.of(new IrContentBlock.TextBlock(cursor.readRawText()))));
+        }
+        if (cursor.currentToken() != JsonToken.START_ARRAY) {
+            throw ProtocolException.invalidRequest(
+                    "responses input must be a string or an array of items");
+        }
+        List<IrMessage> messages = new ArrayList<>();
+        int index = 0;
+        while (cursor.nextToken() != JsonToken.END_ARRAY) {
+            IrMessage msg = readInputItem(cursor, "responses input[" + index + "]");
+            if (msg != null) {
+                messages.add(msg);
+            }
+            index++;
+        }
+        return List.copyOf(messages);
+    }
+
+    private static IrMessage readInputItem(Utf8JsonCursor cursor, String context) {
+        cursor.requireObject(context);
+        int seenMask = 0;
+        String type = null;
+        String role = null;
+        boolean contentNull = false;
+        JsonText contentString = null;
+        List<ParsedResponsesPart> contentParts = null;
+        String id = null;
+        String callId = null;
+        String name = null;
+        String arguments = null;
+        JsonText output = null;
+        String status = null;
+        JsonNode summary = null;
+        String encryptedContent = null;
+
+        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+            String field = cursor.currentName();
+            cursor.nextToken();
+            switch (field) {
+                case "type" -> {
+                    seenMask |= ITEM_BIT_TYPE;
+                    type = cursor.readNullableString(context, "type");
+                }
+                case "role" -> {
+                    seenMask |= ITEM_BIT_ROLE;
+                    role = cursor.readRequiredString(context, "role");
+                }
+                case "content" -> {
+                    seenMask |= ITEM_BIT_CONTENT;
+                    if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                        contentNull = true;
+                        contentString = null;
+                        contentParts = null;
+                    } else if (cursor.currentToken() == JsonToken.VALUE_STRING) {
+                        contentNull = false;
+                        contentString = cursor.readRawText();
+                        contentParts = null;
+                    } else if (cursor.currentToken() == JsonToken.START_ARRAY) {
+                        contentNull = false;
+                        contentString = null;
+                        contentParts = readParsedContentParts(cursor, context + " content");
+                    } else {
+                        throw ProtocolException.invalidRequest(
+                                context + " content must be a string or an array");
+                    }
+                }
+                case "id" -> {
+                    seenMask |= ITEM_BIT_ID;
+                    id = cursor.readNullableString(context, "id");
+                }
+                case "call_id" -> {
+                    seenMask |= ITEM_BIT_CALL_ID;
+                    callId = cursor.readRequiredString(context, "call_id");
+                }
+                case "name" -> {
+                    seenMask |= ITEM_BIT_NAME;
+                    name = cursor.readRequiredString(context, "name");
+                }
+                case "arguments" -> {
+                    seenMask |= ITEM_BIT_ARGUMENTS;
+                    arguments = cursor.readRequiredString(context, "arguments");
+                }
+                case "output" -> {
+                    seenMask |= ITEM_BIT_OUTPUT;
+                    output = cursor.readRequiredRawText(context, "output");
+                }
+                case "status" -> {
+                    seenMask |= ITEM_BIT_STATUS;
+                    status = cursor.readNullableString(context, "status");
+                }
+                case "summary" -> {
+                    seenMask |= ITEM_BIT_SUMMARY;
+                    summary = cursor.readTree();
+                }
+                case "encrypted_content" -> {
+                    seenMask |= ITEM_BIT_ENCRYPTED_CONTENT;
+                    encryptedContent = cursor.readNullableString(context, "encrypted_content");
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        context + " contains unknown field '" + field + "'");
+            }
+        }
+
+        if (type == null || "message".equals(type)) {
+            requireItemMask(seenMask, ITEM_MASK_MESSAGE, context);
+            if (role == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'role'");
+            }
+            IrRole irRole = switch (role) {
+                case "system" -> IrRole.SYSTEM;
+                case "developer" -> IrRole.DEVELOPER;
+                case "user" -> IrRole.USER;
+                case "assistant" -> IrRole.ASSISTANT;
+                default -> throw ProtocolException.invalidRequest(
+                        context + " has unsupported role '" + role + "'");
+            };
+            if ((seenMask & ITEM_BIT_CONTENT) == 0 || contentNull) {
+                throw ProtocolException.invalidRequest(context + " requires field 'content'");
+            }
+            List<IrContentBlock> blocks;
+            if (contentString != null) {
+                blocks = List.of(new IrContentBlock.TextBlock(contentString));
+            } else {
+                blocks = toMessageContentBlocks(contentParts);
+            }
+            return new IrMessage(irRole, blocks);
+        }
+        if ("function_call".equals(type)) {
+            requireItemMask(seenMask, ITEM_MASK_FUNCTION_CALL, context);
+            if (callId == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'call_id'");
+            }
+            if (name == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'name'");
+            }
+            if (arguments == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'arguments'");
+            }
+            JsonNode parsed = arguments.isBlank() ? JsonSupport.objectNode()
+                    : JsonSupport.parse(arguments);
+            if (!parsed.isObject()) {
+                throw ProtocolException.invalidRequest(
+                        context + " arguments must be a JSON object");
+            }
+            return new IrMessage(IrRole.ASSISTANT, List.of(
+                    new IrContentBlock.ToolCallBlock(callId, name, parsed)));
+        }
+        if ("function_call_output".equals(type)) {
+            requireItemMask(seenMask, ITEM_MASK_FUNCTION_CALL_OUTPUT, context);
+            if (callId == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'call_id'");
+            }
+            if (output == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'output'");
+            }
+            return new IrMessage(IrRole.TOOL, List.of(
+                    new IrContentBlock.ToolResultBlock(
+                            callId,
+                            List.of(new IrContentBlock.TextBlock(output)),
+                            false)));
+        }
+        if ("reasoning".equals(type)) {
+            requireItemMask(seenMask, ITEM_MASK_REASONING, context);
+            if (id == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'id'");
+            }
+            if (summary == null || summary.isNull()) {
+                throw ProtocolException.invalidRequest(context + " requires field 'summary'");
+            }
+            if (!summary.isArray()) {
+                throw ProtocolException.invalidRequest(
+                        context + " field 'summary' must be an array");
+            }
+            List<String> summaryList = readReasoningParts(summary, "summary_text", context);
+            List<String> reasoningContent = null;
+            if ((seenMask & ITEM_BIT_CONTENT) != 0) {
+                if (contentNull) {
+                    throw ProtocolException.invalidRequest(context + " requires field 'content'");
+                }
+                if (contentParts == null) {
+                    throw ProtocolException.invalidRequest(
+                            context + " field 'content' must be an array");
+                }
+                reasoningContent = toReasoningContentTexts(contentParts, context);
+            }
+            try {
+                IrThinkingReplay.OpenAiResponses replay = new IrThinkingReplay.OpenAiResponses(
+                        id, summaryList, reasoningContent, encryptedContent, status);
+                return new IrMessage(IrRole.ASSISTANT,
+                        List.of(IrContentBlock.ThinkingBlock.responses(replay)));
+            } catch (IllegalArgumentException e) {
+                throw ProtocolException.invalidRequest(context + " " + e.getMessage());
+            }
+        }
+        throw unsupportedHostedType(type, context);
+    }
+
+    private static List<ParsedResponsesPart> readParsedContentParts(
+            Utf8JsonCursor cursor, String context
+    ) {
+        List<ParsedResponsesPart> parts = new ArrayList<>();
+        int index = 0;
+        while (cursor.nextToken() != JsonToken.END_ARRAY) {
+            String partContext = context + "[" + index + "]";
+            cursor.requireObject(partContext);
+            int seenMask = 0;
+            String type = null;
+            JsonText text = null;
+            String imageUrl = null;
+            String fileId = null;
+            String detail = null;
+            String filename = null;
+            String refusal = null;
+
+            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                String field = cursor.currentName();
+                cursor.nextToken();
+                switch (field) {
+                    case "type" -> {
+                        seenMask |= RPART_BIT_TYPE;
+                        type = cursor.readRequiredString(partContext, "type");
+                    }
+                    case "text" -> {
+                        seenMask |= RPART_BIT_TEXT;
+                        text = cursor.readRequiredRawText(partContext, "text");
+                    }
+                    case "annotations" -> {
+                        seenMask |= RPART_BIT_ANNOTATIONS;
+                        cursor.skipValue();
+                    }
+                    case "image_url" -> {
+                        seenMask |= RPART_BIT_IMAGE_URL;
+                        imageUrl = cursor.readNullableString(partContext, "image_url");
+                    }
+                    case "file_id" -> {
+                        seenMask |= RPART_BIT_FILE_ID;
+                        fileId = cursor.readNullableString(partContext, "file_id");
+                    }
+                    case "detail" -> {
+                        seenMask |= RPART_BIT_DETAIL;
+                        detail = cursor.readNullableString(partContext, "detail");
+                    }
+                    case "filename" -> {
+                        seenMask |= RPART_BIT_FILENAME;
+                        filename = cursor.readNullableString(partContext, "filename");
+                    }
+                    case "refusal" -> {
+                        seenMask |= RPART_BIT_REFUSAL;
+                        refusal = cursor.readRequiredString(partContext, "refusal");
+                    }
+                    default -> throw ProtocolException.invalidRequest(
+                            partContext + " contains unknown field '" + field + "'");
+                }
+            }
+            parts.add(new ParsedResponsesPart(
+                    partContext, seenMask, type, text, imageUrl, fileId, detail, filename, refusal));
+            index++;
+        }
+        return parts;
+    }
+
+    private static List<IrContentBlock> toMessageContentBlocks(List<ParsedResponsesPart> parts) {
+        List<IrContentBlock> blocks = new ArrayList<>(parts.size());
+        for (ParsedResponsesPart part : parts) {
+            String context = part.context;
+            if (part.type == null) {
+                throw ProtocolException.invalidRequest(context + " requires field 'type'");
+            }
+            blocks.add(switch (part.type) {
+                case "input_text" -> {
+                    requireResponsesPartMask(part.seenMask, RPART_MASK_INPUT_TEXT, context);
+                    if (part.text == null) {
+                        throw ProtocolException.invalidRequest(context + " requires field 'text'");
+                    }
+                    yield new IrContentBlock.TextBlock(part.text);
+                }
+                case "output_text" -> {
+                    requireResponsesPartMask(part.seenMask, RPART_MASK_OUTPUT_TEXT, context);
+                    if (part.text == null) {
+                        throw ProtocolException.invalidRequest(context + " requires field 'text'");
+                    }
+                    yield new IrContentBlock.TextBlock(part.text);
+                }
+                case "input_image" -> {
+                    requireResponsesPartMask(part.seenMask, RPART_MASK_IMAGE, context);
+                    if ((part.imageUrl == null) == (part.fileId == null)) {
+                        throw ProtocolException.invalidRequest(
+                                context + " requires exactly one of image_url or file_id");
+                    }
+                    IrMediaSource source = part.imageUrl != null
+                            ? parseImageUrl(part.imageUrl)
+                            : new IrMediaSource.FileId(part.fileId);
+                    yield new IrContentBlock.ImageBlock(source, part.detail);
+                }
+                case "input_file" -> {
+                    requireResponsesPartMask(part.seenMask, RPART_MASK_FILE, context);
+                    if (part.fileId == null) {
+                        throw ProtocolException.invalidRequest(
+                                context + " requires field 'file_id'");
+                    }
+                    yield new IrContentBlock.FileBlock(
+                            new IrMediaSource.FileId(part.fileId), part.filename);
+                }
+                case "refusal" -> {
+                    requireResponsesPartMask(part.seenMask, RPART_MASK_REFUSAL, context);
+                    if (part.refusal == null) {
+                        throw ProtocolException.invalidRequest(
+                                context + " requires field 'refusal'");
+                    }
+                    yield new IrContentBlock.RefusalBlock(part.refusal);
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        context + " has unsupported content part type '" + part.type + "'");
+            });
+        }
+        return List.copyOf(blocks);
+    }
+
+    private static List<String> toReasoningContentTexts(
+            List<ParsedResponsesPart> parts, String itemContext
+    ) {
+        List<String> texts = new ArrayList<>(parts.size());
+        for (ParsedResponsesPart part : parts) {
+            requireResponsesPartMask(part.seenMask, RPART_MASK_INPUT_TEXT,
+                    itemContext + " reasoning_text");
+            if (!"reasoning_text".equals(part.type)) {
+                throw ProtocolException.invalidRequest(itemContext + " expected reasoning_text");
+            }
+            if (part.text == null) {
+                throw ProtocolException.invalidRequest(itemContext + " requires field 'text'");
+            }
+            texts.add(part.text.asString());
+        }
+        return List.copyOf(texts);
+    }
+
+    private static void requireItemMask(int seenMask, int allowedMask, String context) {
+        int extra = seenMask & ~allowedMask;
+        if (extra != 0) {
+            throw ProtocolException.invalidRequest(
+                    context + " contains unknown field '" + firstItemBitName(extra) + "'");
+        }
+    }
+
+    private static String firstItemBitName(int mask) {
+        if ((mask & ITEM_BIT_ROLE) != 0) return "role";
+        if ((mask & ITEM_BIT_CONTENT) != 0) return "content";
+        if ((mask & ITEM_BIT_ID) != 0) return "id";
+        if ((mask & ITEM_BIT_CALL_ID) != 0) return "call_id";
+        if ((mask & ITEM_BIT_NAME) != 0) return "name";
+        if ((mask & ITEM_BIT_ARGUMENTS) != 0) return "arguments";
+        if ((mask & ITEM_BIT_OUTPUT) != 0) return "output";
+        if ((mask & ITEM_BIT_STATUS) != 0) return "status";
+        if ((mask & ITEM_BIT_SUMMARY) != 0) return "summary";
+        if ((mask & ITEM_BIT_ENCRYPTED_CONTENT) != 0) return "encrypted_content";
+        return "type";
+    }
+
+    private static void requireResponsesPartMask(int seenMask, int allowedMask, String context) {
+        int extra = seenMask & ~allowedMask;
+        if (extra != 0) {
+            throw ProtocolException.invalidRequest(
+                    context + " contains unknown field '" + firstPartBitName(extra) + "'");
+        }
+    }
+
+    private static String firstPartBitName(int mask) {
+        if ((mask & RPART_BIT_TEXT) != 0) return "text";
+        if ((mask & RPART_BIT_ANNOTATIONS) != 0) return "annotations";
+        if ((mask & RPART_BIT_IMAGE_URL) != 0) return "image_url";
+        if ((mask & RPART_BIT_FILE_ID) != 0) return "file_id";
+        if ((mask & RPART_BIT_DETAIL) != 0) return "detail";
+        if ((mask & RPART_BIT_FILENAME) != 0) return "filename";
+        if ((mask & RPART_BIT_REFUSAL) != 0) return "refusal";
+        return "type";
+    }
+
+    private record ParsedResponsesPart(
+            String context,
+            int seenMask,
+            String type,
+            JsonText text,
+            String imageUrl,
+            String fileId,
+            String detail,
+            String filename,
+            String refusal
+    ) {
     }
 
     private static List<IrMessage> readInput(JsonNode input) {
