@@ -113,13 +113,14 @@ public class RequestLogService {
         }
 
         ArchivePointer pointer = event.archivePointer();
+        ArchivePointer requestPointer = event.requestArchivePointer();
         if (pointer == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "archived payload not available for this request");
         }
 
         RequestArchivePayload payload;
         try {
-            payload = archiveStore.readPayload(pointer, objectMapper);
+            payload = archiveStore.readPayload(requestPointer, pointer, objectMapper);
         } catch (NoSuchElementException e) {
             throw new ApiException(
                     ErrorCode.NOT_FOUND,

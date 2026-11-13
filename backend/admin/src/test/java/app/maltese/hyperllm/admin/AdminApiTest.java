@@ -370,7 +370,8 @@ class AdminApiTest {
                         null));
 
         Path tempSpool = Files.createTempDirectory("admin-archive-test-");
-        ArchivePointer pointer;
+        ArchivePointer reqPointer;
+        ArchivePointer metaPointer;
         try (SegmentArchiveBundler bundler = new SegmentArchiveBundler(
                 "hyperllm-archive",
                 RetentionTier.ZDR,
@@ -380,7 +381,10 @@ class AdminApiTest {
                 Duration.ofSeconds(60),
                 archiveStore,
                 objectMapper)) {
-            pointer = bundler.append(payload);
+            reqPointer = bundler.appendAsync(
+                    payload.requestBody().getBytes(java.nio.charset.StandardCharsets.UTF_8)).get();
+            metaPointer = bundler.appendAsync(
+                    objectMapper.writeValueAsBytes(payload.withRequestBody(null))).get();
             bundler.flushSync();
         }
 
@@ -391,7 +395,10 @@ class AdminApiTest {
                         null, "gpt-5", true, 200, RequestLogEvent.OUTCOME_SUCCESS, null,
                         25, 420, 100, 50, 0, 0, "upstream", new BigDecimal("0.00100000"), "USD",
                         true, false, RetentionTier.ZDR.wireValue(),
-                        pointer.bucket(), pointer.key(), pointer.offset(), pointer.length()),
+                        metaPointer.bucket(), metaPointer.key(), metaPointer.offset(), metaPointer.length(),
+                        metaPointer.recordOffset(), metaPointer.recordLength(),
+                        reqPointer.key(), reqPointer.offset(), reqPointer.length(),
+                        reqPointer.recordOffset(), reqPointer.recordLength()),
                 new RequestLogEvent(
                         unarchivedId, occurredAt.minusSeconds(10), wsUuid, null, null, null,
                         "openai_chat", "openai_chat", "gpt-5",

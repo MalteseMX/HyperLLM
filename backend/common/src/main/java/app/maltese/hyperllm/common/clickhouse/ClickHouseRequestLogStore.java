@@ -94,7 +94,14 @@ public class ClickHouseRequestLogStore {
                     archive_bucket     LowCardinality(Nullable(String)),
                     archive_key        Nullable(String),
                     archive_offset     UInt64 DEFAULT 0,
-                    archive_length     UInt32 DEFAULT 0
+                    archive_length     UInt32 DEFAULT 0,
+                    archive_record_offset         UInt32 DEFAULT 0,
+                    archive_record_length         UInt32 DEFAULT 0,
+                    request_archive_key           Nullable(String),
+                    request_archive_offset        UInt64 DEFAULT 0,
+                    request_archive_length        UInt32 DEFAULT 0,
+                    request_archive_record_offset UInt32 DEFAULT 0,
+                    request_archive_record_length UInt32 DEFAULT 0
                 )
                 ENGINE = ReplacingMergeTree()
                 PARTITION BY toYYYYMM(occurred_at)
@@ -109,7 +116,14 @@ public class ClickHouseRequestLogStore {
                     ADD COLUMN IF NOT EXISTS archive_bucket LowCardinality(Nullable(String)),
                     ADD COLUMN IF NOT EXISTS archive_key Nullable(String),
                     ADD COLUMN IF NOT EXISTS archive_offset UInt64 DEFAULT 0,
-                    ADD COLUMN IF NOT EXISTS archive_length UInt32 DEFAULT 0
+                    ADD COLUMN IF NOT EXISTS archive_length UInt32 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS archive_record_offset UInt32 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS archive_record_length UInt32 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS request_archive_key Nullable(String),
+                    ADD COLUMN IF NOT EXISTS request_archive_offset UInt64 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS request_archive_length UInt32 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS request_archive_record_offset UInt32 DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS request_archive_record_length UInt32 DEFAULT 0
                 """.formatted(database, TABLE));
     }
 
@@ -171,7 +185,14 @@ public class ClickHouseRequestLogStore {
                     archive_bucket,
                     archive_key,
                     archive_offset,
-                    archive_length
+                    archive_length,
+                    archive_record_offset,
+                    archive_record_length,
+                    request_archive_key,
+                    request_archive_offset,
+                    request_archive_length,
+                    request_archive_record_offset,
+                    request_archive_record_length
                 FROM %s.%s
                 WHERE workspace_id = {workspace_id:UUID}
                 """.formatted(database, TABLE));
@@ -276,7 +297,14 @@ public class ClickHouseRequestLogStore {
                     archive_bucket,
                     archive_key,
                     archive_offset,
-                    archive_length
+                    archive_length,
+                    archive_record_offset,
+                    archive_record_length,
+                    request_archive_key,
+                    request_archive_offset,
+                    request_archive_length,
+                    request_archive_record_offset,
+                    request_archive_record_length
                 FROM %s.%s
                 WHERE workspace_id = {workspace_id:UUID}
                   AND request_id = {request_id:UUID}
@@ -368,6 +396,13 @@ public class ClickHouseRequestLogStore {
                 putNullableString(row, "archive_key", e.archiveKey());
                 row.put("archive_offset", e.archiveOffset());
                 row.put("archive_length", e.archiveLength());
+                row.put("archive_record_offset", e.archiveRecordOffset());
+                row.put("archive_record_length", e.archiveRecordLength());
+                putNullableString(row, "request_archive_key", e.requestArchiveKey());
+                row.put("request_archive_offset", e.requestArchiveOffset());
+                row.put("request_archive_length", e.requestArchiveLength());
+                row.put("request_archive_record_offset", e.requestArchiveRecordOffset());
+                row.put("request_archive_record_length", e.requestArchiveRecordLength());
 
                 gzip.write(objectMapper.writeValueAsBytes(row));
                 gzip.write('\n');
@@ -412,7 +447,14 @@ public class ClickHouseRequestLogStore {
                 nullableString(node.get("archive_bucket")),
                 nullableString(node.get("archive_key")),
                 longOrZero(node.get("archive_offset")),
-                intOrZero(node.get("archive_length")));
+                intOrZero(node.get("archive_length")),
+                intOrZero(node.get("archive_record_offset")),
+                intOrZero(node.get("archive_record_length")),
+                nullableString(node.get("request_archive_key")),
+                longOrZero(node.get("request_archive_offset")),
+                intOrZero(node.get("request_archive_length")),
+                intOrZero(node.get("request_archive_record_offset")),
+                intOrZero(node.get("request_archive_record_length")));
     }
 
     private static boolean intFlag(JsonNode node) {
