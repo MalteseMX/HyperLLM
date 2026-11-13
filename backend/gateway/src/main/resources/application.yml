@@ -54,3 +54,7 @@ hyperllm:
     spool-dir: ${HYPERLLM_ARCHIVE_SPOOL_DIR:${java.io.tmpdir}/hyperllm-archive-spool}
     max-bundle-bytes: ${HYPERLLM_ARCHIVE_MAX_BUNDLE_BYTES:104857600}
     flush-interval: ${HYPERLLM_ARCHIVE_FLUSH_INTERVAL:30s}
+    max-block-raw-bytes: ${HYPERLLM_ARCHIVE_MAX_BLOCK_RAW_BYTES:2097152}
+    max-block-linger: ${HYPERLLM_ARCHIVE_MAX_BLOCK_LINGER:50ms}
+    max-queued-bytes: ${HYPERLLM_ARCHIVE_MAX_QUEUED_BYTES:67108864}
+    compression-level: ${HYPERLLM_ARCHIVE_COMPRESSION_LEVEL:1}

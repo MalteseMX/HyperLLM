@@ -274,8 +274,11 @@ class GatewayChatNonStreamingTest {
                     assertThat(entry.zdr()).isFalse();
                     assertThat(entry.retentionTier()).isEqualTo(RetentionTier.STANDARD.wireValue());
                     assertThat(entry.archivePointer()).isNotNull();
+                    assertThat(entry.requestArchivePointer()).isNotNull();
                     assertThat(entry.archiveKey()).startsWith("standard/");
-                    RequestArchivePayload archived = archiver.read(entry.archivePointer());
+                    assertThat(entry.requestArchiveKey()).startsWith("standard/");
+                    RequestArchivePayload archived = archiver.read(
+                            entry.requestArchivePointer(), entry.archivePointer());
                     assertThat(archived.requestBody()).contains("\"content\":\"hi\"");
                     assertThat(archived.response().text()).isEqualTo("hello");
                     assertThat(archived.response().rawBody()).contains("\"content\":\"hello\"");
@@ -313,8 +316,11 @@ class GatewayChatNonStreamingTest {
                     assertThat(entry.ttftMs()).isGreaterThanOrEqualTo(0);
                     assertThat(entry.durationMs()).isGreaterThanOrEqualTo(entry.ttftMs());
                     assertThat(entry.archivePointer()).isNotNull();
-                    RequestArchivePayload archived = archiver.read(entry.archivePointer());
+                    assertThat(entry.requestArchivePointer()).isNotNull();
+                    RequestArchivePayload archived = archiver.read(
+                            entry.requestArchivePointer(), entry.archivePointer());
                     assertThat(archived.stream()).isTrue();
+                    assertThat(archived.requestBody()).contains("\"content\":\"hi\"");
                     assertThat(archived.response().text()).isEqualTo("hello");
                     assertThat(archived.response().finishReason()).isEqualTo("stop");
                     assertThat(archived.response().rawBody()).isNull();
@@ -351,7 +357,9 @@ class GatewayChatNonStreamingTest {
                     assertThat(entry.zdr()).isTrue();
                     assertThat(entry.retentionTier()).isEqualTo(RetentionTier.ZDR.wireValue());
                     assertThat(entry.archiveKey()).startsWith("zdr/");
-                    RequestArchivePayload archived = archiver.read(entry.archivePointer());
+                    assertThat(entry.requestArchiveKey()).startsWith("zdr/");
+                    RequestArchivePayload archived = archiver.read(
+                            entry.requestArchivePointer(), entry.archivePointer());
                     assertThat(archived.zdr()).isTrue();
                     assertThat(archived.requestBody()).contains("secret");
                     assertThat(archived.response().text()).isEqualTo("hello");
@@ -634,6 +642,23 @@ class GatewayChatNonStreamingTest {
                 new java.util.concurrent.atomic.AtomicReference<>();
 
         @Override
+        public java.util.concurrent.CompletableFuture<ArchivePointer> archiveRequestBody(
+                RetentionTier tier,
+                byte[] rawUtf8Body
+        ) {
+            return bundlers.get(tier).appendAsync(rawUtf8Body);
+        }
+
+        @Override
+        public java.util.concurrent.CompletableFuture<ArchivePointer> archiveMetadata(
+                RequestArchivePayload metadataPayload
+        ) {
+            lastThread.set(Thread.currentThread().getName());
+            RetentionTier tier = RetentionTier.fromWire(metadataPayload.retentionTier());
+            return bundlers.get(tier).appendAsync(mapper.writeValueAsBytes(metadataPayload));
+        }
+
+        @Override
         public ArchivePointer archive(RequestArchivePayload payload) {
             lastThread.set(Thread.currentThread().getName());
             RetentionTier tier = RetentionTier.fromWire(payload.retentionTier());
@@ -644,9 +669,9 @@ class GatewayChatNonStreamingTest {
             return lastThread.get();
         }
 
-        RequestArchivePayload read(ArchivePointer pointer) {
+        RequestArchivePayload read(ArchivePointer requestPointer, ArchivePointer metadataPointer) {
             bundlers.values().forEach(SegmentArchiveBundler::flushSync);
-            return store.readPayload(pointer, mapper);
+            return store.readPayload(requestPointer, metadataPointer, mapper);
         }
 
         @Override

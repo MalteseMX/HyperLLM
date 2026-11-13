@@ -12,8 +12,10 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 @Service
 public class RustFsRequestArchiver implements RequestArchiver, DisposableBean {
@@ -21,11 +23,13 @@ public class RustFsRequestArchiver implements RequestArchiver, DisposableBean {
     private static final Logger log = LoggerFactory.getLogger(RustFsRequestArchiver.class);
 
     private final boolean enabled;
+    private final ObjectMapper objectMapper;
     private final RustFsArchiveClient client;
     private final Map<RetentionTier, SegmentArchiveBundler> bundlers;
 
     public RustFsRequestArchiver(ArchiveProperties properties, ObjectMapper objectMapper) {
         this.enabled = properties.isEnabled();
+        this.objectMapper = objectMapper;
         if (!this.enabled) {
             this.client = null;
             this.bundlers = Map.of();
@@ -56,18 +60,68 @@ public class RustFsRequestArchiver implements RequestArchiver, DisposableBean {
                     spoolDir,
                     properties.getMaxBundleBytes(),
                     properties.getFlushInterval(),
+                    properties.getMaxBlockRawBytes(),
+                    properties.getMaxBlockLinger(),
+                    properties.getMaxQueuedBytes(),
+                    properties.getCompressionLevel(),
                     client,
-                    objectMapper));
+                    objectMapper,
+                    Clock.systemUTC()));
         }
         this.bundlers = map;
-        log.info("Request payload archiving enabled: endpoint={}, bucket={}, maxBundleBytes={}, flushInterval={}",
+        log.info("Request payload archiving enabled: endpoint={}, bucket={}, maxBundleBytes={}, flushInterval={}, maxBlockRawBytes={}, maxBlockLinger={}, maxQueuedBytes={}, zstdLevel={}",
                 properties.getEndpoint(), properties.getBucket(),
-                properties.getMaxBundleBytes(), properties.getFlushInterval());
+                properties.getMaxBundleBytes(), properties.getFlushInterval(),
+                properties.getMaxBlockRawBytes(), properties.getMaxBlockLinger(),
+                properties.getMaxQueuedBytes(), properties.getCompressionLevel());
     }
 
     @Override
     public boolean isEnabled() {
         return enabled;
+    }
+
+    @Override
+    public CompletableFuture<ArchivePointer> archiveRequestBody(
+            RetentionTier tier,
+            byte[] rawUtf8Body
+    ) {
+        if (!enabled || tier == null || rawUtf8Body == null || rawUtf8Body.length == 0) {
+            return CompletableFuture.completedFuture(null);
+        }
+        SegmentArchiveBundler bundler = bundlers.get(tier);
+        if (bundler == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        try {
+            return bundler.appendAsync(rawUtf8Body);
+        } catch (RuntimeException e) {
+            log.error("Failed to enqueue request body archive for tier '{}': {}",
+                    tier.wireValue(), e.getMessage());
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    @Override
+    public CompletableFuture<ArchivePointer> archiveMetadata(
+            RequestArchivePayload metadataPayload
+    ) {
+        if (!enabled || metadataPayload == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        try {
+            RetentionTier tier = RetentionTier.fromWire(metadataPayload.retentionTier());
+            SegmentArchiveBundler bundler = bundlers.get(tier);
+            if (bundler == null) {
+                return CompletableFuture.completedFuture(null);
+            }
+            byte[] json = objectMapper.writeValueAsBytes(metadataPayload);
+            return bundler.appendAsync(json);
+        } catch (RuntimeException e) {
+            log.error("Failed to enqueue metadata archive for request {}: {}",
+                    metadataPayload.requestId(), e.getMessage());
+            return CompletableFuture.completedFuture(null);
+        }
     }
 
     @Override

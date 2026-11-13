@@ -58,6 +58,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -66,13 +67,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
 
 @Service
 public class GatewayPipeline implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayPipeline.class);
     private static final int ARCHIVE_LOG_THREADS = 2;
-    private static final int ARCHIVE_LOG_QUEUE_CAPACITY = 4096;
+    private static final int ARCHIVE_LOG_QUEUE_CAPACITY = 16384;
 
     private final ApiKeyAuthenticator authenticator;
     private final GatewaySnapshotStore snapshots;
@@ -152,6 +155,9 @@ public class GatewayPipeline implements DisposableBean {
                     AtomicBoolean streamRef = new AtomicBoolean(false);
                     AtomicReference<SelectedRoute> selectedRef = new AtomicReference<>();
                     AtomicBoolean logged = new AtomicBoolean(false);
+                    RetentionTier tier = RetentionTier.resolve(principal.zdrEnabled(), false);
+                    AtomicReference<CompletableFuture<ArchivePointer>> reqArchiveRef =
+                            new AtomicReference<>();
 
                     return parse(body, inbound)
                             .flatMap(request -> {
@@ -163,35 +169,49 @@ public class GatewayPipeline implements DisposableBean {
                                 selectedRef.set(selected);
                                 return billing.reserve(
                                                 principal, requestId, body, selected.price())
-                                        .flatMap(hold -> request.stream()
-                                                ? stream(inbound, inboundWire, body, request, principal,
-                                                        selected, requestId, hold,
-                                                        occurredAt, startedNs, logged)
-                                                : nonStreaming(inbound, inboundWire, body, request, principal,
-                                                        selected, requestId, hold,
-                                                        features, Set.of(), 1,
-                                                        occurredAt, startedNs, selectedRef, logged));
+                                        .flatMap(hold -> {
+                                            if (request.stream()) {
+                                                return stream(inbound, inboundWire, body, request,
+                                                        principal, tier, selected, requestId, hold,
+                                                        occurredAt, startedNs, logged, reqArchiveRef);
+                                            }
+                                            CompletableFuture<ArchivePointer> reqFuture =
+                                                    submitRequestArchive(tier, body);
+                                            reqArchiveRef.set(reqFuture);
+                                            return nonStreaming(inbound, inboundWire,
+                                                    body.length + 1024, reqFuture, request,
+                                                    principal, selected, requestId, hold,
+                                                    features, Set.of(), 1,
+                                                    occurredAt, startedNs, selectedRef, logged);
+                                        });
                             })
-                            .doOnError(error -> emitErrorLog(
-                                    logged,
-                                    requestId,
-                                    occurredAt,
-                                    startedNs,
-                                    principal,
-                                    inboundWire,
-                                    body,
-                                    modelRef.get(),
-                                    streamRef.get(),
-                                    selectedRef.get(),
-                                    null,
-                                    error));
+                            .doOnError(error -> {
+                                CompletableFuture<ArchivePointer> reqFuture = reqArchiveRef.get();
+                                if (reqFuture == null) {
+                                    reqFuture = submitRequestArchive(tier, body);
+                                }
+                                emitErrorLog(
+                                        logged,
+                                        requestId,
+                                        occurredAt,
+                                        startedNs,
+                                        principal,
+                                        inboundWire,
+                                        reqFuture,
+                                        modelRef.get(),
+                                        streamRef.get(),
+                                        selectedRef.get(),
+                                        null,
+                                        error);
+                            });
                 });
     }
 
     private Mono<ResponseEntity<Flux<DataBuffer>>> nonStreaming(
             ProtocolAdapter inbound,
             String inboundWire,
-            byte[] requestBody,
+            int estimatedOutboundBytes,
+            CompletableFuture<ArchivePointer> requestArchiveFuture,
             IrRequest request,
             ApiKeyPrincipal principal,
             SelectedRoute selected,
@@ -209,7 +229,7 @@ public class GatewayPipeline implements DisposableBean {
         ProtocolAdapter upstreamAdapter = adapters.get(
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
                         selected.providerModel().protocol()));
-        return upstream.request(selected, request, upstreamAdapter, requestBody.length + 1024)
+        return upstream.request(selected, request, upstreamAdapter, estimatedOutboundBytes)
                 .flatMap(wire -> {
                     IrResponse response = upstreamAdapter.readResponse(wire);
                     IrResponse normalized = ResponseNormalizer.normalize(
@@ -232,7 +252,7 @@ public class GatewayPipeline implements DisposableBean {
                                         occurredAt,
                                         principal,
                                         inboundWire,
-                                        requestBody,
+                                        requestArchiveFuture,
                                         request.model(),
                                         false,
                                         selected,
@@ -248,7 +268,8 @@ public class GatewayPipeline implements DisposableBean {
                                     .body(Flux.just(encoded)));
                 })
                 .onErrorResume(error -> retryOrFail(
-                        error, inbound, inboundWire, requestBody, request, principal, selected, requestId,
+                        error, inbound, inboundWire, estimatedOutboundBytes, requestArchiveFuture,
+                        request, principal, selected, requestId,
                         hold, features, excluded, attempt, occurredAt, startedNs, selectedRef, logged));
     }
 
@@ -256,7 +277,8 @@ public class GatewayPipeline implements DisposableBean {
             Throwable error,
             ProtocolAdapter inbound,
             String inboundWire,
-            byte[] requestBody,
+            int estimatedOutboundBytes,
+            CompletableFuture<ArchivePointer> requestArchiveFuture,
             IrRequest request,
             ApiKeyPrincipal principal,
             SelectedRoute selected,
@@ -282,7 +304,8 @@ public class GatewayPipeline implements DisposableBean {
                 SelectedRoute next = routes.select(
                         snapshots.current(), request.model(), features, nextExcluded);
                 return nonStreaming(
-                        inbound, inboundWire, requestBody, request, principal, next, requestId, hold,
+                        inbound, inboundWire, estimatedOutboundBytes, requestArchiveFuture,
+                        request, principal, next, requestId, hold,
                         features, nextExcluded, attempt + 1, occurredAt, startedNs, selectedRef, logged);
             } catch (GatewayException ignored) {
                 // fall through to the final error
@@ -298,26 +321,34 @@ public class GatewayPipeline implements DisposableBean {
             byte[] requestBody,
             IrRequest request,
             ApiKeyPrincipal principal,
+            RetentionTier tier,
             SelectedRoute selected,
             UUID requestId,
             BillingService.Hold hold,
             Instant occurredAt,
             long startedNs,
-            AtomicBoolean logged
+            AtomicBoolean logged,
+            AtomicReference<CompletableFuture<ArchivePointer>> reqArchiveRef
     ) {
         ProtocolAdapter upstreamAdapter = adapters.get(
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
                         selected.providerModel().protocol()));
         String model = request.model();
         StreamWriteContext streamContext = StreamWriteContext.from(request);
-        byte[] archiveRequestBody = archiver.isEnabled() ? requestBody : null;
         AtomicReference<IrUsage> usage = new AtomicReference<>();
         AtomicLong ttftMs = new AtomicLong(-1L);
         AtomicReference<Throwable> streamError = new AtomicReference<>();
-        StreamResponseAssembler assembler = new StreamResponseAssembler();
+        StreamResponseAssembler assembler = archiver.isEnabled()
+                ? new StreamResponseAssembler()
+                : null;
 
         Flux<DataBuffer> bodyStream = upstream.stream(
                 selected, request, upstreamAdapter, requestBody.length + 1024);
+        // Submit raw requestBody immediately after outbound serialization so the bundler
+        // compresses & frees the 400KB byte[] within <=50ms instead of retaining it across the stream.
+        CompletableFuture<ArchivePointer> requestArchiveFuture =
+                submitRequestArchive(tier, requestBody);
+        reqArchiveRef.set(requestArchiveFuture);
 
         Flux<DataBuffer> encoded = encodeStream(
                 bodyStream, upstreamAdapter, inbound, streamContext, usage, streamError, assembler)
@@ -333,7 +364,7 @@ public class GatewayPipeline implements DisposableBean {
                                 startedNs,
                                 principal,
                                 inboundWire,
-                                archiveRequestBody,
+                                requestArchiveFuture,
                                 model,
                                 true,
                                 selected,
@@ -362,14 +393,14 @@ public class GatewayPipeline implements DisposableBean {
                                         occurredAt,
                                         principal,
                                         inboundWire,
-                                        archiveRequestBody,
+                                        requestArchiveFuture,
                                         model,
                                         true,
                                         selected,
                                         firstToken,
                                         duration,
                                         settlement,
-                                        () -> assembler.build(null));
+                                        () -> assembler == null ? null : assembler.build(null));
                             })
                             .onErrorResume(settleError -> {
                                 log.error("Failed to settle hold after committed stream for request {}: {}",
@@ -392,7 +423,7 @@ public class GatewayPipeline implements DisposableBean {
                             startedNs,
                             principal,
                             inboundWire,
-                            archiveRequestBody,
+                            requestArchiveFuture,
                             model,
                             true,
                             selected,
@@ -409,7 +440,7 @@ public class GatewayPipeline implements DisposableBean {
                             ttftMs.get(),
                             principal,
                             inboundWire,
-                            archiveRequestBody,
+                            requestArchiveFuture,
                             model,
                             selected,
                             assembler);
@@ -448,7 +479,9 @@ public class GatewayPipeline implements DisposableBean {
                     .concatWith(Flux.defer(() -> Flux.fromIterable(decoder.finish())))
                     .concatMapIterable(reader::read)
                     .doOnNext(event -> {
-                        assembler.accept(event);
+                        if (assembler != null) {
+                            assembler.accept(event);
+                        }
                         if (event instanceof IrStreamEvent.UsageEvent usageEvent) {
                             usage.set(usageEvent.usage());
                         }
@@ -478,14 +511,14 @@ public class GatewayPipeline implements DisposableBean {
             Instant occurredAt,
             ApiKeyPrincipal principal,
             String inboundWire,
-            byte[] requestBody,
+            CompletableFuture<ArchivePointer> requestArchiveFuture,
             String model,
             boolean stream,
             SelectedRoute selected,
             long ttftMs,
             long durationMs,
             BillingSettlementEvent settlement,
-            java.util.function.Supplier<RequestArchivePayload.ArchivedResponse> archivedResponseSupplier
+            Supplier<RequestArchivePayload.ArchivedResponse> archivedResponseSupplier
     ) {
         if (!logged.compareAndSet(false, true)) {
             return;
@@ -495,6 +528,7 @@ public class GatewayPipeline implements DisposableBean {
         RetentionTier tier = RetentionTier.resolve(zdr, false);
         dispatchArchiveAndLog(
                 requestId,
+                requestArchiveFuture,
                 () -> new RequestArchivePayload(
                         requestId,
                         occurredAt,
@@ -511,40 +545,33 @@ public class GatewayPipeline implements DisposableBean {
                         200,
                         RequestLogEvent.OUTCOME_SUCCESS,
                         null,
-                        decodeUtf8(requestBody),
+                        null,
                         archivedResponseSupplier.get()),
-                pointer -> new RequestLogEvent(
-                requestId,
-                occurredAt,
-                principal.workspaceId(),
-                principal.projectId(),
-                principal.apiKeyId(),
-                principal.walletId(),
-                inboundWire,
-                upstreamWire,
-                model,
-                selected.provider().id(),
-                selected.providerModel().upstreamModel(),
-                stream,
-                200,
-                RequestLogEvent.OUTCOME_SUCCESS,
-                null,
-                ttftMs,
-                durationMs,
-                settlement.inputTokens(),
-                settlement.outputTokens(),
-                settlement.cacheReadTokens(),
-                settlement.cacheWriteTokens(),
-                settlement.usageSource(),
-                settlement.amount(),
-                principal.currency().code(),
-                zdr,
-                false,
-                tier.wireValue(),
-                pointer == null ? null : pointer.bucket(),
-                pointer == null ? null : pointer.key(),
-                pointer == null ? 0L : pointer.offset(),
-                pointer == null ? 0 : pointer.length()));
+                (reqPtr, metaPtr) -> buildLogEvent(
+                        requestId,
+                        occurredAt,
+                        principal,
+                        inboundWire,
+                        upstreamWire,
+                        model,
+                        selected.provider().id(),
+                        selected.providerModel().upstreamModel(),
+                        stream,
+                        200,
+                        RequestLogEvent.OUTCOME_SUCCESS,
+                        null,
+                        ttftMs,
+                        durationMs,
+                        settlement.inputTokens(),
+                        settlement.outputTokens(),
+                        settlement.cacheReadTokens(),
+                        settlement.cacheWriteTokens(),
+                        settlement.usageSource(),
+                        settlement.amount(),
+                        zdr,
+                        tier,
+                        reqPtr,
+                        metaPtr));
     }
 
     private void emitErrorLog(
@@ -554,7 +581,7 @@ public class GatewayPipeline implements DisposableBean {
             long startedNs,
             ApiKeyPrincipal principal,
             String inboundWire,
-            byte[] requestBody,
+            CompletableFuture<ArchivePointer> requestArchiveFuture,
             String model,
             boolean stream,
             SelectedRoute selected,
@@ -580,16 +607,14 @@ public class GatewayPipeline implements DisposableBean {
         String upstreamWire = selected == null ? null : selected.providerModel().protocol().wireValue();
         boolean zdr = principal.zdrEnabled();
         RetentionTier tier = RetentionTier.resolve(zdr, false);
-        RequestArchivePayload.ArchivedResponse archivedResponse = assembler != null
-                ? assembler.build(errorMessage)
-                : new RequestArchivePayload.ArchivedResponse(
-                        null, null, java.util.List.of(), null, errorMessage, null);
+        String finalErrorMessage = errorMessage;
         UUID providerId = selected == null ? null : selected.provider().id();
         String upstreamModel = selected == null ? null : selected.providerModel().upstreamModel();
         String finalErrorType = errorType;
         int finalStatusCode = statusCode;
         dispatchArchiveAndLog(
                 requestId,
+                requestArchiveFuture,
                 () -> new RequestArchivePayload(
                         requestId,
                         occurredAt,
@@ -606,40 +631,36 @@ public class GatewayPipeline implements DisposableBean {
                         finalStatusCode,
                         RequestLogEvent.OUTCOME_ERROR,
                         finalErrorType,
-                        decodeUtf8(requestBody),
-                        archivedResponse),
-                pointer -> new RequestLogEvent(
-                requestId,
-                occurredAt,
-                principal.workspaceId(),
-                principal.projectId(),
-                principal.apiKeyId(),
-                principal.walletId(),
-                inboundWire,
-                upstreamWire,
-                resolvedModel,
-                providerId,
-                upstreamModel,
-                stream,
-                finalStatusCode,
-                RequestLogEvent.OUTCOME_ERROR,
-                finalErrorType,
-                duration,
-                duration,
-                0,
-                0,
-                0,
-                0,
-                null,
-                BigDecimal.ZERO,
-                principal.currency().code(),
-                zdr,
-                false,
-                tier.wireValue(),
-                pointer == null ? null : pointer.bucket(),
-                pointer == null ? null : pointer.key(),
-                pointer == null ? 0L : pointer.offset(),
-                pointer == null ? 0 : pointer.length()));
+                        null,
+                        assembler != null
+                                ? assembler.build(finalErrorMessage)
+                                : new RequestArchivePayload.ArchivedResponse(
+                                        null, null, java.util.List.of(), null, finalErrorMessage, null)),
+                (reqPtr, metaPtr) -> buildLogEvent(
+                        requestId,
+                        occurredAt,
+                        principal,
+                        inboundWire,
+                        upstreamWire,
+                        resolvedModel,
+                        providerId,
+                        upstreamModel,
+                        stream,
+                        finalStatusCode,
+                        RequestLogEvent.OUTCOME_ERROR,
+                        finalErrorType,
+                        duration,
+                        duration,
+                        0,
+                        0,
+                        0,
+                        0,
+                        null,
+                        BigDecimal.ZERO,
+                        zdr,
+                        tier,
+                        reqPtr,
+                        metaPtr));
     }
 
     private void emitCanceledLog(
@@ -650,7 +671,7 @@ public class GatewayPipeline implements DisposableBean {
             long ttft,
             ApiKeyPrincipal principal,
             String inboundWire,
-            byte[] requestBody,
+            CompletableFuture<ArchivePointer> requestArchiveFuture,
             String model,
             SelectedRoute selected,
             StreamResponseAssembler assembler
@@ -665,6 +686,7 @@ public class GatewayPipeline implements DisposableBean {
         RetentionTier tier = RetentionTier.resolve(zdr, false);
         dispatchArchiveAndLog(
                 requestId,
+                requestArchiveFuture,
                 () -> new RequestArchivePayload(
                         requestId,
                         occurredAt,
@@ -681,9 +703,159 @@ public class GatewayPipeline implements DisposableBean {
                         499,
                         RequestLogEvent.OUTCOME_CANCELED,
                         "cancelled",
-                        decodeUtf8(requestBody),
-                        assembler.build("client canceled")),
-                pointer -> new RequestLogEvent(
+                        null,
+                        assembler != null
+                                ? assembler.build("client canceled")
+                                : new RequestArchivePayload.ArchivedResponse(
+                                        null, null, java.util.List.of(), null, "client canceled", null)),
+                (reqPtr, metaPtr) -> buildLogEvent(
+                        requestId,
+                        occurredAt,
+                        principal,
+                        inboundWire,
+                        upstreamWire,
+                        model,
+                        selected.provider().id(),
+                        selected.providerModel().upstreamModel(),
+                        true,
+                        499,
+                        RequestLogEvent.OUTCOME_CANCELED,
+                        "cancelled",
+                        firstToken,
+                        duration,
+                        0,
+                        0,
+                        0,
+                        0,
+                        null,
+                        BigDecimal.ZERO,
+                        zdr,
+                        tier,
+                        reqPtr,
+                        metaPtr));
+    }
+
+    private CompletableFuture<ArchivePointer> submitRequestArchive(
+            RetentionTier tier,
+            byte[] requestBody
+    ) {
+        if (!archiver.isEnabled() || requestBody == null || requestBody.length == 0) {
+            return CompletableFuture.completedFuture(null);
+        }
+        try {
+            CompletableFuture<ArchivePointer> future = archiver.archiveRequestBody(tier, requestBody);
+            return future == null ? CompletableFuture.completedFuture(null) : future;
+        } catch (RuntimeException e) {
+            log.warn("Failed submitting request body archive: {}", e.getMessage());
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    private void dispatchArchiveAndLog(
+            UUID requestId,
+            CompletableFuture<ArchivePointer> requestArchiveFuture,
+            Supplier<RequestArchivePayload> metadataPayloadSupplier,
+            BiFunction<ArchivePointer, ArchivePointer, RequestLogEvent> eventFactory
+    ) {
+        try {
+            archiveLogExecutor.execute(() -> {
+                if (!archiver.isEnabled()) {
+                    publishRequestLogSafe(requestId, eventFactory, null, null);
+                    return;
+                }
+                CompletableFuture<ArchivePointer> safeReq = safeArchiveFuture(
+                        requestId, "request body", requestArchiveFuture);
+                CompletableFuture<ArchivePointer> safeMeta;
+                try {
+                    CompletableFuture<ArchivePointer> metaFuture =
+                            archiver.archiveMetadata(metadataPayloadSupplier.get());
+                    safeMeta = safeArchiveFuture(requestId, "metadata", metaFuture);
+                } catch (RuntimeException e) {
+                    log.warn("Failed archiving metadata for request {}: {}", requestId, e.getMessage());
+                    safeMeta = CompletableFuture.completedFuture(null);
+                }
+
+                if (safeReq.isDone() && safeMeta.isDone()) {
+                    publishRequestLogSafe(
+                            requestId, eventFactory, safeReq.getNow(null), safeMeta.getNow(null));
+                } else {
+                    safeReq.thenAcceptBothAsync(
+                            safeMeta,
+                            (reqPtr, metaPtr) -> publishRequestLogSafe(
+                                    requestId, eventFactory, reqPtr, metaPtr),
+                            archiveLogExecutor);
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            long dropped = droppedArchiveCount.incrementAndGet();
+            if (dropped == 1 || dropped % 100 == 0) {
+                log.warn("Async archive/log queue full (dropped={} total); skipping archive for request {}",
+                        dropped, requestId);
+            }
+            publishRequestLogSafe(requestId, eventFactory, null, null);
+        }
+    }
+
+    private CompletableFuture<ArchivePointer> safeArchiveFuture(
+            UUID requestId,
+            String kind,
+            CompletableFuture<ArchivePointer> future
+    ) {
+        if (future == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return future.handle((pointer, err) -> {
+            if (err != null) {
+                log.warn("Failed archiving {} for request {}: {}", kind, requestId, err.getMessage());
+                return null;
+            }
+            return pointer;
+        });
+    }
+
+    private void publishRequestLogSafe(
+            UUID requestId,
+            BiFunction<ArchivePointer, ArchivePointer, RequestLogEvent> eventFactory,
+            ArchivePointer reqPtr,
+            ArchivePointer metaPtr
+    ) {
+        try {
+            requestLogs.publish(eventFactory.apply(reqPtr, metaPtr));
+        } catch (RuntimeException e) {
+            log.warn("Failed publishing request log {}: {}", requestId, e.getMessage());
+        }
+    }
+
+    private static RequestLogEvent buildLogEvent(
+            UUID requestId,
+            Instant occurredAt,
+            ApiKeyPrincipal principal,
+            String inboundWire,
+            String upstreamWire,
+            String model,
+            UUID providerId,
+            String upstreamModel,
+            boolean stream,
+            int statusCode,
+            String outcome,
+            String errorType,
+            long ttftMs,
+            long durationMs,
+            long inputTokens,
+            long outputTokens,
+            long cacheReadTokens,
+            long cacheWriteTokens,
+            String usageSource,
+            BigDecimal amount,
+            boolean zdr,
+            RetentionTier tier,
+            ArchivePointer reqPtr,
+            ArchivePointer metaPtr
+    ) {
+        String bucket = metaPtr != null
+                ? metaPtr.bucket()
+                : (reqPtr != null ? reqPtr.bucket() : null);
+        return new RequestLogEvent(
                 requestId,
                 occurredAt,
                 principal.workspaceId(),
@@ -693,67 +865,35 @@ public class GatewayPipeline implements DisposableBean {
                 inboundWire,
                 upstreamWire,
                 model,
-                selected.provider().id(),
-                selected.providerModel().upstreamModel(),
-                true,
-                499,
-                RequestLogEvent.OUTCOME_CANCELED,
-                "cancelled",
-                firstToken,
-                duration,
-                0,
-                0,
-                0,
-                0,
-                null,
-                BigDecimal.ZERO,
+                providerId,
+                upstreamModel,
+                stream,
+                statusCode,
+                outcome,
+                errorType,
+                ttftMs,
+                durationMs,
+                inputTokens,
+                outputTokens,
+                cacheReadTokens,
+                cacheWriteTokens,
+                usageSource,
+                amount,
                 principal.currency().code(),
                 zdr,
                 false,
                 tier.wireValue(),
-                pointer == null ? null : pointer.bucket(),
-                pointer == null ? null : pointer.key(),
-                pointer == null ? 0L : pointer.offset(),
-                pointer == null ? 0 : pointer.length()));
-    }
-
-    private void dispatchArchiveAndLog(
-            UUID requestId,
-            java.util.function.Supplier<RequestArchivePayload> archivePayloadSupplier,
-            java.util.function.Function<ArchivePointer, RequestLogEvent> eventFactory
-    ) {
-        try {
-            archiveLogExecutor.execute(() -> {
-                ArchivePointer pointer = null;
-                if (archiver.isEnabled()) {
-                    try {
-                        pointer = archiver.archive(archivePayloadSupplier.get());
-                    } catch (RuntimeException e) {
-                        log.warn("Failed archiving request {}: {}", requestId, e.getMessage());
-                    }
-                }
-                try {
-                    requestLogs.publish(eventFactory.apply(pointer));
-                } catch (RuntimeException e) {
-                    log.warn("Failed publishing request log {}: {}", requestId, e.getMessage());
-                }
-            });
-        } catch (RejectedExecutionException rejected) {
-            long dropped = droppedArchiveCount.incrementAndGet();
-            if (dropped == 1 || dropped % 100 == 0) {
-                log.warn("Async archive/log queue full (dropped={} total); skipping archive for request {}",
-                        dropped, requestId);
-            }
-            try {
-                requestLogs.publish(eventFactory.apply(null));
-            } catch (RuntimeException e) {
-                log.warn("Failed publishing fallback request log {}: {}", requestId, e.getMessage());
-            }
-        }
-    }
-
-    private static String decodeUtf8(byte[] body) {
-        return body == null ? null : new String(body, StandardCharsets.UTF_8);
+                bucket,
+                metaPtr == null ? null : metaPtr.key(),
+                metaPtr == null ? 0L : metaPtr.offset(),
+                metaPtr == null ? 0 : metaPtr.length(),
+                metaPtr == null ? 0 : metaPtr.recordOffset(),
+                metaPtr == null ? 0 : metaPtr.recordLength(),
+                reqPtr == null ? null : reqPtr.key(),
+                reqPtr == null ? 0L : reqPtr.offset(),
+                reqPtr == null ? 0 : reqPtr.length(),
+                reqPtr == null ? 0 : reqPtr.recordOffset(),
+                reqPtr == null ? 0 : reqPtr.recordLength());
     }
 
     private static DataBuffer encode(SseEvent event, DataBufferFactory buffers) {

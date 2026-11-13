@@ -18,6 +18,10 @@ public class ArchiveProperties {
     private String spoolDir = System.getProperty("java.io.tmpdir") + "/hyperllm-archive-spool";
     private long maxBundleBytes = SegmentArchiveBundler.DEFAULT_MAX_BUNDLE_BYTES;
     private Duration flushInterval = SegmentArchiveBundler.DEFAULT_MAX_FLUSH_INTERVAL;
+    private int maxBlockRawBytes = SegmentArchiveBundler.DEFAULT_MAX_BLOCK_RAW_BYTES;
+    private Duration maxBlockLinger = SegmentArchiveBundler.DEFAULT_MAX_BLOCK_LINGER;
+    private long maxQueuedBytes = SegmentArchiveBundler.DEFAULT_MAX_QUEUED_BYTES;
+    private int compressionLevel = SegmentArchiveBundler.DEFAULT_COMPRESSION_LEVEL;
 
     public boolean isEnabled() {
         return enabled;
@@ -97,5 +101,37 @@ public class ArchiveProperties {
 
     public void setFlushInterval(Duration flushInterval) {
         this.flushInterval = flushInterval;
+    }
+
+    public int getMaxBlockRawBytes() {
+        return maxBlockRawBytes;
+    }
+
+    public void setMaxBlockRawBytes(int maxBlockRawBytes) {
+        this.maxBlockRawBytes = maxBlockRawBytes;
+    }
+
+    public Duration getMaxBlockLinger() {
+        return maxBlockLinger;
+    }
+
+    public void setMaxBlockLinger(Duration maxBlockLinger) {
+        this.maxBlockLinger = maxBlockLinger;
+    }
+
+    public long getMaxQueuedBytes() {
+        return maxQueuedBytes;
+    }
+
+    public void setMaxQueuedBytes(long maxQueuedBytes) {
+        this.maxQueuedBytes = maxQueuedBytes;
+    }
+
+    public int getCompressionLevel() {
+        return compressionLevel;
+    }
+
+    public void setCompressionLevel(int compressionLevel) {
+        this.compressionLevel = compressionLevel;
     }
 }
