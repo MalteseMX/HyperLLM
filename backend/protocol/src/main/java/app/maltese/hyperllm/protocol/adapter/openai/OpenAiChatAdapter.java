@@ -25,6 +25,7 @@ import app.maltese.hyperllm.protocol.ir.UsageSource;
 import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
+import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -154,7 +155,7 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
     }
 
     @Override
-    public JsonNode writeRequest(IrRequest request) {
+    public void writeRequest(IrRequest request, JsonGenerator out) {
         if (!request.state().isEmpty()) {
             throw ProtocolException.invalidRequest(
                     "chat does not support stateful request fields");
@@ -163,45 +164,54 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             throw ProtocolException.invalidRequest(
                     "chat temperature must be between 0 and 2");
         }
-        ObjectNode out = JsonSupport.objectNode();
-        out.put("model", request.model());
+        List<IrMessage> projected = request.messagesWithInstructions();
 
-        ArrayNode messages = out.putArray("messages");
-        for (IrMessage message : request.messagesWithInstructions()) {
+        out.writeStartObject();
+        out.writeStringProperty("model", request.model());
+
+        out.writeArrayPropertyStart("messages");
+        for (IrMessage message : projected) {
             for (IrMessage part : message.splitToolResults()) {
-                messages.add(writeMessage(part));
+                writeMessage(part, out);
             }
         }
+        out.writeEndArray();
 
         if (request.maxTokens() != null) {
-            out.put("max_completion_tokens", request.maxTokens());
+            out.writeNumberProperty("max_completion_tokens", request.maxTokens());
         }
         if (request.temperature() != null) {
-            out.put("temperature", request.temperature());
+            out.writeNumberProperty("temperature", request.temperature());
         }
         if (request.topP() != null) {
-            out.put("top_p", request.topP());
+            out.writeNumberProperty("top_p", request.topP());
         }
         if (!request.stop().isEmpty()) {
-            ArrayNode stop = out.putArray("stop");
-            request.stop().forEach(stop::add);
+            out.writeArrayPropertyStart("stop");
+            for (String stop : request.stop()) {
+                out.writeString(stop);
+            }
+            out.writeEndArray();
         }
         if (!request.tools().isEmpty()) {
-            ArrayNode tools = out.putArray("tools");
+            out.writeArrayPropertyStart("tools");
             for (IrTool tool : request.tools()) {
-                tools.add(writeTool(tool));
+                writeTool(tool, out);
             }
-            out.set("tool_choice", writeToolChoice(request.toolChoice()));
+            out.writeEndArray();
+            out.writeName("tool_choice");
+            writeToolChoice(request.toolChoice(), out);
             if (request.parallelToolCalls() != null) {
-                out.put("parallel_tool_calls", request.parallelToolCalls());
+                out.writeBooleanProperty("parallel_tool_calls", request.parallelToolCalls());
             }
         }
         if (request.stream()) {
-            out.put("stream", true);
-            ObjectNode options = out.putObject("stream_options");
-            options.put("include_usage", true);
+            out.writeBooleanProperty("stream", true);
+            out.writeObjectPropertyStart("stream_options");
+            out.writeBooleanProperty("include_usage", true);
+            out.writeEndObject();
         }
-        return out;
+        out.writeEndObject();
     }
 
     @Override
@@ -658,18 +668,20 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         return new IrUsage(prompt, completion, cached, 0, reasoning, UsageSource.UPSTREAM);
     }
 
-    private static ObjectNode writeMessage(IrMessage message) {
-        ObjectNode out = JsonSupport.objectNode();
+    private static void writeMessage(IrMessage message, JsonGenerator out) {
         if (message.role() == IrRole.TOOL) {
             if (message.content().size() != 1
                     || !(message.content().get(0) instanceof IrContentBlock.ToolResultBlock result)) {
                 throw ProtocolException.invalidRequest(
                         "chat tool messages require exactly one tool_result block");
             }
-            out.put("role", "tool");
-            out.put("tool_call_id", result.toolCallId());
-            out.set("content", writeContent(result.content()));
-            return out;
+            out.writeStartObject();
+            out.writeStringProperty("role", "tool");
+            out.writeStringProperty("tool_call_id", result.toolCallId());
+            out.writeName("content");
+            writeContent(result.content(), out);
+            out.writeEndObject();
+            return;
         }
 
         String role = switch (message.role()) {
@@ -679,11 +691,10 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             case ASSISTANT -> "assistant";
             case TOOL -> throw new IllegalStateException("handled above");
         };
-        out.put("role", role);
 
-        List<IrContentBlock> contentBlocks = new ArrayList<>();
-        ArrayNode toolCalls = JsonSupport.arrayNode();
-        StringBuilder refusal = new StringBuilder();
+        List<IrContentBlock> contentBlocks = new ArrayList<>(message.content().size());
+        List<IrContentBlock.ToolCallBlock> toolCalls = null;
+        StringBuilder refusal = null;
         boolean sawText = false;
         boolean sawNonText = false;
         for (IrContentBlock block : message.content()) {
@@ -705,12 +716,18 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
                         throw ProtocolException.invalidRequest(
                                 "chat tool calls are only valid on assistant messages");
                     }
-                    toolCalls.add(writeToolCall(toolCall));
+                    if (toolCalls == null) {
+                        toolCalls = new ArrayList<>();
+                    }
+                    toolCalls.add(toolCall);
                 }
                 case IrContentBlock.RefusalBlock refusalBlock -> {
                     if (message.role() != IrRole.ASSISTANT) {
                         throw ProtocolException.invalidRequest(
                                 "chat refusals are only valid on assistant messages");
+                    }
+                    if (refusal == null) {
+                        refusal = new StringBuilder();
                     }
                     refusal.append(refusalBlock.refusal());
                 }
@@ -719,11 +736,20 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             }
         }
 
+        if (!sawNonText && !sawText && message.role() != IrRole.ASSISTANT) {
+            throw ProtocolException.invalidRequest(
+                    "chat " + role + " message requires content");
+        }
+
+        out.writeStartObject();
+        out.writeStringProperty("role", role);
         if (sawNonText) {
-            out.set("content", writeContent(contentBlocks));
+            out.writeName("content");
+            writeContent(contentBlocks, out);
         } else if (sawText) {
             if (contentBlocks.size() == 1) {
-                out.put("content", ((IrContentBlock.TextBlock) contentBlocks.get(0)).text());
+                out.writeStringProperty("content",
+                        ((IrContentBlock.TextBlock) contentBlocks.get(0)).text());
             } else {
                 int totalLength = 0;
                 for (IrContentBlock block : contentBlocks) {
@@ -733,66 +759,66 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
                 for (IrContentBlock block : contentBlocks) {
                     text.append(((IrContentBlock.TextBlock) block).text());
                 }
-                out.put("content", text.toString());
+                out.writeStringProperty("content", text.toString());
             }
-        } else if (message.role() == IrRole.ASSISTANT) {
-            out.putNull("content");
         } else {
-            throw ProtocolException.invalidRequest(
-                    "chat " + role + " message requires content");
+            out.writeNullProperty("content");
         }
 
-        if (!toolCalls.isEmpty()) {
-            out.set("tool_calls", toolCalls);
+        if (toolCalls != null && !toolCalls.isEmpty()) {
+            out.writeArrayPropertyStart("tool_calls");
+            for (IrContentBlock.ToolCallBlock toolCall : toolCalls) {
+                writeToolCall(toolCall, out);
+            }
+            out.writeEndArray();
         }
-        if (!refusal.isEmpty()) {
-            out.put("refusal", refusal.toString());
+        if (refusal != null && !refusal.isEmpty()) {
+            out.writeStringProperty("refusal", refusal.toString());
         }
-        return out;
+        out.writeEndObject();
     }
 
-    private static ArrayNode writeContent(List<IrContentBlock> blocks) {
-        ArrayNode array = JsonSupport.arrayNode();
+    private static void writeContent(List<IrContentBlock> blocks, JsonGenerator out) {
+        out.writeStartArray();
         for (IrContentBlock block : blocks) {
             switch (block) {
                 case IrContentBlock.TextBlock text -> {
-                    ObjectNode part = JsonSupport.objectNode();
-                    part.put("type", "text");
-                    part.put("text", text.text());
-                    array.add(part);
+                    out.writeStartObject();
+                    out.writeStringProperty("type", "text");
+                    out.writeStringProperty("text", text.text());
+                    out.writeEndObject();
                 }
                 case IrContentBlock.ImageBlock image -> {
-                    ObjectNode part = JsonSupport.objectNode();
-                    part.put("type", "image_url");
-                    ObjectNode imageUrl = JsonSupport.objectNode();
-                    imageUrl.put("url", writeImageSource(image.source()));
+                    out.writeStartObject();
+                    out.writeStringProperty("type", "image_url");
+                    out.writeObjectPropertyStart("image_url");
+                    out.writeStringProperty("url", writeImageSource(image.source()));
                     if (image.detail() != null) {
-                        imageUrl.put("detail", image.detail());
+                        out.writeStringProperty("detail", image.detail());
                     }
-                    part.set("image_url", imageUrl);
-                    array.add(part);
+                    out.writeEndObject();
+                    out.writeEndObject();
                 }
                 case IrContentBlock.FileBlock file -> {
-                    ObjectNode part = JsonSupport.objectNode();
-                    part.put("type", "file");
-                    ObjectNode fileNode = JsonSupport.objectNode();
-                    if (file.source() instanceof IrMediaSource.FileId fileId) {
-                        fileNode.put("file_id", fileId.fileId());
-                    } else {
+                    if (!(file.source() instanceof IrMediaSource.FileId fileId)) {
                         throw ProtocolException.invalidRequest(
                                 "chat file parts require a file_id source");
                     }
+                    out.writeStartObject();
+                    out.writeStringProperty("type", "file");
+                    out.writeObjectPropertyStart("file");
+                    out.writeStringProperty("file_id", fileId.fileId());
                     if (file.filename() != null) {
-                        fileNode.put("filename", file.filename());
+                        out.writeStringProperty("filename", file.filename());
                     }
-                    part.set("file", fileNode);
-                    array.add(part);
+                    out.writeEndObject();
+                    out.writeEndObject();
                 }
                 default -> throw ProtocolException.invalidRequest(
                         "chat tool result does not support " + block.type());
             }
         }
-        return array;
+        out.writeEndArray();
     }
 
     private static String writeImageSource(IrMediaSource source) {
@@ -803,6 +829,17 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             case IrMediaSource.FileId ignored -> throw ProtocolException.invalidRequest(
                     "chat image sources do not support file_id");
         };
+    }
+
+    private static void writeToolCall(IrContentBlock.ToolCallBlock toolCall, JsonGenerator out) {
+        out.writeStartObject();
+        out.writeStringProperty("id", toolCall.id());
+        out.writeStringProperty("type", "function");
+        out.writeObjectPropertyStart("function");
+        out.writeStringProperty("name", toolCall.name());
+        out.writeStringProperty("arguments", JsonSupport.write(toolCall.arguments()));
+        out.writeEndObject();
+        out.writeEndObject();
     }
 
     private static ObjectNode writeToolCall(IrContentBlock.ToolCallBlock toolCall) {
@@ -816,36 +853,37 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         return out;
     }
 
-    private static ObjectNode writeTool(IrTool tool) {
-        ObjectNode out = JsonSupport.objectNode();
-        out.put("type", "function");
-        ObjectNode function = JsonSupport.objectNode();
-        function.put("name", tool.name());
+    private static void writeTool(IrTool tool, JsonGenerator out) {
+        out.writeStartObject();
+        out.writeStringProperty("type", "function");
+        out.writeObjectPropertyStart("function");
+        out.writeStringProperty("name", tool.name());
         if (tool.description() != null) {
-            function.put("description", tool.description());
+            out.writeStringProperty("description", tool.description());
         }
-        function.set("parameters", tool.inputSchema());
+        out.writeName("parameters");
+        out.writeTree(tool.inputSchema());
         if (tool.strict() != null) {
-            function.put("strict", tool.strict());
+            out.writeBooleanProperty("strict", tool.strict());
         }
-        out.set("function", function);
-        return out;
+        out.writeEndObject();
+        out.writeEndObject();
     }
 
-    private static JsonNode writeToolChoice(IrToolChoice choice) {
-        return switch (choice) {
-            case IrToolChoice.Auto ignored -> JsonSupport.parse("\"auto\"");
-            case IrToolChoice.None ignored -> JsonSupport.parse("\"none\"");
-            case IrToolChoice.Required ignored -> JsonSupport.parse("\"required\"");
+    private static void writeToolChoice(IrToolChoice choice, JsonGenerator out) {
+        switch (choice) {
+            case IrToolChoice.Auto ignored -> out.writeString("auto");
+            case IrToolChoice.None ignored -> out.writeString("none");
+            case IrToolChoice.Required ignored -> out.writeString("required");
             case IrToolChoice.Named named -> {
-                ObjectNode node = JsonSupport.objectNode();
-                node.put("type", "function");
-                ObjectNode function = JsonSupport.objectNode();
-                function.put("name", named.name());
-                node.set("function", function);
-                yield node;
+                out.writeStartObject();
+                out.writeStringProperty("type", "function");
+                out.writeObjectPropertyStart("function");
+                out.writeStringProperty("name", named.name());
+                out.writeEndObject();
+                out.writeEndObject();
             }
-        };
+        }
     }
 
     private static ObjectNode writeUsage(IrUsage usage) {

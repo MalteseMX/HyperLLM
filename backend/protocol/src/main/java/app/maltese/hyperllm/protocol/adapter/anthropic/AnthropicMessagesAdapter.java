@@ -27,6 +27,7 @@ import app.maltese.hyperllm.protocol.ir.UsageSource;
 import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
+import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -154,7 +155,7 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
     }
 
     @Override
-    public JsonNode writeRequest(IrRequest request) {
+    public void writeRequest(IrRequest request, JsonGenerator out) {
         if (!request.state().isEmpty()) {
             throw ProtocolException.invalidRequest(
                     "anthropic does not support stateful request fields");
@@ -163,15 +164,10 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
             throw ProtocolException.invalidRequest(
                     "anthropic temperature must be between 0 and 1");
         }
-        ObjectNode out = JsonSupport.objectNode();
-        out.put("model", request.model());
-        out.put("max_tokens", request.maxTokens() == null
-                ? DEFAULT_MAX_TOKENS
-                : request.maxTokens());
-
+        List<IrMessage> projected = request.messagesWithInstructions();
         List<IrContentBlock> system = new ArrayList<>();
         boolean sawNonSystem = false;
-        for (IrMessage message : request.messagesWithInstructions()) {
+        for (IrMessage message : projected) {
             if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
                 if (sawNonSystem) {
                     throw ProtocolException.invalidRequest(
@@ -188,50 +184,60 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
                 sawNonSystem = true;
             }
         }
+
+        out.writeStartObject();
+        out.writeStringProperty("model", request.model());
+        out.writeNumberProperty("max_tokens", request.maxTokens() == null
+                ? DEFAULT_MAX_TOKENS
+                : request.maxTokens());
+
         if (!system.isEmpty()) {
-            ArrayNode systemArray = out.putArray("system");
+            out.writeArrayPropertyStart("system");
             for (IrContentBlock block : system) {
-                systemArray.add(writeContentBlock(block));
+                writeContentBlock(block, out);
             }
+            out.writeEndArray();
         }
 
-        ArrayNode messages = out.putArray("messages");
-        for (IrMessage message : IrConversation.groupToolTurns(request.messagesWithInstructions())) {
+        out.writeArrayPropertyStart("messages");
+        for (IrMessage message : IrConversation.groupToolTurns(projected)) {
             if (message.role() == IrRole.SYSTEM || message.role() == IrRole.DEVELOPER) {
                 continue;
             }
-            messages.add(writeMessage(message));
+            writeMessage(message, out);
         }
+        out.writeEndArray();
 
         if (!request.tools().isEmpty()) {
-            ArrayNode tools = out.putArray("tools");
+            out.writeArrayPropertyStart("tools");
             for (IrTool tool : request.tools()) {
-                tools.add(writeTool(tool));
+                writeTool(tool, out);
             }
+            out.writeEndArray();
             if (!(request.toolChoice() instanceof IrToolChoice.Auto)
                     || request.parallelToolCalls() != null) {
-                ObjectNode choice = writeToolChoice(request.toolChoice());
-                if (Boolean.FALSE.equals(request.parallelToolCalls())) {
-                    choice.put("disable_parallel_tool_use", true);
-                }
-                out.set("tool_choice", choice);
+                out.writeName("tool_choice");
+                writeToolChoice(request.toolChoice(), request.parallelToolCalls(), out);
             }
         }
 
         if (request.stream()) {
-            out.put("stream", true);
+            out.writeBooleanProperty("stream", true);
         }
         if (request.temperature() != null) {
-            out.put("temperature", request.temperature());
+            out.writeNumberProperty("temperature", request.temperature());
         }
         if (request.topP() != null) {
-            out.put("top_p", request.topP());
+            out.writeNumberProperty("top_p", request.topP());
         }
         if (!request.stop().isEmpty()) {
-            ArrayNode stop = out.putArray("stop_sequences");
-            request.stop().forEach(stop::add);
+            out.writeArrayPropertyStart("stop_sequences");
+            for (String stop : request.stop()) {
+                out.writeString(stop);
+            }
+            out.writeEndArray();
         }
-        return out;
+        out.writeEndObject();
     }
 
     @Override
@@ -586,20 +592,154 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         return new IrUsage(input, output, cacheRead, cacheWrite, 0, UsageSource.UPSTREAM);
     }
 
-    private static ObjectNode writeMessage(IrMessage message) {
-        ObjectNode out = JsonSupport.objectNode();
-        out.put("role", switch (message.role()) {
+    private static void writeMessage(IrMessage message, JsonGenerator out) {
+        String role = switch (message.role()) {
             case USER -> "user";
             case ASSISTANT -> "assistant";
             case TOOL -> "user";
             case SYSTEM, DEVELOPER -> throw ProtocolException.invalidRequest(
                     "anthropic system messages must be top-level");
-        });
-        ArrayNode content = out.putArray("content");
+        };
+        out.writeStartObject();
+        out.writeStringProperty("role", role);
+        out.writeArrayPropertyStart("content");
         for (IrContentBlock block : message.content()) {
-            content.add(writeContentBlock(block));
+            writeContentBlock(block, out);
         }
-        return out;
+        out.writeEndArray();
+        out.writeEndObject();
+    }
+
+    private static void writeContentBlock(IrContentBlock block, JsonGenerator out) {
+        out.writeStartObject();
+        switch (block) {
+            case IrContentBlock.TextBlock text -> {
+                out.writeStringProperty("type", "text");
+                out.writeStringProperty("text", text.text());
+            }
+            case IrContentBlock.ImageBlock image -> {
+                if (image.detail() != null && !"auto".equals(image.detail())) {
+                    throw ProtocolException.invalidRequest(
+                            "anthropic does not support image detail '" + image.detail() + "'");
+                }
+                out.writeStringProperty("type", "image");
+                out.writeName("source");
+                writeImageSource(image.source(), out);
+            }
+            case IrContentBlock.FileBlock file -> {
+                out.writeStringProperty("type", "document");
+                out.writeName("source");
+                writeDocumentSource(file.source(), out);
+                if (file.filename() != null) {
+                    out.writeStringProperty("title", file.filename());
+                }
+            }
+            case IrContentBlock.ToolCallBlock toolCall -> {
+                out.writeStringProperty("type", "tool_use");
+                out.writeStringProperty("id", toolCall.id());
+                out.writeStringProperty("name", toolCall.name());
+                out.writeName("input");
+                out.writeTree(toolCall.arguments());
+            }
+            case IrContentBlock.ToolResultBlock toolResult -> {
+                out.writeStringProperty("type", "tool_result");
+                out.writeStringProperty("tool_use_id", toolResult.toolCallId());
+                out.writeArrayPropertyStart("content");
+                for (IrContentBlock nested : toolResult.content()) {
+                    writeContentBlock(nested, out);
+                }
+                out.writeEndArray();
+                if (toolResult.error()) {
+                    out.writeBooleanProperty("is_error", true);
+                }
+            }
+            case IrContentBlock.ThinkingBlock thinking -> {
+                out.writeStringProperty("type", "thinking");
+                out.writeStringProperty("thinking", thinking.thinking());
+                if (thinking.replay() instanceof IrThinkingReplay.OpenAiResponses) {
+                    throw ProtocolException.invalidRequest(
+                            "anthropic cannot replay OpenAI Responses reasoning");
+                }
+                if (thinking.replay() instanceof IrThinkingReplay.Anthropic replay
+                        && replay.signature() != null) {
+                    out.writeStringProperty("signature", replay.signature());
+                }
+            }
+            case IrContentBlock.RefusalBlock ignored -> throw ProtocolException.invalidRequest(
+                    "anthropic does not support refusal content blocks");
+        }
+        out.writeEndObject();
+    }
+
+    private static void writeImageSource(IrMediaSource source, JsonGenerator out) {
+        out.writeStartObject();
+        switch (source) {
+            case IrMediaSource.Base64 base64 -> {
+                out.writeStringProperty("type", "base64");
+                out.writeStringProperty("media_type", base64.mediaType());
+                out.writeStringProperty("data", base64.data());
+            }
+            case IrMediaSource.Url url -> {
+                out.writeStringProperty("type", "url");
+                out.writeStringProperty("url", url.url());
+            }
+            case IrMediaSource.FileId ignored -> throw ProtocolException.invalidRequest(
+                    "anthropic image sources do not support file_id");
+        }
+        out.writeEndObject();
+    }
+
+    private static void writeDocumentSource(IrMediaSource source, JsonGenerator out) {
+        out.writeStartObject();
+        switch (source) {
+            case IrMediaSource.Base64 base64 -> {
+                out.writeStringProperty("type",
+                        base64.mediaType().startsWith("text/") ? "text" : "base64");
+                out.writeStringProperty("media_type", base64.mediaType());
+                out.writeStringProperty("data", base64.data());
+            }
+            case IrMediaSource.Url url -> {
+                out.writeStringProperty("type", "url");
+                out.writeStringProperty("url", url.url());
+            }
+            case IrMediaSource.FileId fileId -> {
+                out.writeStringProperty("type", "file");
+                out.writeStringProperty("file_id", fileId.fileId());
+            }
+        }
+        out.writeEndObject();
+    }
+
+    private static void writeTool(IrTool tool, JsonGenerator out) {
+        out.writeStartObject();
+        out.writeStringProperty("name", tool.name());
+        if (tool.description() != null) {
+            out.writeStringProperty("description", tool.description());
+        }
+        out.writeName("input_schema");
+        out.writeTree(tool.inputSchema());
+        out.writeEndObject();
+    }
+
+    private static void writeToolChoice(
+            IrToolChoice choice,
+            Boolean parallelToolCalls,
+            JsonGenerator out
+    ) {
+        out.writeStartObject();
+        switch (choice) {
+            case IrToolChoice.Auto ignored -> out.writeStringProperty("type", "auto");
+            case IrToolChoice.None ignored -> out.writeStringProperty("type", "none");
+            case IrToolChoice.Required ignored -> out.writeStringProperty("type", "any");
+            case IrToolChoice.Named named -> {
+                out.writeStringProperty("type", "tool");
+                out.writeStringProperty("name", named.name());
+            }
+        }
+        if (Boolean.FALSE.equals(parallelToolCalls)) {
+            out.writeBooleanProperty("disable_parallel_tool_use", true);
+        }
+        out.writeEndObject();
     }
 
     private static JsonNode writeContentBlock(IrContentBlock block) {
@@ -692,30 +832,6 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
             case IrMediaSource.FileId fileId -> {
                 out.put("type", "file");
                 out.put("file_id", fileId.fileId());
-            }
-        }
-        return out;
-    }
-
-    private static ObjectNode writeTool(IrTool tool) {
-        ObjectNode out = JsonSupport.objectNode();
-        out.put("name", tool.name());
-        if (tool.description() != null) {
-            out.put("description", tool.description());
-        }
-        out.set("input_schema", tool.inputSchema());
-        return out;
-    }
-
-    private static ObjectNode writeToolChoice(IrToolChoice choice) {
-        ObjectNode out = JsonSupport.objectNode();
-        switch (choice) {
-            case IrToolChoice.Auto ignored -> out.put("type", "auto");
-            case IrToolChoice.None ignored -> out.put("type", "none");
-            case IrToolChoice.Required ignored -> out.put("type", "any");
-            case IrToolChoice.Named named -> {
-                out.put("type", "tool");
-                out.put("name", named.name());
             }
         }
         return out;

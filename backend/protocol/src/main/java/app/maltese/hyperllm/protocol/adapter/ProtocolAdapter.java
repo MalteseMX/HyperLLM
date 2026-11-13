@@ -4,6 +4,8 @@ import app.maltese.hyperllm.protocol.capability.Protocol;
 import app.maltese.hyperllm.protocol.ir.IrError;
 import app.maltese.hyperllm.protocol.ir.IrRequest;
 import app.maltese.hyperllm.protocol.ir.IrResponse;
+import app.maltese.hyperllm.protocol.json.JsonSupport;
+import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -15,7 +17,11 @@ public interface ProtocolAdapter {
 
     IrRequest readRequest(JsonNode wire);
 
-    JsonNode writeRequest(IrRequest request);
+    void writeRequest(IrRequest request, JsonGenerator generator);
+
+    default JsonNode writeRequest(IrRequest request) {
+        return JsonSupport.writeToNode(generator -> writeRequest(request, generator));
+    }
 
     IrResponse readResponse(JsonNode wire);
 

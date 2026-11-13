@@ -28,6 +28,7 @@ import app.maltese.hyperllm.protocol.ir.UsageSource;
 import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
+import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -171,7 +172,7 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
     }
 
     @Override
-    public JsonNode writeRequest(IrRequest request) {
+    public void writeRequest(IrRequest request, JsonGenerator out) {
         if (request.temperature() != null && request.temperature() > 2) {
             throw ProtocolException.invalidRequest(
                     "responses temperature must be between 0 and 2");
@@ -180,44 +181,52 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             throw ProtocolException.invalidRequest(
                     "responses does not support stop sequences");
         }
-        ObjectNode out = JsonSupport.objectNode();
-        out.put("model", request.model());
-        writeState(out, request.state());
+        IrState state = request.state();
+        if (state != null && !state.isEmpty()) {
+            requireStateCapabilities(state);
+        }
+
+        out.writeStartObject();
+        out.writeStringProperty("model", request.model());
+        writeState(out, state);
 
         if (request.instructions() != null) {
-            out.put("instructions", request.instructions());
+            out.writeStringProperty("instructions", request.instructions());
         }
 
-        ArrayNode input = out.putArray("input");
+        out.writeArrayPropertyStart("input");
         for (IrMessage message : request.messages()) {
             for (IrMessage part : message.splitToolResults()) {
-                writeMessage(input, part);
+                writeMessage(out, part);
             }
         }
+        out.writeEndArray();
 
         if (request.maxTokens() != null) {
-            out.put("max_output_tokens", request.maxTokens());
+            out.writeNumberProperty("max_output_tokens", request.maxTokens());
         }
         if (request.temperature() != null) {
-            out.put("temperature", request.temperature());
+            out.writeNumberProperty("temperature", request.temperature());
         }
         if (request.topP() != null) {
-            out.put("top_p", request.topP());
+            out.writeNumberProperty("top_p", request.topP());
         }
         if (!request.tools().isEmpty()) {
-            ArrayNode tools = out.putArray("tools");
+            out.writeArrayPropertyStart("tools");
             for (IrTool tool : request.tools()) {
-                tools.add(writeTool(tool));
+                writeTool(tool, out);
             }
-            out.set("tool_choice", writeToolChoice(request.toolChoice()));
+            out.writeEndArray();
+            out.writeName("tool_choice");
+            writeToolChoice(request.toolChoice(), out);
             if (request.parallelToolCalls() != null) {
-                out.put("parallel_tool_calls", request.parallelToolCalls());
+                out.writeBooleanProperty("parallel_tool_calls", request.parallelToolCalls());
             }
         }
         if (request.stream()) {
-            out.put("stream", true);
+            out.writeBooleanProperty("stream", true);
         }
-        return out;
+        out.writeEndObject();
     }
 
     @Override
@@ -704,48 +713,216 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         }
     }
 
-    private void writeState(ObjectNode out, IrState state) {
+    private void writeState(JsonGenerator out, IrState state) {
         if (state == null || state.isEmpty()) {
             return;
         }
-        requireStateCapabilities(state);
         if (state.previousResponseId() != null) {
-            out.put("previous_response_id", state.previousResponseId());
+            out.writeStringProperty("previous_response_id", state.previousResponseId());
         }
         if (state.store() != null) {
-            out.put("store", state.store());
+            out.writeBooleanProperty("store", state.store());
         }
         if (state.background() != null) {
-            out.put("background", state.background());
+            out.writeBooleanProperty("background", state.background());
         }
     }
 
-    private static void writeMessage(ArrayNode input, IrMessage message) {
+    private static void writeMessage(JsonGenerator out, IrMessage message) {
         switch (message.role()) {
-            case USER, SYSTEM, DEVELOPER -> input.add(writeMessageItem(
-                    message.role().name().toLowerCase(java.util.Locale.ROOT), message.content(), false));
-            case ASSISTANT -> writeAssistantItems(input, message.content(), null);
+            case USER, SYSTEM, DEVELOPER -> writeMessageItem(
+                    out, message.role().name().toLowerCase(java.util.Locale.ROOT),
+                    message.content(), false);
+            case ASSISTANT -> writeAssistantItems(out, message.content());
             case TOOL -> {
                 for (IrContentBlock block : message.content()) {
                     if (!(block instanceof IrContentBlock.ToolResultBlock result)) {
                         throw ProtocolException.invalidRequest(
                                 "responses tool messages require tool_result blocks");
                     }
-                    StringBuilder output = new StringBuilder();
-                    for (IrContentBlock nested : result.content()) {
-                        if (nested instanceof IrContentBlock.TextBlock text) {
-                            output.append(text.text());
-                        } else {
-                            throw ProtocolException.invalidRequest(
-                                    "responses function_call_output only supports text");
+                    String outputText;
+                    if (result.content().size() == 1
+                            && result.content().get(0) instanceof IrContentBlock.TextBlock single) {
+                        outputText = single.text();
+                    } else {
+                        StringBuilder output = new StringBuilder();
+                        for (IrContentBlock nested : result.content()) {
+                            if (nested instanceof IrContentBlock.TextBlock text) {
+                                output.append(text.text());
+                            } else {
+                                throw ProtocolException.invalidRequest(
+                                        "responses function_call_output only supports text");
+                            }
                         }
+                        outputText = output.toString();
                     }
-                    ObjectNode item = JsonSupport.objectNode();
-                    item.put("type", "function_call_output");
-                    item.put("call_id", result.toolCallId());
-                    item.put("output", output.toString());
-                    input.add(item);
+                    out.writeStartObject();
+                    out.writeStringProperty("type", "function_call_output");
+                    out.writeStringProperty("call_id", result.toolCallId());
+                    out.writeStringProperty("output", outputText);
+                    out.writeEndObject();
                 }
+            }
+        }
+    }
+
+    private static void writeMessageItem(
+            JsonGenerator out,
+            String role,
+            List<IrContentBlock> blocks,
+            boolean assistant
+    ) {
+        out.writeStartObject();
+        out.writeStringProperty("type", "message");
+        out.writeStringProperty("role", role);
+        out.writeArrayPropertyStart("content");
+        for (IrContentBlock block : blocks) {
+            writeContentPart(out, block, assistant);
+        }
+        out.writeEndArray();
+        out.writeEndObject();
+    }
+
+    private static void writeContentPart(
+            JsonGenerator out,
+            IrContentBlock block,
+            boolean assistant
+    ) {
+        out.writeStartObject();
+        switch (block) {
+            case IrContentBlock.TextBlock text -> {
+                out.writeStringProperty("type", assistant ? "output_text" : "input_text");
+                out.writeStringProperty("text", text.text());
+                if (assistant) {
+                    out.writeArrayPropertyStart("annotations");
+                    out.writeEndArray();
+                }
+            }
+            case IrContentBlock.ImageBlock image -> {
+                out.writeStringProperty("type", "input_image");
+                switch (image.source()) {
+                    case IrMediaSource.Base64 base64 -> out.writeStringProperty("image_url",
+                            "data:" + base64.mediaType() + ";base64," + base64.data());
+                    case IrMediaSource.Url url -> out.writeStringProperty("image_url", url.url());
+                    case IrMediaSource.FileId fileId ->
+                            out.writeStringProperty("file_id", fileId.fileId());
+                }
+                if (image.detail() != null) {
+                    out.writeStringProperty("detail", image.detail());
+                }
+            }
+            case IrContentBlock.FileBlock file -> {
+                if (!(file.source() instanceof IrMediaSource.FileId fileId)) {
+                    throw ProtocolException.invalidRequest(
+                            "responses input_file requires a file_id source");
+                }
+                out.writeStringProperty("type", "input_file");
+                out.writeStringProperty("file_id", fileId.fileId());
+                if (file.filename() != null) {
+                    out.writeStringProperty("filename", file.filename());
+                }
+            }
+            case IrContentBlock.RefusalBlock refusal -> {
+                out.writeStringProperty("type", "refusal");
+                out.writeStringProperty("refusal", refusal.refusal());
+            }
+            default -> throw ProtocolException.invalidRequest(
+                    "responses input does not support " + block.type());
+        }
+        out.writeEndObject();
+    }
+
+    private static void writeAssistantItems(JsonGenerator out, List<IrContentBlock> blocks) {
+        List<IrContentBlock> content = new ArrayList<>();
+        for (IrContentBlock block : blocks) {
+            if (block instanceof IrContentBlock.TextBlock
+                    || block instanceof IrContentBlock.RefusalBlock) {
+                content.add(block);
+                continue;
+            }
+            if (!content.isEmpty()) {
+                writeMessageItem(out, "assistant", content, true);
+                content.clear();
+            }
+            switch (block) {
+                case IrContentBlock.ToolCallBlock toolCall -> {
+                    out.writeStartObject();
+                    out.writeStringProperty("type", "function_call");
+                    out.writeStringProperty("call_id", toolCall.id());
+                    out.writeStringProperty("name", toolCall.name());
+                    out.writeStringProperty("arguments", JsonSupport.write(toolCall.arguments()));
+                    out.writeEndObject();
+                }
+                case IrContentBlock.ThinkingBlock thinking -> writeReasoningItem(out, thinking);
+                default -> throw ProtocolException.invalidRequest(
+                        "responses assistant items do not support " + block.type());
+            }
+        }
+        if (!content.isEmpty()) {
+            writeMessageItem(out, "assistant", content, true);
+        }
+    }
+
+    private static void writeReasoningItem(JsonGenerator out, IrContentBlock.ThinkingBlock thinking) {
+        if (!(thinking.replay() instanceof IrThinkingReplay.OpenAiResponses replay)) {
+            throw ProtocolException.invalidRequest(
+                    "responses reasoning replay requires OpenAI Responses replay data");
+        }
+        out.writeStartObject();
+        out.writeStringProperty("type", "reasoning");
+        out.writeStringProperty("id", replay.id());
+        out.writeArrayPropertyStart("summary");
+        for (String value : replay.summary()) {
+            out.writeStartObject();
+            out.writeStringProperty("type", "summary_text");
+            out.writeStringProperty("text", value);
+            out.writeEndObject();
+        }
+        out.writeEndArray();
+        if (replay.content() != null) {
+            out.writeArrayPropertyStart("content");
+            for (String value : replay.content()) {
+                out.writeStartObject();
+                out.writeStringProperty("type", "reasoning_text");
+                out.writeStringProperty("text", value);
+                out.writeEndObject();
+            }
+            out.writeEndArray();
+        }
+        if (replay.encryptedContent() != null) {
+            out.writeStringProperty("encrypted_content", replay.encryptedContent());
+        }
+        if (replay.status() != null) {
+            out.writeStringProperty("status", replay.status());
+        }
+        out.writeEndObject();
+    }
+
+    private static void writeTool(IrTool tool, JsonGenerator out) {
+        out.writeStartObject();
+        out.writeStringProperty("type", "function");
+        out.writeStringProperty("name", tool.name());
+        if (tool.description() != null) {
+            out.writeStringProperty("description", tool.description());
+        }
+        out.writeName("parameters");
+        out.writeTree(tool.inputSchema());
+        if (tool.strict() != null) {
+            out.writeBooleanProperty("strict", tool.strict());
+        }
+        out.writeEndObject();
+    }
+
+    private static void writeToolChoice(IrToolChoice choice, JsonGenerator out) {
+        switch (choice) {
+            case IrToolChoice.Auto ignored -> out.writeString("auto");
+            case IrToolChoice.None ignored -> out.writeString("none");
+            case IrToolChoice.Required ignored -> out.writeString("required");
+            case IrToolChoice.Named named -> {
+                out.writeStartObject();
+                out.writeStringProperty("type", "function");
+                out.writeStringProperty("name", named.name());
+                out.writeEndObject();
             }
         }
     }
@@ -852,34 +1029,6 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     generatedId, List.of(thinking.thinking()), null, null, "completed"));
         }
         return writeReasoningItem(thinking);
-    }
-
-    private static ObjectNode writeTool(IrTool tool) {
-        ObjectNode out = JsonSupport.objectNode();
-        out.put("type", "function");
-        out.put("name", tool.name());
-        if (tool.description() != null) {
-            out.put("description", tool.description());
-        }
-        out.set("parameters", tool.inputSchema());
-        if (tool.strict() != null) {
-            out.put("strict", tool.strict());
-        }
-        return out;
-    }
-
-    private static JsonNode writeToolChoice(IrToolChoice choice) {
-        return switch (choice) {
-            case IrToolChoice.Auto ignored -> JsonSupport.parse("\"auto\"");
-            case IrToolChoice.None ignored -> JsonSupport.parse("\"none\"");
-            case IrToolChoice.Required ignored -> JsonSupport.parse("\"required\"");
-            case IrToolChoice.Named named -> {
-                ObjectNode node = JsonSupport.objectNode();
-                node.put("type", "function");
-                node.put("name", named.name());
-                yield node;
-            }
-        };
     }
 
     private static ObjectNode writeUsage(IrUsage usage) {
