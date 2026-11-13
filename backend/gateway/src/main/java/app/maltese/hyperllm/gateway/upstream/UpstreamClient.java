@@ -17,11 +17,13 @@ import io.netty.channel.ChannelOption;
 import io.netty.handler.timeout.ReadTimeoutException;
 import io.netty.handler.timeout.ReadTimeoutHandler;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.core.io.buffer.DataBuffer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.client.HttpClient;
@@ -32,6 +34,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class UpstreamClient {
@@ -40,7 +43,7 @@ public class UpstreamClient {
 
     private final WebClient webClient;
     private final String credentialKey;
-    private final String credentialKeyVersion;
+    private final CredentialCipher credentialCipher;
 
     public UpstreamClient(
             @Value("${hyperllm.credentials.key:}") String credentialKey,
@@ -48,7 +51,7 @@ public class UpstreamClient {
             GatewayRuntimeProperties runtime
     ) {
         this.credentialKey = credentialKey;
-        this.credentialKeyVersion = credentialKeyVersion;
+        this.credentialCipher = initCipher(credentialKey, credentialKeyVersion);
         int maxConnections = Math.max(1, runtime.getUpstreamMaxConnections());
         Duration pendingAcquireTimeout = runtime.getUpstreamPendingAcquireTimeout() != null
                 ? runtime.getUpstreamPendingAcquireTimeout()
@@ -91,7 +94,7 @@ public class UpstreamClient {
                 .accept(MediaType.APPLICATION_JSON)
                 .contentLength(body.length)
                 .headers(headers -> applyHeaders(headers, selected))
-                .bodyValue(body);
+                .body(BodyInserters.fromDataBuffers(oneShotBuffer(body)));
 
         return spec.exchangeToMono(response -> {
             if (response.statusCode().is2xxSuccessful()) {
@@ -123,7 +126,7 @@ public class UpstreamClient {
                 .accept(MediaType.TEXT_EVENT_STREAM)
                 .contentLength(body.length)
                 .headers(headers -> applyHeaders(headers, selected))
-                .bodyValue(body);
+                .body(BodyInserters.fromDataBuffers(oneShotBuffer(body)));
 
         return spec.exchangeToFlux(response -> {
             if (response.statusCode().is2xxSuccessful()) {
@@ -173,14 +176,38 @@ public class UpstreamClient {
         }
     }
 
+    private static Mono<DataBuffer> oneShotBuffer(byte[] body) {
+        AtomicReference<byte[]> ref = new AtomicReference<>(body);
+        return Mono.fromSupplier(() -> {
+            byte[] payload = ref.getAndSet(null);
+            if (payload == null) {
+                throw new IllegalStateException("outbound request body already consumed");
+            }
+            return DefaultDataBufferFactory.sharedInstance.wrap(payload);
+        });
+    }
+
+    private static CredentialCipher initCipher(String credentialKey, String credentialKeyVersion) {
+        if (credentialKey == null || credentialKey.isBlank()) {
+            return null;
+        }
+        try {
+            return new CredentialCipher(
+                    Base64.getDecoder().decode(credentialKey), credentialKeyVersion);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
     private String decrypt(EncryptedCredential credential) {
         if (credentialKey == null || credentialKey.isBlank()) {
             throw GatewayException.internal("credential encryption key is not configured");
         }
+        if (credentialCipher == null) {
+            throw GatewayException.internal("could not decrypt provider credential");
+        }
         try {
-            CredentialCipher cipher = new CredentialCipher(
-                    Base64.getDecoder().decode(credentialKey), credentialKeyVersion);
-            return cipher.decrypt(new EncryptedSecret(
+            return credentialCipher.decrypt(new EncryptedSecret(
                     credential.ciphertext(), credential.keyVersion()));
         } catch (IllegalArgumentException e) {
             throw GatewayException.internal("could not decrypt provider credential");

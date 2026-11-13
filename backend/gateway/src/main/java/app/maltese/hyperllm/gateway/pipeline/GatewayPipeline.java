@@ -22,6 +22,7 @@ import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
 import app.maltese.hyperllm.protocol.adapter.ProtocolAdapterRegistry;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamReader;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamWriter;
+import app.maltese.hyperllm.protocol.adapter.StreamWriteContext;
 import app.maltese.hyperllm.protocol.capability.Protocol;
 import app.maltese.hyperllm.protocol.ir.IrError;
 import app.maltese.hyperllm.protocol.ir.IrErrorType;
@@ -308,6 +309,9 @@ public class GatewayPipeline implements DisposableBean {
         ProtocolAdapter upstreamAdapter = adapters.get(
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
                         selected.providerModel().protocol()));
+        String model = request.model();
+        StreamWriteContext streamContext = StreamWriteContext.from(request);
+        byte[] archiveRequestBody = archiver.isEnabled() ? requestBody : null;
         AtomicReference<IrUsage> usage = new AtomicReference<>();
         AtomicLong ttftMs = new AtomicLong(-1L);
         AtomicReference<Throwable> streamError = new AtomicReference<>();
@@ -316,7 +320,7 @@ public class GatewayPipeline implements DisposableBean {
         Flux<DataBuffer> bodyStream = upstream.stream(selected, request, upstreamAdapter);
 
         Flux<DataBuffer> encoded = encodeStream(
-                bodyStream, upstreamAdapter, inbound, request, usage, streamError, assembler)
+                bodyStream, upstreamAdapter, inbound, streamContext, usage, streamError, assembler)
                 .doOnNext(ignored -> ttftMs.compareAndSet(-1L, elapsedMs(startedNs)))
                 .concatWith(Flux.defer(() -> {
                     Throwable err = streamError.get();
@@ -329,8 +333,8 @@ public class GatewayPipeline implements DisposableBean {
                                 startedNs,
                                 principal,
                                 inboundWire,
-                                requestBody,
-                                request.model(),
+                                archiveRequestBody,
+                                model,
                                 true,
                                 selected,
                                 assembler,
@@ -358,8 +362,8 @@ public class GatewayPipeline implements DisposableBean {
                                         occurredAt,
                                         principal,
                                         inboundWire,
-                                        requestBody,
-                                        request.model(),
+                                        archiveRequestBody,
+                                        model,
                                         true,
                                         selected,
                                         firstToken,
@@ -388,8 +392,8 @@ public class GatewayPipeline implements DisposableBean {
                             startedNs,
                             principal,
                             inboundWire,
-                            requestBody,
-                            request.model(),
+                            archiveRequestBody,
+                            model,
                             true,
                             selected,
                             assembler,
@@ -405,8 +409,8 @@ public class GatewayPipeline implements DisposableBean {
                             ttftMs.get(),
                             principal,
                             inboundWire,
-                            requestBody,
-                            request.model(),
+                            archiveRequestBody,
+                            model,
                             selected,
                             assembler);
                     billing.release(principal, requestId).subscribe();
@@ -423,7 +427,7 @@ public class GatewayPipeline implements DisposableBean {
             Flux<DataBuffer> upstreamBody,
             ProtocolAdapter upstreamAdapter,
             ProtocolAdapter inbound,
-            IrRequest request,
+            StreamWriteContext streamContext,
             AtomicReference<IrUsage> usage,
             AtomicReference<Throwable> streamError,
             StreamResponseAssembler assembler
@@ -431,7 +435,7 @@ public class GatewayPipeline implements DisposableBean {
         return Flux.defer(() -> {
             SseDecoder decoder = new SseDecoder();
             ProtocolStreamReader reader = upstreamAdapter.streamReader();
-            ProtocolStreamWriter writer = inbound.streamWriter(request);
+            ProtocolStreamWriter writer = inbound.streamWriter(streamContext);
             DataBufferFactory buffers = DefaultDataBufferFactory.sharedInstance;
 
             return upstreamBody
@@ -721,10 +725,12 @@ public class GatewayPipeline implements DisposableBean {
         try {
             archiveLogExecutor.execute(() -> {
                 ArchivePointer pointer = null;
-                try {
-                    pointer = archiver.archive(archivePayloadSupplier.get());
-                } catch (RuntimeException e) {
-                    log.warn("Failed archiving request {}: {}", requestId, e.getMessage());
+                if (archiver.isEnabled()) {
+                    try {
+                        pointer = archiver.archive(archivePayloadSupplier.get());
+                    } catch (RuntimeException e) {
+                        log.warn("Failed archiving request {}: {}", requestId, e.getMessage());
+                    }
                 }
                 try {
                     requestLogs.publish(eventFactory.apply(pointer));

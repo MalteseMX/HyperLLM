@@ -66,6 +66,11 @@ public class RustFsRequestArchiver implements RequestArchiver, DisposableBean {
     }
 
     @Override
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    @Override
     public ArchivePointer archive(RequestArchivePayload payload) {
         if (!enabled || payload == null) {
             return null;
