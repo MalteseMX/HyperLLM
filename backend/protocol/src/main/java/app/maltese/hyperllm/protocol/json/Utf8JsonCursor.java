@@ -19,13 +19,21 @@ import java.util.List;
 public final class Utf8JsonCursor implements AutoCloseable {
 
     private final byte[] source;
+    private final int baseOffset;
+    private final int endOffset;
     private final JsonParser parser;
     private JsonToken current;
     private boolean bufferedNext;
 
     public Utf8JsonCursor(byte[] source) {
+        this(source, 0, source == null ? 0 : source.length);
+    }
+
+    public Utf8JsonCursor(byte[] source, int offset, int length) {
         this.source = source;
-        this.parser = JsonSupport.createParser(source);
+        this.baseOffset = offset;
+        this.endOffset = offset + length;
+        this.parser = JsonSupport.createParser(source, offset, length);
     }
 
     public JsonToken nextToken() {
@@ -87,6 +95,14 @@ public final class Utf8JsonCursor implements AutoCloseable {
         return readString(context, field);
     }
 
+    public String readOptionalString(String context, String field) {
+        if (current == JsonToken.VALUE_NULL || current != JsonToken.VALUE_STRING) {
+            throw ProtocolException.invalidRequest(
+                    context + " field '" + field + "' must be a string");
+        }
+        return readCurrentString();
+    }
+
     public String readCurrentString() {
         try {
             return parser.getString();
@@ -97,6 +113,40 @@ public final class Utf8JsonCursor implements AutoCloseable {
 
     public int readInt(String context, String field) {
         if (current != JsonToken.VALUE_NUMBER_INT) {
+            throw ProtocolException.invalidRequest(
+                    context + " field '" + field + "' must be an integer");
+        }
+        try {
+            return parser.getIntValue();
+        } catch (JacksonException e) {
+            throw ProtocolException.invalidRequest("invalid JSON: " + e.getMessage(), e);
+        }
+    }
+
+    public int readRequiredInt(String context, String field) {
+        if (current == JsonToken.VALUE_NULL) {
+            throw ProtocolException.invalidRequest(context + " requires field '" + field + "'");
+        }
+        return readInt(context, field);
+    }
+
+    public long readRequiredLong(String context, String field) {
+        if (current == JsonToken.VALUE_NULL) {
+            throw ProtocolException.invalidRequest(context + " requires field '" + field + "'");
+        }
+        if (current != JsonToken.VALUE_NUMBER_INT) {
+            throw ProtocolException.invalidRequest(
+                    context + " field '" + field + "' must be an integer");
+        }
+        try {
+            return parser.getLongValue();
+        } catch (JacksonException e) {
+            throw ProtocolException.invalidRequest("invalid JSON: " + e.getMessage(), e);
+        }
+    }
+
+    public int readOptionalInt(String context, String field) {
+        if (current == JsonToken.VALUE_NULL || current != JsonToken.VALUE_NUMBER_INT) {
             throw ProtocolException.invalidRequest(
                     context + " field '" + field + "' must be an integer");
         }
@@ -175,10 +225,10 @@ public final class Utf8JsonCursor implements AutoCloseable {
             throw ProtocolException.invalidRequest("expected a JSON string");
         }
         long openOffsetLong = parser.currentTokenLocation().getByteOffset();
-        if (openOffsetLong < 0 || openOffsetLong >= source.length) {
+        if (openOffsetLong < 0 || baseOffset + openOffsetLong >= endOffset) {
             return JsonText.of(readCurrentString());
         }
-        int openQuote = (int) openOffsetLong;
+        int openQuote = baseOffset + (int) openOffsetLong;
         if (source[openQuote] != '"') {
             return JsonText.of(readCurrentString());
         }
@@ -196,13 +246,14 @@ public final class Utf8JsonCursor implements AutoCloseable {
 
         int limit;
         if (after == null) {
-            limit = source.length;
+            limit = endOffset;
         } else {
             long afterOffsetLong = parser.currentTokenLocation().getByteOffset();
-            if (afterOffsetLong <= openQuote || afterOffsetLong > source.length) {
+            int afterAbs = baseOffset + (int) afterOffsetLong;
+            if (afterAbs <= openQuote || afterAbs > endOffset) {
                 throw ProtocolException.internal("unexpected JSON parser byte offset", null);
             }
-            limit = (int) afterOffsetLong;
+            limit = afterAbs;
         }
 
         int pos = skipTrailingWhitespace(limit - 1, openQuote);

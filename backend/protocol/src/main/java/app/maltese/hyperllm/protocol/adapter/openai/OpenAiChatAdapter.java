@@ -39,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static app.maltese.hyperllm.protocol.ir.IrContentType.REFUSAL;
 import static app.maltese.hyperllm.protocol.ir.IrContentType.TEXT;
@@ -978,6 +979,74 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         return choice;
     }
 
+    private static IrUsage readUsage(Utf8JsonCursor cursor) {
+        cursor.requireObject("chat usage");
+        boolean hasPrompt = false;
+        boolean hasCompletion = false;
+        int prompt = 0;
+        int completion = 0;
+        int cached = 0;
+        int reasoning = 0;
+        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+            String field = cursor.currentName();
+            cursor.nextToken();
+            switch (field) {
+                case "prompt_tokens" -> {
+                    prompt = cursor.readRequiredInt("chat usage", "prompt_tokens");
+                    hasPrompt = true;
+                }
+                case "completion_tokens" -> {
+                    completion = cursor.readRequiredInt("chat usage", "completion_tokens");
+                    hasCompletion = true;
+                }
+                case "total_tokens" -> cursor.skipValue();
+                case "prompt_tokens_details" -> {
+                    if (cursor.currentToken() != JsonToken.VALUE_NULL) {
+                        cursor.requireObject("chat prompt_tokens_details");
+                        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                            String df = cursor.currentName();
+                            cursor.nextToken();
+                            if ("cached_tokens".equals(df)) {
+                                cached = cursor.readOptionalInt(
+                                        "chat prompt_tokens_details", "cached_tokens");
+                            } else {
+                                throw ProtocolException.invalidRequest(
+                                        "chat prompt_tokens_details contains unknown field '"
+                                                + df + "'");
+                            }
+                        }
+                    }
+                }
+                case "completion_tokens_details" -> {
+                    if (cursor.currentToken() != JsonToken.VALUE_NULL) {
+                        cursor.requireObject("chat completion_tokens_details");
+                        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                            String df = cursor.currentName();
+                            cursor.nextToken();
+                            if ("reasoning_tokens".equals(df)) {
+                                reasoning = cursor.readOptionalInt(
+                                        "chat completion_tokens_details", "reasoning_tokens");
+                            } else {
+                                throw ProtocolException.invalidRequest(
+                                        "chat completion_tokens_details contains unknown field '"
+                                                + df + "'");
+                            }
+                        }
+                    }
+                }
+                default -> throw ProtocolException.invalidRequest(
+                        "chat usage contains unknown field '" + field + "'");
+            }
+        }
+        if (!hasPrompt) {
+            throw ProtocolException.invalidRequest("chat usage requires field 'prompt_tokens'");
+        }
+        if (!hasCompletion) {
+            throw ProtocolException.invalidRequest("chat usage requires field 'completion_tokens'");
+        }
+        return new IrUsage(prompt, completion, cached, 0, reasoning, UsageSource.UPSTREAM);
+    }
+
     private static IrUsage readUsage(JsonNode node) {
         JsonFields.requireOnly(node, "chat usage", USAGE_FIELDS);
         int prompt = JsonFields.requireInt(node, "prompt_tokens", "chat usage");
@@ -1286,6 +1355,9 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         return value.asString();
     }
 
+    private record ParsedToolCallDelta(int toolIndex, String callId, String name, String arguments) {
+    }
+
     private final class OpenAiChatStreamReader implements ProtocolStreamReader {
 
         private String id;
@@ -1303,223 +1375,403 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         private final Map<Integer, ToolBlock> toolBlocks = new LinkedHashMap<>();
 
         @Override
-        public List<IrStreamEvent> read(SseEvent event) {
-            if (event == null) {
-                throw new IllegalArgumentException("event must not be null");
+        public void read(byte[] utf8Data, int offset, int length, Consumer<IrStreamEvent> sink) {
+            if (utf8Data == null) {
+                throw new IllegalArgumentException("utf8Data must not be null");
+            }
+            if (sink == null) {
+                throw new IllegalArgumentException("sink must not be null");
             }
             if (terminal) {
                 throw ProtocolException.invalidRequest(
                         "chat stream emitted an event after terminal event");
             }
-            if ("[DONE]".equals(event.data())) {
-                return finishStream();
+            if (ProtocolStreamReader.isDoneSentinel(utf8Data, offset, length)) {
+                finishStream(sink);
+                return;
             }
-            JsonNode wire = JsonSupport.parse(event.data());
-            JsonFields.requireObject(wire, "chat chunk");
-            if (wire.has("error")) {
-                terminal = true;
-                return List.of(new IrStreamEvent.ErrorEvent(readError(wire)));
-            }
-            JsonFields.requireOnly(wire, "chat chunk", CHUNK_FIELDS);
-            String object = JsonFields.requireString(wire, "object", "chat chunk");
-            if (!"chat.completion.chunk".equals(object)) {
-                throw ProtocolException.invalidRequest(
-                        "chat chunk object must be 'chat.completion.chunk'");
-            }
-            id = JsonFields.requireString(wire, "id", "chat chunk");
-            model = JsonFields.requireString(wire, "model", "chat chunk");
-            created = JsonFields.requireInt(wire, "created", "chat chunk");
+            try (Utf8JsonCursor cursor = new Utf8JsonCursor(utf8Data, offset, length)) {
+                if (cursor.nextToken() == null) {
+                    throw ProtocolException.invalidRequest("JSON body must not be empty");
+                }
+                cursor.requireObject("chat chunk");
 
-            List<IrStreamEvent> events = new ArrayList<>();
-            if (!started) {
-                started = true;
-                events.add(new IrStreamEvent.ResponseStart(id, model, created));
-                events.add(new IrStreamEvent.MessageStart(id, IrRole.ASSISTANT));
-            }
+                String chunkObject = null;
+                String chunkId = null;
+                String chunkModel = null;
+                boolean hasCreated = false;
+                long chunkCreated = 0;
+                boolean hasChoices = false;
+                boolean hasChoice = false;
+                String deltaContent = null;
+                String deltaRefusal = null;
+                List<ParsedToolCallDelta> toolCallDeltas = null;
+                String choiceFinish = null;
+                IrUsage chunkUsage = null;
+                JsonNode errorNode = null;
+                int topFieldCount = 0;
 
-            JsonNode choices = JsonFields.requireArray(wire, "choices", "chat chunk");
-            if (choices.size() > 1) {
-                throw ProtocolException.invalidRequest(
-                        "chat stream supports exactly one choice");
-            }
-            for (JsonNode choice : choices) {
-                JsonFields.requireOnly(choice, "chat chunk choice", CHUNK_CHOICE_FIELDS);
-                int index = JsonFields.requireInt(choice, "index", "chat chunk choice");
-                if (index != 0) {
+                while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                    String field = cursor.currentName();
+                    cursor.nextToken();
+                    topFieldCount++;
+                    switch (field) {
+                        case "error" -> errorNode = cursor.readTree();
+                        case "object" -> chunkObject = cursor.readRequiredString(
+                                "chat chunk", "object");
+                        case "id" -> chunkId = cursor.readRequiredString("chat chunk", "id");
+                        case "model" -> chunkModel = cursor.readRequiredString(
+                                "chat chunk", "model");
+                        case "created" -> {
+                            chunkCreated = cursor.readRequiredLong("chat chunk", "created");
+                            hasCreated = true;
+                        }
+                        case "system_fingerprint" -> cursor.skipValue();
+                        case "usage" -> {
+                            if (cursor.currentToken() != JsonToken.VALUE_NULL) {
+                                chunkUsage = readUsage(cursor);
+                            }
+                        }
+                        case "choices" -> {
+                            cursor.requireArray("chat chunk", "choices");
+                            hasChoices = true;
+                            int choiceCount = 0;
+                            while (cursor.nextToken() != JsonToken.END_ARRAY) {
+                                choiceCount++;
+                                if (choiceCount > 1) {
+                                    throw ProtocolException.invalidRequest(
+                                            "chat stream supports exactly one choice");
+                                }
+                                hasChoice = true;
+                                cursor.requireObject("chat chunk choice");
+                                boolean hasChoiceIndex = false;
+                                int choiceIndex = 0;
+                                boolean hasDelta = false;
+                                while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                                    String cf = cursor.currentName();
+                                    cursor.nextToken();
+                                    switch (cf) {
+                                        case "index" -> {
+                                            choiceIndex = cursor.readRequiredInt(
+                                                    "chat chunk choice", "index");
+                                            hasChoiceIndex = true;
+                                        }
+                                        case "finish_reason" -> choiceFinish =
+                                                cursor.readNullableString(
+                                                        "chat chunk choice", "finish_reason");
+                                        case "logprobs" -> cursor.skipValue();
+                                        case "delta" -> {
+                                            if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                                                throw ProtocolException.invalidRequest(
+                                                        "chat chunk choice requires field 'delta'");
+                                            }
+                                            cursor.requireObject("chat chunk delta");
+                                            hasDelta = true;
+                                            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                                                String df = cursor.currentName();
+                                                cursor.nextToken();
+                                                switch (df) {
+                                                    case "role" -> {
+                                                        String role = cursor.readNullableString(
+                                                                "chat chunk delta", "role");
+                                                        if (role != null
+                                                                && !"assistant".equals(role)) {
+                                                            throw ProtocolException.invalidRequest(
+                                                                    "chat stream delta role must be 'assistant'");
+                                                        }
+                                                    }
+                                                    case "content" -> {
+                                                        if (cursor.currentToken()
+                                                                != JsonToken.VALUE_NULL) {
+                                                            if (cursor.currentToken()
+                                                                    != JsonToken.VALUE_STRING) {
+                                                                throw ProtocolException.invalidRequest(
+                                                                        "chat stream delta content must be a string");
+                                                            }
+                                                            deltaContent = cursor.readCurrentString();
+                                                        }
+                                                    }
+                                                    case "refusal" -> {
+                                                        if (cursor.currentToken()
+                                                                != JsonToken.VALUE_NULL) {
+                                                            if (cursor.currentToken()
+                                                                    != JsonToken.VALUE_STRING) {
+                                                                throw ProtocolException.invalidRequest(
+                                                                        "chat stream delta refusal must be a string");
+                                                            }
+                                                            deltaRefusal = cursor.readCurrentString();
+                                                        }
+                                                    }
+                                                    case "tool_calls" -> toolCallDeltas =
+                                                            readToolCallDeltas(cursor);
+                                                    default -> throw ProtocolException.invalidRequest(
+                                                            "chat chunk delta contains unknown field '"
+                                                                    + df + "'");
+                                                }
+                                            }
+                                        }
+                                        default -> throw ProtocolException.invalidRequest(
+                                                "chat chunk choice contains unknown field '"
+                                                        + cf + "'");
+                                    }
+                                }
+                                if (!hasChoiceIndex) {
+                                    throw ProtocolException.invalidRequest(
+                                            "chat chunk choice requires field 'index'");
+                                }
+                                if (choiceIndex != 0) {
+                                    throw ProtocolException.invalidRequest(
+                                            "chat stream choice index must be 0");
+                                }
+                                if (!hasDelta) {
+                                    throw ProtocolException.invalidRequest(
+                                            "chat chunk choice requires field 'delta'");
+                                }
+                            }
+                        }
+                        default -> throw ProtocolException.invalidRequest(
+                                "chat chunk contains unknown field '" + field + "'");
+                    }
+                }
+
+                if (errorNode != null) {
+                    if (topFieldCount > 1) {
+                        throw ProtocolException.invalidRequest(
+                                "chat error contains unknown field");
+                    }
+                    ObjectNode envelope = JsonSupport.objectNode();
+                    envelope.set("error", errorNode);
+                    terminal = true;
+                    sink.accept(new IrStreamEvent.ErrorEvent(readError(envelope)));
+                    return;
+                }
+
+                if (chunkObject == null) {
+                    throw ProtocolException.invalidRequest("chat chunk requires field 'object'");
+                }
+                if (!"chat.completion.chunk".equals(chunkObject)) {
                     throw ProtocolException.invalidRequest(
-                            "chat stream choice index must be 0");
+                            "chat chunk object must be 'chat.completion.chunk'");
                 }
-                JsonNode delta = JsonFields.requireField(choice, "delta", "chat chunk choice");
-                JsonFields.requireOnly(delta, "chat chunk delta", DELTA_FIELDS);
-                readDelta(delta, events);
-                String finish = optionalNullableString(
-                        choice, "finish_reason", "chat chunk choice");
-                if (finish != null) {
-                    finishReason = mapFinishReason(finish);
-                    closeAll(events);
+                if (chunkId == null) {
+                    throw ProtocolException.invalidRequest("chat chunk requires field 'id'");
+                }
+                if (chunkModel == null) {
+                    throw ProtocolException.invalidRequest("chat chunk requires field 'model'");
+                }
+                if (!hasCreated) {
+                    throw ProtocolException.invalidRequest("chat chunk requires field 'created'");
+                }
+                if (!hasChoices) {
+                    throw ProtocolException.invalidRequest("chat chunk requires field 'choices'");
+                }
+
+                id = chunkId;
+                model = chunkModel;
+                created = chunkCreated;
+
+                if (!started) {
+                    started = true;
+                    sink.accept(new IrStreamEvent.ResponseStart(id, model, created));
+                    sink.accept(new IrStreamEvent.MessageStart(id, IrRole.ASSISTANT));
+                }
+
+                if (hasChoice) {
+                    if (deltaContent != null && !deltaContent.isEmpty()) {
+                        ensureTextBlock(sink);
+                        sink.accept(new IrStreamEvent.ContentBlockDelta(
+                                textBlockIndex, TEXT, deltaContent));
+                    }
+                    if (deltaRefusal != null && !deltaRefusal.isEmpty()) {
+                        ensureRefusalBlock(sink);
+                        sink.accept(new IrStreamEvent.ContentBlockDelta(
+                                refusalBlockIndex, REFUSAL, deltaRefusal));
+                    }
+                    if (toolCallDeltas != null) {
+                        emitToolCallDeltas(toolCallDeltas, sink);
+                    }
+                    if (choiceFinish != null) {
+                        finishReason = mapFinishReason(choiceFinish);
+                        closeAll(sink);
+                    }
+                }
+
+                if (chunkUsage != null) {
+                    usage = chunkUsage;
+                    if (!usageEmitted) {
+                        usageEmitted = true;
+                        sink.accept(new IrStreamEvent.UsageEvent(usage));
+                    }
                 }
             }
-            if (wire.has("usage") && !wire.get("usage").isNull()) {
-                usage = readUsage(wire.get("usage"));
-                if (!usageEmitted) {
-                    usageEmitted = true;
-                    events.add(new IrStreamEvent.UsageEvent(usage));
-                }
-            }
-            return events;
         }
 
-        private void readDelta(JsonNode delta, List<IrStreamEvent> events) {
-            String role = optionalNullableString(delta, "role", "chat chunk delta");
-            if (role != null && !"assistant".equals(role)) {
-                throw ProtocolException.invalidRequest(
-                        "chat stream delta role must be 'assistant'");
-            }
-            JsonNode content = delta.get("content");
-            if (content != null && !content.isNull()) {
-                if (!content.isString()) {
-                    throw ProtocolException.invalidRequest(
-                            "chat stream delta content must be a string");
-                }
-                if (!content.asString().isEmpty()) {
-                    ensureTextBlock(events);
-                    events.add(new IrStreamEvent.ContentBlockDelta(
-                            textBlockIndex, TEXT, content.asString()));
-                }
-            }
-            JsonNode refusal = delta.get("refusal");
-            if (refusal != null && !refusal.isNull()) {
-                if (!refusal.isString()) {
-                    throw ProtocolException.invalidRequest(
-                            "chat stream delta refusal must be a string");
-                }
-                if (!refusal.asString().isEmpty()) {
-                    ensureRefusalBlock(events);
-                    events.add(new IrStreamEvent.ContentBlockDelta(
-                            refusalBlockIndex, REFUSAL, refusal.asString()));
-                }
-            }
-            if (delta.has("tool_calls")) {
-                readToolCallDeltas(delta.get("tool_calls"), events);
-            }
-        }
-
-        private void readToolCallDeltas(JsonNode toolCalls, List<IrStreamEvent> events) {
-            if (!toolCalls.isArray()) {
+        private List<ParsedToolCallDelta> readToolCallDeltas(Utf8JsonCursor cursor) {
+            if (cursor.currentToken() != JsonToken.START_ARRAY) {
                 throw ProtocolException.invalidRequest(
                         "chat stream delta tool_calls must be an array");
             }
-            for (JsonNode call : toolCalls) {
-                JsonFields.requireOnly(call, "chat stream tool_call", DELTA_TOOL_CALL_FIELDS);
-                int toolIndex = JsonFields.requireInt(
-                        call, "index", "chat stream tool_call");
-                String callId = optionalNullableString(
-                        call, "id", "chat stream tool_call");
-                String type = optionalNullableString(
-                        call, "type", "chat stream tool_call");
-                if (type != null && !"function".equals(type)) {
-                    throw ProtocolException.invalidRequest(
-                            "chat stream tool_call type must be 'function'");
+            List<ParsedToolCallDelta> deltas = new ArrayList<>(2);
+            while (cursor.nextToken() != JsonToken.END_ARRAY) {
+                cursor.requireObject("chat stream tool_call");
+                boolean hasToolIndex = false;
+                int toolIndex = 0;
+                String callId = null;
+                boolean hasFunction = false;
+                String name = null;
+                String arguments = null;
+                while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                    String tf = cursor.currentName();
+                    cursor.nextToken();
+                    switch (tf) {
+                        case "index" -> {
+                            toolIndex = cursor.readRequiredInt("chat stream tool_call", "index");
+                            hasToolIndex = true;
+                        }
+                        case "id" -> callId = cursor.readNullableString(
+                                "chat stream tool_call", "id");
+                        case "type" -> {
+                            String type = cursor.readNullableString(
+                                    "chat stream tool_call", "type");
+                            if (type != null && !"function".equals(type)) {
+                                throw ProtocolException.invalidRequest(
+                                        "chat stream tool_call type must be 'function'");
+                            }
+                        }
+                        case "function" -> {
+                            if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                                throw ProtocolException.invalidRequest(
+                                        "chat stream tool_call requires field 'function'");
+                            }
+                            cursor.requireObject("chat stream tool_call function");
+                            hasFunction = true;
+                            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                                String ff = cursor.currentName();
+                                cursor.nextToken();
+                                switch (ff) {
+                                    case "name" -> name = cursor.readNullableString(
+                                            "chat stream tool_call function", "name");
+                                    case "arguments" -> arguments = cursor.readNullableString(
+                                            "chat stream tool_call function", "arguments");
+                                    default -> throw ProtocolException.invalidRequest(
+                                            "chat stream tool_call function contains unknown field '"
+                                                    + ff + "'");
+                                }
+                            }
+                        }
+                        default -> throw ProtocolException.invalidRequest(
+                                "chat stream tool_call contains unknown field '" + tf + "'");
+                    }
                 }
-                JsonNode function = JsonFields.requireField(
-                        call, "function", "chat stream tool_call");
-                JsonFields.requireOnly(function, "chat stream tool_call function",
-                        DELTA_TOOL_FUNCTION_FIELDS);
-                String name = optionalNullableString(
-                        function, "name", "chat stream tool_call function");
-                String arguments = optionalNullableString(
-                        function, "arguments", "chat stream tool_call function");
+                if (!hasToolIndex) {
+                    throw ProtocolException.invalidRequest(
+                            "chat stream tool_call requires field 'index'");
+                }
+                if (!hasFunction) {
+                    throw ProtocolException.invalidRequest(
+                            "chat stream tool_call requires field 'function'");
+                }
+                deltas.add(new ParsedToolCallDelta(toolIndex, callId, name, arguments));
+            }
+            return deltas;
+        }
 
-                ToolBlock block = toolBlocks.get(toolIndex);
+        private void emitToolCallDeltas(
+                List<ParsedToolCallDelta> deltas,
+                Consumer<IrStreamEvent> sink
+        ) {
+            for (ParsedToolCallDelta delta : deltas) {
+                ToolBlock block = toolBlocks.get(delta.toolIndex());
                 if (block == null) {
-                    if (callId == null || name == null) {
+                    if (delta.callId() == null || delta.name() == null) {
                         throw ProtocolException.invalidRequest(
                                 "chat stream tool_call requires id and name on first delta");
                     }
-                    closeText(events);
-                    closeRefusal(events);
+                    closeText(sink);
+                    closeRefusal(sink);
                     int irIndex = nextBlockIndex++;
-                    block = new ToolBlock(irIndex, callId, name);
-                    toolBlocks.put(toolIndex, block);
-                    events.add(new IrStreamEvent.ContentBlockStart(
-                            irIndex, TOOL_CALL, callId, name));
-                } else if (callId != null && !callId.equals(block.id)) {
+                    block = new ToolBlock(irIndex, delta.callId(), delta.name());
+                    toolBlocks.put(delta.toolIndex(), block);
+                    sink.accept(new IrStreamEvent.ContentBlockStart(
+                            irIndex, TOOL_CALL, delta.callId(), delta.name()));
+                } else if (delta.callId() != null && !delta.callId().equals(block.id)) {
                     throw ProtocolException.invalidRequest(
                             "chat stream tool_call id changed mid-stream");
-                } else if (name != null && !name.equals(block.name)) {
+                } else if (delta.name() != null && !delta.name().equals(block.name)) {
                     throw ProtocolException.invalidRequest(
                             "chat stream tool_call name changed mid-stream");
                 }
-                if (arguments != null && !arguments.isEmpty()) {
-                    events.add(new IrStreamEvent.ToolInputDelta(
-                            block.irIndex, arguments));
+                if (delta.arguments() != null && !delta.arguments().isEmpty()) {
+                    sink.accept(new IrStreamEvent.ToolInputDelta(
+                            block.irIndex, delta.arguments()));
                 }
             }
         }
 
-        private void ensureTextBlock(List<IrStreamEvent> events) {
+        private void ensureTextBlock(Consumer<IrStreamEvent> sink) {
             if (textBlockIndex != null) {
                 return;
             }
-            closeToolBlocks(events);
-            closeRefusal(events);
+            closeToolBlocks(sink);
+            closeRefusal(sink);
             textBlockIndex = nextBlockIndex++;
-            events.add(new IrStreamEvent.ContentBlockStart(textBlockIndex, TEXT));
+            sink.accept(new IrStreamEvent.ContentBlockStart(textBlockIndex, TEXT));
         }
 
-        private void ensureRefusalBlock(List<IrStreamEvent> events) {
+        private void ensureRefusalBlock(Consumer<IrStreamEvent> sink) {
             if (refusalBlockIndex != null) {
                 return;
             }
-            closeText(events);
-            closeToolBlocks(events);
+            closeText(sink);
+            closeToolBlocks(sink);
             refusalBlockIndex = nextBlockIndex++;
-            events.add(new IrStreamEvent.ContentBlockStart(refusalBlockIndex, REFUSAL));
+            sink.accept(new IrStreamEvent.ContentBlockStart(refusalBlockIndex, REFUSAL));
         }
 
-        private void closeText(List<IrStreamEvent> events) {
+        private void closeText(Consumer<IrStreamEvent> sink) {
             if (textBlockIndex != null) {
-                events.add(new IrStreamEvent.ContentBlockStop(textBlockIndex));
+                sink.accept(new IrStreamEvent.ContentBlockStop(textBlockIndex));
                 textBlockIndex = null;
             }
         }
 
-        private void closeRefusal(List<IrStreamEvent> events) {
+        private void closeRefusal(Consumer<IrStreamEvent> sink) {
             if (refusalBlockIndex != null) {
-                events.add(new IrStreamEvent.ContentBlockStop(refusalBlockIndex));
+                sink.accept(new IrStreamEvent.ContentBlockStop(refusalBlockIndex));
                 refusalBlockIndex = null;
             }
         }
 
-        private void closeToolBlocks(List<IrStreamEvent> events) {
+        private void closeToolBlocks(Consumer<IrStreamEvent> sink) {
+            if (toolBlocks.isEmpty()) {
+                return;
+            }
             List<ToolBlock> blocks = new ArrayList<>(toolBlocks.values());
             blocks.sort(Comparator.comparingInt(ToolBlock::irIndex));
             for (ToolBlock block : blocks) {
                 if (block.open) {
-                    events.add(new IrStreamEvent.ContentBlockStop(block.irIndex));
+                    sink.accept(new IrStreamEvent.ContentBlockStop(block.irIndex));
                     block.open = false;
                 }
             }
             toolBlocks.clear();
         }
 
-        private void closeAll(List<IrStreamEvent> events) {
-            closeText(events);
-            closeRefusal(events);
-            closeToolBlocks(events);
+        private void closeAll(Consumer<IrStreamEvent> sink) {
+            closeText(sink);
+            closeRefusal(sink);
+            closeToolBlocks(sink);
         }
 
-        private List<IrStreamEvent> finishStream() {
-            List<IrStreamEvent> events = new ArrayList<>();
-            closeAll(events);
+        private void finishStream(Consumer<IrStreamEvent> sink) {
+            closeAll(sink);
             if (usage != null && !usageEmitted) {
                 usageEmitted = true;
-                events.add(new IrStreamEvent.UsageEvent(usage));
+                sink.accept(new IrStreamEvent.UsageEvent(usage));
             }
             terminal = true;
-            events.add(new IrStreamEvent.ResponseCompleted(
+            sink.accept(new IrStreamEvent.ResponseCompleted(
                     finishReason == null ? IrFinishReason.UNKNOWN : finishReason));
-            return events;
         }
     }
 

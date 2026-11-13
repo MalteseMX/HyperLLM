@@ -41,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static app.maltese.hyperllm.protocol.ir.IrContentType.REFUSAL;
 import static app.maltese.hyperllm.protocol.ir.IrContentType.TEXT;
@@ -1648,28 +1649,6 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         return value.asBoolean();
     }
 
-    private static final class BlockKey {
-        private final int outputIndex;
-        private final int contentIndex;
-
-        private BlockKey(int outputIndex, int contentIndex) {
-            this.outputIndex = outputIndex;
-            this.contentIndex = contentIndex;
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            return other instanceof BlockKey key
-                    && key.outputIndex == outputIndex
-                    && key.contentIndex == contentIndex;
-        }
-
-        @Override
-        public int hashCode() {
-            return outputIndex * 31 + contentIndex;
-        }
-    }
-
     private static final class OpenBlock {
         private final int irIndex;
         private final int outputIndex;
@@ -1685,54 +1664,366 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         }
     }
 
+    private static final int RV_BIT_TYPE = 1 << 0;
+    private static final int RV_BIT_ITEM_ID = 1 << 1;
+    private static final int RV_BIT_OUTPUT_INDEX = 1 << 2;
+    private static final int RV_BIT_CONTENT_INDEX = 1 << 3;
+    private static final int RV_BIT_SUMMARY_INDEX = 1 << 4;
+    private static final int RV_BIT_DELTA = 1 << 5;
+    private static final int RV_BIT_PART = 1 << 6;
+    private static final int RV_BIT_ITEM = 1 << 7;
+    private static final int RV_BIT_RESPONSE = 1 << 8;
+    private static final int RV_BIT_CODE = 1 << 9;
+    private static final int RV_BIT_MESSAGE = 1 << 10;
+    private static final int RV_BIT_PARAM = 1 << 11;
+
+    private static final int RV_MASK_RESPONSE_EVENT = RV_BIT_TYPE | RV_BIT_RESPONSE;
+    private static final int RV_MASK_OUTPUT_ITEM = RV_BIT_TYPE | RV_BIT_OUTPUT_INDEX | RV_BIT_ITEM;
+    private static final int RV_MASK_CONTENT_PART =
+            RV_BIT_TYPE | RV_BIT_ITEM_ID | RV_BIT_OUTPUT_INDEX | RV_BIT_CONTENT_INDEX | RV_BIT_PART;
+    private static final int RV_MASK_TEXT_OR_REFUSAL_DELTA =
+            RV_BIT_TYPE | RV_BIT_ITEM_ID | RV_BIT_OUTPUT_INDEX | RV_BIT_CONTENT_INDEX | RV_BIT_DELTA;
+    private static final int RV_MASK_REASONING_DELTA =
+            RV_BIT_TYPE | RV_BIT_ITEM_ID | RV_BIT_OUTPUT_INDEX | RV_BIT_SUMMARY_INDEX | RV_BIT_DELTA;
+    private static final int RV_MASK_FUNCTION_ARGS_DELTA =
+            RV_BIT_TYPE | RV_BIT_ITEM_ID | RV_BIT_OUTPUT_INDEX | RV_BIT_DELTA;
+    private static final int RV_MASK_ERROR =
+            RV_BIT_TYPE | RV_BIT_CODE | RV_BIT_MESSAGE | RV_BIT_PARAM;
+
     private final class ResponsesStreamReader implements ProtocolStreamReader {
 
-        private final Map<BlockKey, OpenBlock> blocks = new LinkedHashMap<>();
+        private final List<OpenBlock> openBlocks = new ArrayList<>(4);
         private boolean started;
         private boolean messageStarted;
         private boolean terminal;
         private int nextBlockIndex;
 
         @Override
-        public List<IrStreamEvent> read(SseEvent event) {
-            if (event == null) {
-                throw new IllegalArgumentException("event must not be null");
+        public void read(byte[] utf8Data, int offset, int length, Consumer<IrStreamEvent> sink) {
+            if (utf8Data == null) {
+                throw new IllegalArgumentException("utf8Data must not be null");
+            }
+            if (sink == null) {
+                throw new IllegalArgumentException("sink must not be null");
             }
             if (terminal) {
                 throw ProtocolException.invalidRequest(
                         "responses stream emitted an event after terminal event");
             }
-            JsonNode node = JsonSupport.parse(event.data());
-            JsonFields.requireObject(node, "responses stream event");
-            String type = JsonFields.requireString(node, "type", "responses stream event");
-            return switch (type) {
-                case "response.created" -> readCreated(node);
-                case "response.in_progress" -> {
-                    JsonFields.requireOnly(node, "responses in_progress", IN_PROGRESS_FIELDS);
-                    yield List.of();
+            try (Utf8JsonCursor cursor = new Utf8JsonCursor(utf8Data, offset, length)) {
+                if (cursor.nextToken() == null) {
+                    throw ProtocolException.invalidRequest("JSON body must not be empty");
                 }
-                case "response.output_item.added" -> readOutputItemAdded(node);
-                case "response.content_part.added" -> readContentPartAdded(node);
-                case "response.output_text.delta" -> readTextDelta(node);
-                case "response.refusal.delta" -> readRefusalDelta(node);
-                case "response.reasoning_summary_text.delta",
-                     "response.reasoning_text.delta" -> readReasoningDelta(node);
-                case "response.function_call_arguments.delta" -> readFunctionArgsDelta(node);
-                case "response.content_part.done" -> readContentPartDone(node);
-                case "response.output_item.done" -> readOutputItemDone(node);
-                case "response.completed" -> readCompleted(node, false);
-                case "response.incomplete" -> readCompleted(node, true);
-                case "response.failed" -> readFailed(node);
-                case "error" -> readErrorEvent(node);
-                default -> throw ProtocolException.invalidRequest(
-                        "responses stream has unsupported event type '" + type + "'");
-            };
+                cursor.requireObject("responses stream event");
+
+                int seenFields = 0;
+                String type = null;
+                boolean hasOutputIndex = false;
+                int outputIndex = 0;
+                boolean hasContentIndex = false;
+                int contentIndex = 0;
+                String delta = null;
+
+                // Stream-parsed part fields (for content_part.added / content_part.done)
+                boolean hasPart = false;
+                boolean partIsObject = false;
+                int partMask = 0;
+                String partType = null;
+                String partUnknownField = null;
+
+                // Lifecycle-only sub-objects (1x per item/response, never on token deltas)
+                JsonNode itemNode = null;
+                JsonNode responseNode = null;
+
+                // Error event fields
+                String errorCode = null;
+                String errorMessage = null;
+                String errorParam = null;
+
+                while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                    String field = cursor.currentName();
+                    cursor.nextToken();
+                    switch (field) {
+                        case "type" -> {
+                            seenFields |= RV_BIT_TYPE;
+                            type = cursor.readRequiredString("responses stream event", "type");
+                        }
+                        case "item_id" -> {
+                            seenFields |= RV_BIT_ITEM_ID;
+                            cursor.skipValue();
+                        }
+                        case "output_index" -> {
+                            seenFields |= RV_BIT_OUTPUT_INDEX;
+                            outputIndex = cursor.readRequiredInt(
+                                    "responses stream event", "output_index");
+                            hasOutputIndex = true;
+                        }
+                        case "content_index" -> {
+                            seenFields |= RV_BIT_CONTENT_INDEX;
+                            contentIndex = cursor.readRequiredInt(
+                                    "responses stream event", "content_index");
+                            hasContentIndex = true;
+                        }
+                        case "summary_index" -> {
+                            seenFields |= RV_BIT_SUMMARY_INDEX;
+                            cursor.skipValue();
+                        }
+                        case "delta" -> {
+                            seenFields |= RV_BIT_DELTA;
+                            delta = cursor.readRequiredString("responses stream event", "delta");
+                        }
+                        case "part" -> {
+                            seenFields |= RV_BIT_PART;
+                            if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                                hasPart = false;
+                            } else if (cursor.currentToken() == JsonToken.START_OBJECT) {
+                                hasPart = true;
+                                partIsObject = true;
+                                while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                                    String pf = cursor.currentName();
+                                    cursor.nextToken();
+                                    switch (pf) {
+                                        case "type" -> {
+                                            partMask |= RPART_BIT_TYPE;
+                                            partType = cursor.readNullableString(
+                                                    "responses content part", "type");
+                                        }
+                                        case "text" -> {
+                                            partMask |= RPART_BIT_TEXT;
+                                            cursor.skipValue();
+                                        }
+                                        case "annotations" -> {
+                                            partMask |= RPART_BIT_ANNOTATIONS;
+                                            cursor.skipValue();
+                                        }
+                                        case "refusal" -> {
+                                            partMask |= RPART_BIT_REFUSAL;
+                                            cursor.skipValue();
+                                        }
+                                        default -> {
+                                            partUnknownField = pf;
+                                            cursor.skipValue();
+                                        }
+                                    }
+                                }
+                            } else {
+                                hasPart = true;
+                                partIsObject = false;
+                                cursor.skipValue();
+                            }
+                        }
+                        case "item" -> {
+                            seenFields |= RV_BIT_ITEM;
+                            itemNode = cursor.readTree();
+                        }
+                        case "response" -> {
+                            seenFields |= RV_BIT_RESPONSE;
+                            responseNode = cursor.readTree();
+                        }
+                        case "code" -> {
+                            seenFields |= RV_BIT_CODE;
+                            errorCode = cursor.readNullableString(
+                                    "responses error event", "code");
+                        }
+                        case "message" -> {
+                            seenFields |= RV_BIT_MESSAGE;
+                            errorMessage = cursor.readNullableString(
+                                    "responses error event", "message");
+                        }
+                        case "param" -> {
+                            seenFields |= RV_BIT_PARAM;
+                            errorParam = cursor.readNullableString(
+                                    "responses error event", "param");
+                        }
+                        default -> throw ProtocolException.invalidRequest(
+                                "responses stream event contains unknown field '" + field + "'");
+                    }
+                }
+
+                if (type == null) {
+                    throw ProtocolException.invalidRequest(
+                            "responses stream event requires field 'type'");
+                }
+
+                switch (type) {
+                    case "response.created" -> {
+                        requireMask(seenFields, RV_MASK_RESPONSE_EVENT, "responses created");
+                        readCreated(responseNode, sink);
+                    }
+                    case "response.in_progress" ->
+                            requireMask(seenFields, RV_MASK_RESPONSE_EVENT, "responses in_progress");
+                    case "response.output_item.added" -> {
+                        requireMask(seenFields, RV_MASK_OUTPUT_ITEM,
+                                "responses output_item.added");
+                        if (!hasOutputIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses output_item.added requires field 'output_index'");
+                        }
+                        readOutputItemAdded(outputIndex, itemNode, sink);
+                    }
+                    case "response.content_part.added" -> {
+                        requireMask(seenFields, RV_MASK_CONTENT_PART,
+                                "responses content_part.added");
+                        if (!hasOutputIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses content_part.added requires field 'output_index'");
+                        }
+                        if (!hasContentIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses content_part.added requires field 'content_index'");
+                        }
+                        if (!hasPart) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses content_part.added requires field 'part'");
+                        }
+                        if (!partIsObject) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses content part must be a JSON object");
+                        }
+                        if (partType == null) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses content part requires field 'type'");
+                        }
+                        if (partUnknownField != null) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses content part contains unknown field '"
+                                            + partUnknownField + "'");
+                        }
+                        IrContentType irType = switch (partType) {
+                            case "output_text" -> {
+                                requireMask(partMask, RPART_MASK_OUTPUT_TEXT,
+                                        "responses output_text part");
+                                yield TEXT;
+                            }
+                            case "refusal" -> {
+                                requireMask(partMask, RPART_MASK_REFUSAL,
+                                        "responses refusal part");
+                                yield REFUSAL;
+                            }
+                            default -> throw ProtocolException.invalidRequest(
+                                    "responses content part has unsupported type '"
+                                            + partType + "'");
+                        };
+                        OpenBlock block = open(outputIndex, contentIndex, irType);
+                        sink.accept(new IrStreamEvent.ContentBlockStart(block.irIndex, irType));
+                    }
+                    case "response.output_text.delta" -> {
+                        requireMask(seenFields, RV_MASK_TEXT_OR_REFUSAL_DELTA,
+                                "responses output_text.delta");
+                        OpenBlock block = requireBlock(hasOutputIndex, outputIndex,
+                                hasContentIndex ? contentIndex : 0,
+                                TEXT, "responses output_text.delta");
+                        if (delta == null) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses output_text.delta requires field 'delta'");
+                        }
+                        sink.accept(new IrStreamEvent.ContentBlockDelta(
+                                block.irIndex, TEXT, delta));
+                    }
+                    case "response.refusal.delta" -> {
+                        requireMask(seenFields, RV_MASK_TEXT_OR_REFUSAL_DELTA,
+                                "responses refusal.delta");
+                        OpenBlock block = requireBlock(hasOutputIndex, outputIndex,
+                                hasContentIndex ? contentIndex : 0,
+                                REFUSAL, "responses refusal.delta");
+                        if (delta == null) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses refusal.delta requires field 'delta'");
+                        }
+                        sink.accept(new IrStreamEvent.ContentBlockDelta(
+                                block.irIndex, REFUSAL, delta));
+                    }
+                    case "response.reasoning_summary_text.delta",
+                         "response.reasoning_text.delta" -> {
+                        requireMask(seenFields, RV_MASK_REASONING_DELTA,
+                                "responses reasoning delta");
+                        OpenBlock block = requireBlock(hasOutputIndex, outputIndex,
+                                hasContentIndex ? contentIndex : 0,
+                                THINKING, "responses reasoning delta");
+                        if (delta == null) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses reasoning delta requires field 'delta'");
+                        }
+                        sink.accept(new IrStreamEvent.ContentBlockDelta(
+                                block.irIndex, THINKING, delta));
+                    }
+                    case "response.function_call_arguments.delta" -> {
+                        requireMask(seenFields, RV_MASK_FUNCTION_ARGS_DELTA,
+                                "responses function arguments delta");
+                        OpenBlock block = requireBlock(hasOutputIndex, outputIndex,
+                                hasContentIndex ? contentIndex : 0,
+                                TOOL_CALL, "responses function arguments delta");
+                        if (delta == null) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses function arguments delta requires field 'delta'");
+                        }
+                        sink.accept(new IrStreamEvent.ToolInputDelta(block.irIndex, delta));
+                    }
+                    case "response.content_part.done" -> {
+                        requireMask(seenFields, RV_MASK_CONTENT_PART,
+                                "responses content_part.done");
+                        if (!hasOutputIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses content_part.done requires field 'output_index'");
+                        }
+                        if (!hasContentIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses content_part.done requires field 'content_index'");
+                        }
+                        OpenBlock block = removeBlock(outputIndex, contentIndex);
+                        if (block != null && block.open) {
+                            block.open = false;
+                            sink.accept(new IrStreamEvent.ContentBlockStop(block.irIndex));
+                        }
+                    }
+                    case "response.output_item.done" -> {
+                        requireMask(seenFields, RV_MASK_OUTPUT_ITEM,
+                                "responses output_item.done");
+                        if (!hasOutputIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "responses output_item.done requires field 'output_index'");
+                        }
+                        readOutputItemDone(outputIndex, itemNode, sink);
+                    }
+                    case "response.completed" -> {
+                        requireMask(seenFields, RV_MASK_RESPONSE_EVENT, "responses completed");
+                        readCompleted(responseNode, false, sink);
+                    }
+                    case "response.incomplete" -> {
+                        requireMask(seenFields, RV_MASK_RESPONSE_EVENT, "responses incomplete");
+                        readCompleted(responseNode, true, sink);
+                    }
+                    case "response.failed" -> {
+                        requireMask(seenFields, RV_MASK_RESPONSE_EVENT, "responses failed");
+                        readFailed(responseNode, sink);
+                    }
+                    case "error" -> {
+                        requireMask(seenFields, RV_MASK_ERROR, "responses error event");
+                        ObjectNode errorEvent = JsonSupport.objectNode();
+                        errorEvent.put("type", "error");
+                        if (errorCode != null) {
+                            errorEvent.put("code", errorCode);
+                        }
+                        if (errorMessage != null) {
+                            errorEvent.put("message", errorMessage);
+                        }
+                        if (errorParam != null) {
+                            errorEvent.put("param", errorParam);
+                        }
+                        terminal = true;
+                        sink.accept(new IrStreamEvent.ErrorEvent(readError(errorEvent)));
+                    }
+                    default -> throw ProtocolException.invalidRequest(
+                            "responses stream has unsupported event type '" + type + "'");
+                }
+            }
         }
 
-        private List<IrStreamEvent> readCreated(JsonNode node) {
-            JsonFields.requireOnly(node, "responses created", CREATED_FIELDS);
-            JsonNode response = JsonFields.requireField(
-                    node, "response", "responses created");
+        private void readCreated(JsonNode response, Consumer<IrStreamEvent> sink) {
+            if (response == null || response.isNull()) {
+                throw ProtocolException.invalidRequest(
+                        "responses created requires field 'response'");
+            }
             JsonFields.requireOnly(response, "responses created response", RESPONSE_FIELDS);
             String id = JsonFields.requireString(
                     response, "id", "responses created response");
@@ -1741,32 +2032,34 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             long createdAt = JsonFields.requireInt(
                     response, "created_at", "responses created response");
             started = true;
-            return List.of(new IrStreamEvent.ResponseStart(id, model, createdAt));
+            sink.accept(new IrStreamEvent.ResponseStart(id, model, createdAt));
         }
 
-        private List<IrStreamEvent> readOutputItemAdded(JsonNode node) {
-            JsonFields.requireOnly(node, "responses output_item.added",
-                    OUTPUT_ITEM_ADDED_FIELDS);
-            int outputIndex = JsonFields.requireInt(
-                    node, "output_index", "responses output_item.added");
-            JsonNode item = JsonFields.requireField(
-                    node, "item", "responses output_item.added");
+        private void readOutputItemAdded(
+                int outputIndex,
+                JsonNode item,
+                Consumer<IrStreamEvent> sink
+        ) {
+            if (item == null || item.isNull()) {
+                throw ProtocolException.invalidRequest(
+                        "responses output_item.added requires field 'item'");
+            }
             JsonFields.requireObject(item, "responses output item");
             String type = JsonFields.requireString(item, "type", "responses output item");
-            return switch (type) {
+            switch (type) {
                 case "message" -> {
                     JsonFields.requireOnly(item, "responses message item",
                             OUTPUT_MESSAGE_FIELDS);
                     String id = JsonFields.requireString(
                             item, "id", "responses message item");
                     messageStarted = true;
-                    yield List.of(new IrStreamEvent.MessageStart(id, IrRole.ASSISTANT));
+                    sink.accept(new IrStreamEvent.MessageStart(id, IrRole.ASSISTANT));
                 }
                 case "function_call" -> {
                     JsonFields.requireOnly(item, "responses function_call item",
                             OUTPUT_FUNCTION_CALL_FIELDS);
                     OpenBlock block = open(outputIndex, 0, TOOL_CALL);
-                    yield List.of(new IrStreamEvent.ContentBlockStart(
+                    sink.accept(new IrStreamEvent.ContentBlockStart(
                             block.irIndex,
                             TOOL_CALL,
                             JsonFields.requireString(
@@ -1778,161 +2071,109 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                     JsonFields.requireOnly(item, "responses reasoning item",
                             OUTPUT_REASONING_FIELDS);
                     OpenBlock block = open(outputIndex, 0, THINKING);
-                    yield List.of(new IrStreamEvent.ContentBlockStart(
+                    sink.accept(new IrStreamEvent.ContentBlockStart(
                             block.irIndex, THINKING, null, null,
-                            ((IrContentBlock.ThinkingBlock) readReasoningItem(item, "responses reasoning item").content().getFirst()).replay()));
+                            ((IrContentBlock.ThinkingBlock) readReasoningItem(
+                                    item, "responses reasoning item").content().getFirst())
+                                    .replay()));
                 }
                 default -> throw unsupportedHostedType(type, "responses output item");
-            };
-        }
-
-        private List<IrStreamEvent> readContentPartAdded(JsonNode node) {
-            JsonFields.requireOnly(node, "responses content_part.added",
-                    CONTENT_PART_ADDED_FIELDS);
-            int outputIndex = JsonFields.requireInt(
-                    node, "output_index", "responses content_part.added");
-            int contentIndex = JsonFields.requireInt(
-                    node, "content_index", "responses content_part.added");
-            JsonNode part = JsonFields.requireField(
-                    node, "part", "responses content_part.added");
-            String partType = JsonFields.requireString(
-                    part, "type", "responses content part");
-            IrContentType type = switch (partType) {
-                case "output_text" -> {
-                    JsonFields.requireOnly(part, "responses output_text part",
-                            OUTPUT_TEXT_FIELDS);
-                    yield TEXT;
-                }
-                case "refusal" -> {
-                    JsonFields.requireOnly(part, "responses refusal part", REFUSAL_FIELDS);
-                    yield REFUSAL;
-                }
-                default -> throw ProtocolException.invalidRequest(
-                        "responses content part has unsupported type '" + partType + "'");
-            };
-            OpenBlock block = open(outputIndex, contentIndex, type);
-            return List.of(new IrStreamEvent.ContentBlockStart(block.irIndex, type));
-        }
-
-        private List<IrStreamEvent> readTextDelta(JsonNode node) {
-            JsonFields.requireOnly(node, "responses output_text.delta",
-                    OUTPUT_TEXT_DELTA_FIELDS);
-            OpenBlock block = requireBlock(node, TEXT, "responses output_text.delta");
-            return List.of(new IrStreamEvent.ContentBlockDelta(
-                    block.irIndex,
-                    TEXT,
-                    JsonFields.requireString(node, "delta", "responses output_text.delta")));
-        }
-
-        private List<IrStreamEvent> readRefusalDelta(JsonNode node) {
-            JsonFields.requireOnly(node, "responses refusal.delta",
-                    REFUSAL_DELTA_FIELDS);
-            OpenBlock block = requireBlock(node, REFUSAL, "responses refusal.delta");
-            return List.of(new IrStreamEvent.ContentBlockDelta(
-                    block.irIndex,
-                    REFUSAL,
-                    JsonFields.requireString(node, "delta", "responses refusal.delta")));
-        }
-
-        private List<IrStreamEvent> readReasoningDelta(JsonNode node) {
-            JsonFields.requireOnly(node, "responses reasoning delta",
-                    REASONING_DELTA_FIELDS);
-            OpenBlock block = requireBlock(node, THINKING, "responses reasoning delta");
-            return List.of(new IrStreamEvent.ContentBlockDelta(
-                    block.irIndex,
-                    THINKING,
-                    JsonFields.requireString(node, "delta", "responses reasoning delta")));
-        }
-
-        private List<IrStreamEvent> readFunctionArgsDelta(JsonNode node) {
-            JsonFields.requireOnly(node, "responses function arguments delta",
-                    FUNCTION_ARGS_DELTA_FIELDS);
-            OpenBlock block = requireBlock(node, TOOL_CALL,
-                    "responses function arguments delta");
-            return List.of(new IrStreamEvent.ToolInputDelta(
-                    block.irIndex,
-                    JsonFields.requireString(
-                            node, "delta", "responses function arguments delta")));
-        }
-
-        private List<IrStreamEvent> readContentPartDone(JsonNode node) {
-            JsonFields.requireOnly(node, "responses content_part.done",
-                    CONTENT_PART_DONE_FIELDS);
-            int outputIndex = JsonFields.requireInt(
-                    node, "output_index", "responses content_part.done");
-            int contentIndex = JsonFields.requireInt(
-                    node, "content_index", "responses content_part.done");
-            OpenBlock block = blocks.remove(new BlockKey(outputIndex, contentIndex));
-            if (block == null || !block.open) {
-                return List.of();
             }
-            block.open = false;
-            return List.of(new IrStreamEvent.ContentBlockStop(block.irIndex));
         }
 
-        private List<IrStreamEvent> readOutputItemDone(JsonNode node) {
-            JsonFields.requireOnly(node, "responses output_item.done",
-                    OUTPUT_ITEM_DONE_FIELDS);
-            int outputIndex = JsonFields.requireInt(
-                    node, "output_index", "responses output_item.done");
-            JsonNode item = JsonFields.requireField(node, "item", "responses output_item.done");
-            List<IrStreamEvent> events = new ArrayList<>();
+        private void readOutputItemDone(
+                int outputIndex,
+                JsonNode item,
+                Consumer<IrStreamEvent> sink
+        ) {
+            if (item == null || item.isNull()) {
+                throw ProtocolException.invalidRequest(
+                        "responses output_item.done requires field 'item'");
+            }
             if ("reasoning".equals(JsonFields.requireString(item, "type", "responses output item"))) {
-                OpenBlock block = blocks.get(new BlockKey(outputIndex, 0));
+                OpenBlock block = findBlock(outputIndex, 0);
                 if (block == null || block.type != THINKING || !block.open) {
-                    throw ProtocolException.invalidRequest("reasoning completion has no open block");
+                    throw ProtocolException.invalidRequest(
+                            "reasoning completion has no open block");
                 }
-                events.add(new IrStreamEvent.ThinkingBlockCompleted(block.irIndex,
-                        (IrContentBlock.ThinkingBlock) readReasoningItem(item, "responses reasoning item").content().getFirst()));
+                sink.accept(new IrStreamEvent.ThinkingBlockCompleted(block.irIndex,
+                        (IrContentBlock.ThinkingBlock) readReasoningItem(
+                                item, "responses reasoning item").content().getFirst()));
             }
-            events.addAll(closeOutput(outputIndex));
-            return events;
+            closeOutput(outputIndex, sink);
         }
 
-        private List<IrStreamEvent> readCompleted(JsonNode node, boolean incomplete) {
-            JsonFields.requireOnly(node, incomplete ? "responses incomplete" : "responses completed",
-                    incomplete ? INCOMPLETE_FIELDS : COMPLETED_FIELDS);
-            JsonNode response = JsonFields.requireField(
-                    node, "response", incomplete ? "responses incomplete" : "responses completed");
+        private void readCompleted(
+                JsonNode response,
+                boolean incomplete,
+                Consumer<IrStreamEvent> sink
+        ) {
+            if (response == null || response.isNull()) {
+                throw ProtocolException.invalidRequest(
+                        (incomplete ? "responses incomplete" : "responses completed")
+                                + " requires field 'response'");
+            }
             IrResponse parsed = readResponse(response);
-            List<IrStreamEvent> events = new ArrayList<>(closeAll());
-            events.add(new IrStreamEvent.UsageEvent(parsed.usage()));
-            events.add(new IrStreamEvent.ResponseCompleted(parsed.finishReason()));
+            closeAll(sink);
+            sink.accept(new IrStreamEvent.UsageEvent(parsed.usage()));
+            sink.accept(new IrStreamEvent.ResponseCompleted(parsed.finishReason()));
             terminal = true;
-            return events;
         }
 
-        private List<IrStreamEvent> readFailed(JsonNode node) {
-            JsonFields.requireOnly(node, "responses failed", FAILED_FIELDS);
-            JsonNode response = JsonFields.requireField(node, "response", "responses failed");
+        private void readFailed(JsonNode response, Consumer<IrStreamEvent> sink) {
+            if (response == null || response.isNull()) {
+                throw ProtocolException.invalidRequest(
+                        "responses failed requires field 'response'");
+            }
             JsonFields.requireOnly(response, "responses failed response", RESPONSE_FIELDS);
-            JsonNode error = JsonFields.requireField(response, "error", "responses failed response");
+            JsonNode error = JsonFields.requireField(
+                    response, "error", "responses failed response");
             terminal = true;
-            return List.of(new IrStreamEvent.ErrorEvent(readResponseError(error)));
-        }
-
-        private List<IrStreamEvent> readErrorEvent(JsonNode node) {
-            JsonFields.requireOnly(node, "responses error event", ERROR_EVENT_FIELDS);
-            terminal = true;
-            return List.of(new IrStreamEvent.ErrorEvent(readError(node)));
+            sink.accept(new IrStreamEvent.ErrorEvent(readResponseError(error)));
         }
 
         private OpenBlock open(int outputIndex, int contentIndex, IrContentType type) {
-            BlockKey key = new BlockKey(outputIndex, contentIndex);
-            OpenBlock existing = blocks.get(key);
+            OpenBlock existing = findBlock(outputIndex, contentIndex);
             if (existing != null) {
                 return existing;
             }
             OpenBlock block = new OpenBlock(nextBlockIndex++, outputIndex, contentIndex, type);
-            blocks.put(key, block);
+            openBlocks.add(block);
             return block;
         }
 
-        private OpenBlock requireBlock(JsonNode node, IrContentType type, String context) {
-            int outputIndex = JsonFields.requireInt(node, "output_index", context);
-            int contentIndex = node.has("content_index")
-                    ? JsonFields.requireInt(node, "content_index", context) : 0;
-            OpenBlock block = blocks.get(new BlockKey(outputIndex, contentIndex));
+        private OpenBlock findBlock(int outputIndex, int contentIndex) {
+            for (int i = 0; i < openBlocks.size(); i++) {
+                OpenBlock block = openBlocks.get(i);
+                if (block.outputIndex == outputIndex && block.contentIndex == contentIndex) {
+                    return block;
+                }
+            }
+            return null;
+        }
+
+        private OpenBlock removeBlock(int outputIndex, int contentIndex) {
+            for (int i = 0; i < openBlocks.size(); i++) {
+                OpenBlock block = openBlocks.get(i);
+                if (block.outputIndex == outputIndex && block.contentIndex == contentIndex) {
+                    return openBlocks.remove(i);
+                }
+            }
+            return null;
+        }
+
+        private OpenBlock requireBlock(
+                boolean hasOutputIndex,
+                int outputIndex,
+                int contentIndex,
+                IrContentType type,
+                String context
+        ) {
+            if (!hasOutputIndex) {
+                throw ProtocolException.invalidRequest(
+                        context + " requires field 'output_index'");
+            }
+            OpenBlock block = findBlock(outputIndex, contentIndex);
             if (block == null || !block.open || block.type != type) {
                 throw ProtocolException.invalidRequest(
                         context + " references an unknown content block");
@@ -1940,34 +2181,40 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             return block;
         }
 
-        private List<IrStreamEvent> closeOutput(int outputIndex) {
-            List<IrStreamEvent> events = new ArrayList<>();
-            List<BlockKey> keys = new ArrayList<>(blocks.keySet());
-            for (BlockKey key : keys) {
-                if (key.outputIndex != outputIndex) {
+        private void closeOutput(int outputIndex, Consumer<IrStreamEvent> sink) {
+            for (int i = 0; i < openBlocks.size(); ) {
+                OpenBlock block = openBlocks.get(i);
+                if (block.outputIndex != outputIndex) {
+                    i++;
                     continue;
                 }
-                OpenBlock block = blocks.remove(key);
-                if (block != null && block.open) {
-                    block.open = false;
-                    events.add(new IrStreamEvent.ContentBlockStop(block.irIndex));
-                }
-            }
-            return events;
-        }
-
-        private List<IrStreamEvent> closeAll() {
-            List<IrStreamEvent> events = new ArrayList<>();
-            List<OpenBlock> open = new ArrayList<>(blocks.values());
-            open.sort((a, b) -> Integer.compare(a.irIndex, b.irIndex));
-            for (OpenBlock block : open) {
+                openBlocks.remove(i);
                 if (block.open) {
                     block.open = false;
-                    events.add(new IrStreamEvent.ContentBlockStop(block.irIndex));
+                    sink.accept(new IrStreamEvent.ContentBlockStop(block.irIndex));
                 }
             }
-            blocks.clear();
-            return events;
+        }
+
+        private void closeAll(Consumer<IrStreamEvent> sink) {
+            if (openBlocks.isEmpty()) {
+                return;
+            }
+            openBlocks.sort((a, b) -> Integer.compare(a.irIndex, b.irIndex));
+            for (int i = 0; i < openBlocks.size(); i++) {
+                OpenBlock block = openBlocks.get(i);
+                if (block.open) {
+                    block.open = false;
+                    sink.accept(new IrStreamEvent.ContentBlockStop(block.irIndex));
+                }
+            }
+            openBlocks.clear();
+        }
+
+        private static void requireMask(int seen, int allowed, String context) {
+            if ((seen & ~allowed) != 0) {
+                throw ProtocolException.invalidRequest(context + " contains unknown field");
+            }
         }
     }
 

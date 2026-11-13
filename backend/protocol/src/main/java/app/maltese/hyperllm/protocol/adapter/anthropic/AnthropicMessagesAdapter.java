@@ -38,6 +38,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static app.maltese.hyperllm.protocol.ir.IrContentType.FILE;
 import static app.maltese.hyperllm.protocol.ir.IrContentType.IMAGE;
@@ -973,6 +974,43 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         return new ToolChoiceResult(choice, disableParallel == null ? null : !disableParallel);
     }
 
+    private static IrUsage readUsage(Utf8JsonCursor cursor) {
+        cursor.requireObject("anthropic usage");
+        boolean hasInput = false;
+        boolean hasOutput = false;
+        int input = 0;
+        int output = 0;
+        int cacheWrite = 0;
+        int cacheRead = 0;
+        while (cursor.nextToken() != JsonToken.END_OBJECT) {
+            String field = cursor.currentName();
+            cursor.nextToken();
+            switch (field) {
+                case "input_tokens" -> {
+                    input = cursor.readRequiredInt("anthropic usage", "input_tokens");
+                    hasInput = true;
+                }
+                case "output_tokens" -> {
+                    output = cursor.readRequiredInt("anthropic usage", "output_tokens");
+                    hasOutput = true;
+                }
+                case "cache_creation_input_tokens" -> cacheWrite =
+                        cursor.readOptionalInt("anthropic usage", "cache_creation_input_tokens");
+                case "cache_read_input_tokens" -> cacheRead =
+                        cursor.readOptionalInt("anthropic usage", "cache_read_input_tokens");
+                default -> throw ProtocolException.invalidRequest(
+                        "anthropic usage contains unknown field '" + field + "'");
+            }
+        }
+        if (!hasInput) {
+            throw ProtocolException.invalidRequest("anthropic usage requires field 'input_tokens'");
+        }
+        if (!hasOutput) {
+            throw ProtocolException.invalidRequest("anthropic usage requires field 'output_tokens'");
+        }
+        return new IrUsage(input, output, cacheRead, cacheWrite, 0, UsageSource.UPSTREAM);
+    }
+
     private static IrUsage readUsage(JsonNode node) {
         JsonFields.requireOnly(node, "anthropic usage", USAGE_FIELDS);
         int input = JsonFields.requireInt(node, "input_tokens", "anthropic usage");
@@ -1281,6 +1319,38 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
     private record ToolChoiceResult(IrToolChoice choice, Boolean parallel) {
     }
 
+    private static final int EV_BIT_TYPE = 1 << 0;
+    private static final int EV_BIT_INDEX = 1 << 1;
+    private static final int EV_BIT_DELTA = 1 << 2;
+    private static final int EV_BIT_CONTENT_BLOCK = 1 << 3;
+    private static final int EV_BIT_MESSAGE = 1 << 4;
+    private static final int EV_BIT_USAGE = 1 << 5;
+    private static final int EV_BIT_ERROR = 1 << 6;
+
+    private static final int EV_MASK_PING = EV_BIT_TYPE;
+    private static final int EV_MASK_MESSAGE_START = EV_BIT_TYPE | EV_BIT_MESSAGE;
+    private static final int EV_MASK_CONTENT_BLOCK_START =
+            EV_BIT_TYPE | EV_BIT_INDEX | EV_BIT_CONTENT_BLOCK;
+    private static final int EV_MASK_CONTENT_BLOCK_DELTA =
+            EV_BIT_TYPE | EV_BIT_INDEX | EV_BIT_DELTA;
+    private static final int EV_MASK_CONTENT_BLOCK_STOP = EV_BIT_TYPE | EV_BIT_INDEX;
+    private static final int EV_MASK_MESSAGE_DELTA = EV_BIT_TYPE | EV_BIT_DELTA | EV_BIT_USAGE;
+    private static final int EV_MASK_ERROR = EV_BIT_TYPE | EV_BIT_ERROR;
+
+    private static final int D_BIT_TYPE = 1 << 0;
+    private static final int D_BIT_TEXT = 1 << 1;
+    private static final int D_BIT_THINKING = 1 << 2;
+    private static final int D_BIT_SIGNATURE = 1 << 3;
+    private static final int D_BIT_PARTIAL_JSON = 1 << 4;
+    private static final int D_BIT_STOP_REASON = 1 << 5;
+    private static final int D_BIT_STOP_SEQUENCE = 1 << 6;
+
+    private static final int D_MASK_TEXT_DELTA = D_BIT_TYPE | D_BIT_TEXT;
+    private static final int D_MASK_THINKING_DELTA = D_BIT_TYPE | D_BIT_THINKING;
+    private static final int D_MASK_SIGNATURE_DELTA = D_BIT_TYPE | D_BIT_SIGNATURE;
+    private static final int D_MASK_INPUT_JSON_DELTA = D_BIT_TYPE | D_BIT_PARTIAL_JSON;
+    private static final int D_MASK_MESSAGE_DELTA = D_BIT_STOP_REASON | D_BIT_STOP_SEQUENCE;
+
     private final class AnthropicStreamReader implements ProtocolStreamReader {
 
         private String messageId;
@@ -1292,199 +1362,478 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         private boolean terminal;
 
         @Override
-        public List<IrStreamEvent> read(SseEvent event) {
-            if (event == null) {
-                throw new IllegalArgumentException("event must not be null");
+        public void read(byte[] utf8Data, int offset, int length, Consumer<IrStreamEvent> sink) {
+            if (utf8Data == null) {
+                throw new IllegalArgumentException("utf8Data must not be null");
+            }
+            if (sink == null) {
+                throw new IllegalArgumentException("sink must not be null");
             }
             if (terminal) {
                 throw ProtocolException.invalidRequest(
                         "anthropic stream emitted an event after terminal event");
             }
-            if ("[DONE]".equals(event.data())) {
+            if (ProtocolStreamReader.isDoneSentinel(utf8Data, offset, length)) {
                 terminal = true;
-                return List.of(new IrStreamEvent.ResponseCompleted(IrFinishReason.STOP));
+                sink.accept(new IrStreamEvent.ResponseCompleted(IrFinishReason.STOP));
+                return;
             }
-            JsonNode node = JsonSupport.parse(event.data());
-            JsonFields.requireObject(node, "anthropic stream event");
-            String type = JsonFields.requireString(node, "type", "anthropic stream event");
-            return switch (type) {
-                case "ping" -> {
-                    JsonFields.requireOnly(node, "anthropic ping", PING_FIELDS);
-                    yield List.of();
+            try (Utf8JsonCursor cursor = new Utf8JsonCursor(utf8Data, offset, length)) {
+                if (cursor.nextToken() == null) {
+                    throw ProtocolException.invalidRequest("JSON body must not be empty");
                 }
-                case "message_start" -> readMessageStart(node);
-                case "content_block_start" -> readContentBlockStart(node);
-                case "content_block_delta" -> readContentBlockDelta(node);
-                case "content_block_stop" -> readContentBlockStop(node);
-                case "message_delta" -> readMessageDelta(node);
-                case "message_stop" -> readMessageStop(node);
-                case "error" -> readErrorEvent(node);
-                default -> throw ProtocolException.invalidRequest(
-                        "anthropic stream has unsupported event type '" + type + "'");
+                cursor.requireObject("anthropic stream event");
+
+                int seenFields = 0;
+                String type = null;
+                boolean hasIndex = false;
+                int index = 0;
+
+                // Parsed delta fields (for content_block_delta and message_delta)
+                boolean hasDelta = false;
+                int deltaMask = 0;
+                String deltaType = null;
+                String deltaText = null;
+                String deltaThinking = null;
+                String deltaSignature = null;
+                String deltaPartialJson = null;
+                String deltaStopReason = null;
+
+                // Parsed content_block fields (for content_block_start)
+                boolean hasBlock = false;
+                int blockMask = 0;
+                String blockType = null;
+                String blockId = null;
+                String blockName = null;
+
+                // Parsed message fields (for message_start)
+                boolean hasMessage = false;
+                String msgId = null;
+                String msgModel = null;
+                IrUsage msgUsage = null;
+
+                // Parsed usage output_tokens (for message_delta)
+                int deltaOutputTokens = 0;
+
+                // Parsed error (for error event)
+                IrError errorBody = null;
+
+                while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                    String field = cursor.currentName();
+                    cursor.nextToken();
+                    switch (field) {
+                        case "type" -> {
+                            seenFields |= EV_BIT_TYPE;
+                            type = cursor.readRequiredString("anthropic stream event", "type");
+                        }
+                        case "index" -> {
+                            seenFields |= EV_BIT_INDEX;
+                            index = cursor.readRequiredInt("anthropic stream event", "index");
+                            hasIndex = true;
+                        }
+                        case "delta" -> {
+                            seenFields |= EV_BIT_DELTA;
+                            if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                                throw ProtocolException.invalidRequest(
+                                        "anthropic stream event requires field 'delta'");
+                            }
+                            cursor.requireObject("anthropic stream delta");
+                            hasDelta = true;
+                            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                                String df = cursor.currentName();
+                                cursor.nextToken();
+                                switch (df) {
+                                    case "type" -> {
+                                        deltaMask |= D_BIT_TYPE;
+                                        deltaType = cursor.readRequiredString(
+                                                "anthropic content_block_delta delta", "type");
+                                    }
+                                    case "text" -> {
+                                        deltaMask |= D_BIT_TEXT;
+                                        deltaText = cursor.readRequiredString(
+                                                "anthropic text_delta", "text");
+                                    }
+                                    case "thinking" -> {
+                                        deltaMask |= D_BIT_THINKING;
+                                        deltaThinking = cursor.readRequiredString(
+                                                "anthropic thinking_delta", "thinking");
+                                    }
+                                    case "signature" -> {
+                                        deltaMask |= D_BIT_SIGNATURE;
+                                        deltaSignature = cursor.readRequiredString(
+                                                "anthropic signature_delta", "signature");
+                                    }
+                                    case "partial_json" -> {
+                                        deltaMask |= D_BIT_PARTIAL_JSON;
+                                        deltaPartialJson = cursor.readRequiredString(
+                                                "anthropic input_json_delta", "partial_json");
+                                    }
+                                    case "stop_reason" -> {
+                                        deltaMask |= D_BIT_STOP_REASON;
+                                        deltaStopReason = cursor.readOptionalString(
+                                                "anthropic message_delta delta", "stop_reason");
+                                    }
+                                    case "stop_sequence" -> {
+                                        deltaMask |= D_BIT_STOP_SEQUENCE;
+                                        cursor.skipValue();
+                                    }
+                                    default -> throw ProtocolException.invalidRequest(
+                                            "anthropic stream delta contains unknown field '"
+                                                    + df + "'");
+                                }
+                            }
+                        }
+                        case "content_block" -> {
+                            seenFields |= EV_BIT_CONTENT_BLOCK;
+                            if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                                throw ProtocolException.invalidRequest(
+                                        "anthropic content_block_start requires field 'content_block'");
+                            }
+                            cursor.requireObject("anthropic content_block_start block");
+                            hasBlock = true;
+                            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                                String bf = cursor.currentName();
+                                cursor.nextToken();
+                                switch (bf) {
+                                    case "type" -> {
+                                        blockMask |= BIT_TYPE;
+                                        blockType = cursor.readRequiredString(
+                                                "anthropic content_block_start block", "type");
+                                    }
+                                    case "text" -> {
+                                        blockMask |= BIT_TEXT;
+                                        cursor.skipValue();
+                                    }
+                                    case "id" -> {
+                                        blockMask |= BIT_ID;
+                                        blockId = cursor.readRequiredString(
+                                                "anthropic tool_use block", "id");
+                                    }
+                                    case "name" -> {
+                                        blockMask |= BIT_NAME;
+                                        blockName = cursor.readRequiredString(
+                                                "anthropic tool_use block", "name");
+                                    }
+                                    case "input" -> {
+                                        blockMask |= BIT_INPUT;
+                                        cursor.skipValue();
+                                    }
+                                    case "thinking" -> {
+                                        blockMask |= BIT_THINKING;
+                                        cursor.skipValue();
+                                    }
+                                    case "signature" -> {
+                                        blockMask |= BIT_SIGNATURE;
+                                        cursor.skipValue();
+                                    }
+                                    case "source" -> {
+                                        blockMask |= BIT_SOURCE;
+                                        cursor.skipValue();
+                                    }
+                                    default -> throw ProtocolException.invalidRequest(
+                                            "anthropic content_block_start block contains unknown field '"
+                                                    + bf + "'");
+                                }
+                            }
+                        }
+                        case "message" -> {
+                            seenFields |= EV_BIT_MESSAGE;
+                            if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                                throw ProtocolException.invalidRequest(
+                                        "anthropic message_start requires field 'message'");
+                            }
+                            cursor.requireObject("anthropic message_start message");
+                            hasMessage = true;
+                            boolean hasContent = false;
+                            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                                String mf = cursor.currentName();
+                                cursor.nextToken();
+                                switch (mf) {
+                                    case "id" -> msgId = cursor.readRequiredString(
+                                            "anthropic message_start message", "id");
+                                    case "model" -> msgModel = cursor.readRequiredString(
+                                            "anthropic message_start message", "model");
+                                    case "content" -> {
+                                        cursor.requireArray(
+                                                "anthropic message_start message", "content");
+                                        cursor.skipValue();
+                                        hasContent = true;
+                                    }
+                                    case "usage" -> msgUsage = readUsage(cursor);
+                                    case "type", "role", "stop_reason", "stop_sequence" ->
+                                            cursor.skipValue();
+                                    default -> throw ProtocolException.invalidRequest(
+                                            "anthropic message_start message contains unknown field '"
+                                                    + mf + "'");
+                                }
+                            }
+                            if (msgId == null) {
+                                throw ProtocolException.invalidRequest(
+                                        "anthropic message_start message requires field 'id'");
+                            }
+                            if (msgModel == null) {
+                                throw ProtocolException.invalidRequest(
+                                        "anthropic message_start message requires field 'model'");
+                            }
+                            if (!hasContent) {
+                                throw ProtocolException.invalidRequest(
+                                        "anthropic message_start message requires field 'content'");
+                            }
+                        }
+                        case "usage" -> {
+                            seenFields |= EV_BIT_USAGE;
+                            cursor.requireObject("anthropic message_delta usage");
+                            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                                String uf = cursor.currentName();
+                                cursor.nextToken();
+                                if ("output_tokens".equals(uf)) {
+                                    deltaOutputTokens = cursor.readOptionalInt(
+                                            "anthropic message_delta usage", "output_tokens");
+                                } else {
+                                    throw ProtocolException.invalidRequest(
+                                            "anthropic message_delta usage contains unknown field '"
+                                                    + uf + "'");
+                                }
+                            }
+                        }
+                        case "error" -> {
+                            seenFields |= EV_BIT_ERROR;
+                            errorBody = readErrorBody(cursor);
+                        }
+                        default -> throw ProtocolException.invalidRequest(
+                                "anthropic stream event contains unknown field '" + field + "'");
+                    }
+                }
+
+                if (type == null) {
+                    throw ProtocolException.invalidRequest(
+                            "anthropic stream event requires field 'type'");
+                }
+
+                switch (type) {
+                    case "ping" -> requireMask(seenFields, EV_MASK_PING, "anthropic ping");
+                    case "message_start" -> {
+                        requireMask(seenFields, EV_MASK_MESSAGE_START, "anthropic message_start");
+                        if (!hasMessage) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic message_start requires field 'message'");
+                        }
+                        messageId = msgId;
+                        model = msgModel;
+                        if (msgUsage != null) {
+                            inputTokens = msgUsage.inputTokens();
+                            cacheReadTokens = msgUsage.cacheReadTokens();
+                            cacheWriteTokens = msgUsage.cacheWriteTokens();
+                        }
+                        sink.accept(new IrStreamEvent.ResponseStart(messageId, model, 0));
+                        sink.accept(new IrStreamEvent.MessageStart(messageId, IrRole.ASSISTANT));
+                    }
+                    case "content_block_start" -> {
+                        requireMask(seenFields, EV_MASK_CONTENT_BLOCK_START,
+                                "anthropic content_block_start");
+                        if (!hasIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_start requires field 'index'");
+                        }
+                        if (!hasBlock) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_start requires field 'content_block'");
+                        }
+                        if (blockType == null) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_start block requires field 'type'");
+                        }
+                        switch (blockType) {
+                            case "text" -> {
+                                requireMask(blockMask, MASK_TEXT_BLOCK, "anthropic text block");
+                                sink.accept(new IrStreamEvent.ContentBlockStart(index, TEXT));
+                            }
+                            case "tool_use" -> {
+                                requireMask(blockMask, MASK_TOOL_USE_BLOCK,
+                                        "anthropic tool_use block");
+                                if (blockId == null) {
+                                    throw ProtocolException.invalidRequest(
+                                            "anthropic tool_use block requires field 'id'");
+                                }
+                                if (blockName == null) {
+                                    throw ProtocolException.invalidRequest(
+                                            "anthropic tool_use block requires field 'name'");
+                                }
+                                sink.accept(new IrStreamEvent.ContentBlockStart(
+                                        index, TOOL_CALL, blockId, blockName));
+                            }
+                            case "thinking" -> {
+                                requireMask(blockMask, MASK_THINKING_BLOCK,
+                                        "anthropic thinking block");
+                                sink.accept(new IrStreamEvent.ContentBlockStart(
+                                        index, THINKING, null, null,
+                                        new IrThinkingReplay.Anthropic(null)));
+                            }
+                            case "image" -> {
+                                requireMask(blockMask, MASK_IMAGE_BLOCK, "anthropic image block");
+                                sink.accept(new IrStreamEvent.ContentBlockStart(index, IMAGE));
+                            }
+                            default -> throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_start has unsupported type '"
+                                            + blockType + "'");
+                        }
+                    }
+                    case "content_block_delta" -> {
+                        requireMask(seenFields, EV_MASK_CONTENT_BLOCK_DELTA,
+                                "anthropic content_block_delta");
+                        if (!hasIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_delta requires field 'index'");
+                        }
+                        if (!hasDelta) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_delta requires field 'delta'");
+                        }
+                        if (deltaType == null) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_delta delta requires field 'type'");
+                        }
+                        switch (deltaType) {
+                            case "text_delta" -> {
+                                requireMask(deltaMask, D_MASK_TEXT_DELTA, "anthropic text_delta");
+                                if (deltaText == null) {
+                                    throw ProtocolException.invalidRequest(
+                                            "anthropic text_delta requires field 'text'");
+                                }
+                                sink.accept(new IrStreamEvent.ContentBlockDelta(
+                                        index, TEXT, deltaText));
+                            }
+                            case "thinking_delta" -> {
+                                requireMask(deltaMask, D_MASK_THINKING_DELTA,
+                                        "anthropic thinking_delta");
+                                if (deltaThinking == null) {
+                                    throw ProtocolException.invalidRequest(
+                                            "anthropic thinking_delta requires field 'thinking'");
+                                }
+                                sink.accept(new IrStreamEvent.ContentBlockDelta(
+                                        index, THINKING, deltaThinking));
+                            }
+                            case "signature_delta" -> {
+                                requireMask(deltaMask, D_MASK_SIGNATURE_DELTA,
+                                        "anthropic signature_delta");
+                                if (deltaSignature == null) {
+                                    throw ProtocolException.invalidRequest(
+                                            "anthropic signature_delta requires field 'signature'");
+                                }
+                                sink.accept(new IrStreamEvent.ThinkingSignatureDelta(
+                                        index, deltaSignature));
+                            }
+                            case "input_json_delta" -> {
+                                requireMask(deltaMask, D_MASK_INPUT_JSON_DELTA,
+                                        "anthropic input_json_delta");
+                                if (deltaPartialJson == null) {
+                                    throw ProtocolException.invalidRequest(
+                                            "anthropic input_json_delta requires field 'partial_json'");
+                                }
+                                sink.accept(new IrStreamEvent.ToolInputDelta(
+                                        index, deltaPartialJson));
+                            }
+                            default -> throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_delta has unsupported delta type '"
+                                            + deltaType + "'");
+                        }
+                    }
+                    case "content_block_stop" -> {
+                        requireMask(seenFields, EV_MASK_CONTENT_BLOCK_STOP,
+                                "anthropic content_block_stop");
+                        if (!hasIndex) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic content_block_stop requires field 'index'");
+                        }
+                        sink.accept(new IrStreamEvent.ContentBlockStop(index));
+                    }
+                    case "message_delta" -> {
+                        requireMask(seenFields, EV_MASK_MESSAGE_DELTA, "anthropic message_delta");
+                        if (!hasDelta) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic message_delta requires field 'delta'");
+                        }
+                        requireMask(deltaMask, D_MASK_MESSAGE_DELTA,
+                                "anthropic message_delta delta");
+                        pendingFinishReason = mapStopReason(deltaStopReason);
+                        IrUsage usage = new IrUsage(
+                                inputTokens, deltaOutputTokens, cacheReadTokens, cacheWriteTokens,
+                                0, UsageSource.UPSTREAM);
+                        sink.accept(new IrStreamEvent.UsageEvent(usage));
+                    }
+                    case "message_stop" -> {
+                        requireMask(seenFields, EV_MASK_PING, "anthropic message_stop");
+                        if (!terminal) {
+                            terminal = true;
+                            sink.accept(new IrStreamEvent.ResponseCompleted(
+                                    pendingFinishReason == null
+                                            ? IrFinishReason.STOP
+                                            : pendingFinishReason));
+                        }
+                    }
+                    case "error" -> {
+                        requireMask(seenFields, EV_MASK_ERROR, "anthropic error");
+                        if (errorBody == null) {
+                            throw ProtocolException.invalidRequest(
+                                    "anthropic error requires field 'error'");
+                        }
+                        terminal = true;
+                        sink.accept(new IrStreamEvent.ErrorEvent(errorBody));
+                    }
+                    default -> throw ProtocolException.invalidRequest(
+                            "anthropic stream has unsupported event type '" + type + "'");
+                }
+            }
+        }
+
+        private IrError readErrorBody(Utf8JsonCursor cursor) {
+            if (cursor.currentToken() == JsonToken.VALUE_NULL) {
+                throw ProtocolException.invalidRequest("anthropic error requires field 'error'");
+            }
+            cursor.requireObject("anthropic error body");
+            String errorType = null;
+            String message = null;
+            while (cursor.nextToken() != JsonToken.END_OBJECT) {
+                String ef = cursor.currentName();
+                cursor.nextToken();
+                switch (ef) {
+                    case "type" -> errorType = cursor.readRequiredString(
+                            "anthropic error body", "type");
+                    case "message" -> message = cursor.readRequiredString(
+                            "anthropic error body", "message");
+                    default -> throw ProtocolException.invalidRequest(
+                            "anthropic error body contains unknown field '" + ef + "'");
+                }
+            }
+            if (errorType == null) {
+                throw ProtocolException.invalidRequest(
+                        "anthropic error body requires field 'type'");
+            }
+            if (message == null) {
+                throw ProtocolException.invalidRequest(
+                        "anthropic error body requires field 'message'");
+            }
+            IrErrorType mapped = switch (errorType) {
+                case "invalid_request_error", "request_too_large" -> IrErrorType.INVALID_REQUEST;
+                case "authentication_error" -> IrErrorType.AUTHENTICATION;
+                case "permission_error" -> IrErrorType.PERMISSION;
+                case "not_found_error" -> IrErrorType.NOT_FOUND;
+                case "rate_limit_error" -> IrErrorType.RATE_LIMIT;
+                case "timeout_error" -> IrErrorType.TIMEOUT;
+                case "overloaded_error" -> IrErrorType.OVERLOADED;
+                case "api_error" -> IrErrorType.UPSTREAM_ERROR;
+                default -> IrErrorType.UPSTREAM_ERROR;
             };
+            boolean retryable = mapped == IrErrorType.RATE_LIMIT
+                    || mapped == IrErrorType.TIMEOUT
+                    || mapped == IrErrorType.OVERLOADED;
+            return new IrError(mapped, errorType, message, retryable, null);
         }
 
-        private List<IrStreamEvent> readMessageStart(JsonNode node) {
-            JsonFields.requireOnly(node, "anthropic message_start", MESSAGE_START_FIELDS);
-            JsonNode message = JsonFields.requireField(
-                    node, "message", "anthropic message_start");
-            JsonFields.requireOnly(message, "anthropic message_start message", RESPONSE_FIELDS);
-            messageId = JsonFields.requireString(
-                    message, "id", "anthropic message_start message");
-            model = JsonFields.requireString(
-                    message, "model", "anthropic message_start message");
-            JsonFields.requireArray(message, "content", "anthropic message_start message");
-            if (message.has("usage")) {
-                IrUsage usage = readUsage(message.get("usage"));
-                inputTokens = usage.inputTokens();
-                cacheReadTokens = usage.cacheReadTokens();
-                cacheWriteTokens = usage.cacheWriteTokens();
+        private static void requireMask(int seen, int allowed, String context) {
+            if ((seen & ~allowed) != 0) {
+                throw ProtocolException.invalidRequest(context + " contains unknown field");
             }
-            return List.of(
-                    new IrStreamEvent.ResponseStart(messageId, model, 0),
-                    new IrStreamEvent.MessageStart(messageId, IrRole.ASSISTANT));
-        }
-
-        private List<IrStreamEvent> readContentBlockStart(JsonNode node) {
-            JsonFields.requireOnly(node, "anthropic content_block_start",
-                    CONTENT_BLOCK_START_FIELDS);
-            int index = JsonFields.requireInt(
-                    node, "index", "anthropic content_block_start");
-            JsonNode block = JsonFields.requireField(
-                    node, "content_block", "anthropic content_block_start");
-            JsonFields.requireObject(block, "anthropic content_block_start block");
-            String blockType = JsonFields.requireString(
-                    block, "type", "anthropic content_block_start block");
-            IrStreamEvent event = switch (blockType) {
-                case "text" -> {
-                    JsonFields.requireOnly(block, "anthropic text block", TEXT_BLOCK_FIELDS);
-                    yield new IrStreamEvent.ContentBlockStart(index, TEXT);
-                }
-                case "tool_use" -> {
-                    JsonFields.requireOnly(block, "anthropic tool_use block", TOOL_USE_FIELDS);
-                    yield new IrStreamEvent.ContentBlockStart(
-                            index,
-                            TOOL_CALL,
-                            JsonFields.requireString(
-                                    block, "id", "anthropic tool_use block"),
-                            JsonFields.requireString(
-                                    block, "name", "anthropic tool_use block"));
-                }
-                case "thinking" -> {
-                    JsonFields.requireOnly(block, "anthropic thinking block",
-                            THINKING_BLOCK_FIELDS);
-                    yield new IrStreamEvent.ContentBlockStart(index, THINKING, null, null,
-                            new IrThinkingReplay.Anthropic(null));
-                }
-                case "image" -> {
-                    JsonFields.requireOnly(block, "anthropic image block",
-                            IMAGE_BLOCK_FIELDS);
-                    yield new IrStreamEvent.ContentBlockStart(index, IMAGE);
-                }
-                default -> throw ProtocolException.invalidRequest(
-                        "anthropic content_block_start has unsupported type '"
-                                + blockType + "'");
-            };
-            return List.of(event);
-        }
-
-        private List<IrStreamEvent> readContentBlockDelta(JsonNode node) {
-            JsonFields.requireOnly(node, "anthropic content_block_delta",
-                    CONTENT_BLOCK_DELTA_FIELDS);
-            int index = JsonFields.requireInt(
-                    node, "index", "anthropic content_block_delta");
-            JsonNode delta = JsonFields.requireField(
-                    node, "delta", "anthropic content_block_delta");
-            JsonFields.requireObject(delta, "anthropic content_block_delta delta");
-            String deltaType = JsonFields.requireString(
-                    delta, "type", "anthropic content_block_delta delta");
-            IrStreamEvent event = switch (deltaType) {
-                case "text_delta" -> {
-                    JsonFields.requireOnly(delta, "anthropic text_delta",
-                            Set.of("type", "text"));
-                    yield new IrStreamEvent.ContentBlockDelta(
-                            index, TEXT,
-                            JsonFields.requireString(
-                                    delta, "text", "anthropic text_delta"));
-                }
-                case "thinking_delta" -> {
-                    JsonFields.requireOnly(delta, "anthropic thinking_delta",
-                            Set.of("type", "thinking"));
-                    yield new IrStreamEvent.ContentBlockDelta(
-                            index, THINKING,
-                            JsonFields.requireString(
-                                    delta, "thinking", "anthropic thinking_delta"));
-                }
-                case "signature_delta" -> {
-                    JsonFields.requireOnly(delta, "anthropic signature_delta",
-                            Set.of("type", "signature"));
-                    yield new IrStreamEvent.ThinkingSignatureDelta(
-                            index,
-                            JsonFields.requireString(
-                                    delta, "signature", "anthropic signature_delta"));
-                }
-                case "input_json_delta" -> {
-                    JsonFields.requireOnly(delta, "anthropic input_json_delta",
-                            Set.of("type", "partial_json"));
-                    yield new IrStreamEvent.ToolInputDelta(
-                            index,
-                            JsonFields.requireString(
-                                    delta, "partial_json", "anthropic input_json_delta"));
-                }
-                default -> throw ProtocolException.invalidRequest(
-                        "anthropic content_block_delta has unsupported delta type '"
-                                + deltaType + "'");
-            };
-            return List.of(event);
-        }
-
-        private List<IrStreamEvent> readContentBlockStop(JsonNode node) {
-            JsonFields.requireOnly(node, "anthropic content_block_stop",
-                    CONTENT_BLOCK_STOP_FIELDS);
-            int index = JsonFields.requireInt(
-                    node, "index", "anthropic content_block_stop");
-            return List.of(new IrStreamEvent.ContentBlockStop(index));
-        }
-
-        private List<IrStreamEvent> readMessageDelta(JsonNode node) {
-            JsonFields.requireOnly(node, "anthropic message_delta", MESSAGE_DELTA_FIELDS);
-            JsonNode delta = JsonFields.requireField(
-                    node, "delta", "anthropic message_delta");
-            JsonFields.requireOnly(delta, "anthropic message_delta delta",
-                    Set.of("stop_reason", "stop_sequence"));
-            String stopReason = JsonFields.optionalString(
-                    delta, "stop_reason", "anthropic message_delta delta");
-            int outputTokens = 0;
-            if (node.has("usage")) {
-                JsonNode usage = node.get("usage");
-                JsonFields.requireOnly(usage, "anthropic message_delta usage",
-                        Set.of("output_tokens"));
-                outputTokens = JsonFields.optionalInt(
-                        usage, "output_tokens", "anthropic message_delta usage") == null
-                        ? 0
-                        : JsonFields.optionalInt(
-                        usage, "output_tokens", "anthropic message_delta usage");
-            }
-            pendingFinishReason = mapStopReason(stopReason);
-            IrUsage usage = new IrUsage(
-                    inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, 0,
-                    UsageSource.UPSTREAM);
-            return List.of(new IrStreamEvent.UsageEvent(usage));
-        }
-
-        private List<IrStreamEvent> readMessageStop(JsonNode node) {
-            JsonFields.requireOnly(node, "anthropic message_stop", PING_FIELDS);
-            if (terminal) {
-                return List.of();
-            }
-            terminal = true;
-            return List.of(new IrStreamEvent.ResponseCompleted(
-                    pendingFinishReason == null ? IrFinishReason.STOP : pendingFinishReason));
-        }
-
-        private List<IrStreamEvent> readErrorEvent(JsonNode node) {
-            terminal = true;
-            return List.of(new IrStreamEvent.ErrorEvent(readError(node)));
         }
     }
 
