@@ -3,6 +3,7 @@ package app.maltese.hyperllm.protocol.adapter.openai;
 import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamReader;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamWriter;
+import app.maltese.hyperllm.protocol.adapter.StreamWriteContext;
 import app.maltese.hyperllm.protocol.capability.CapabilityRegistry;
 import app.maltese.hyperllm.protocol.capability.Protocol;
 import app.maltese.hyperllm.protocol.error.ProtocolException;
@@ -348,8 +349,11 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
     }
 
     @Override
-    public ProtocolStreamWriter streamWriter(IrRequest request) {
-        return new OpenAiChatStreamWriter(request);
+    public ProtocolStreamWriter streamWriter(StreamWriteContext context) {
+        if (context == null) {
+            throw new IllegalArgumentException("context must not be null");
+        }
+        return new OpenAiChatStreamWriter(context);
     }
 
     private static Integer readMaxTokens(JsonNode wire) {
@@ -718,11 +722,19 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         if (sawNonText) {
             out.set("content", writeContent(contentBlocks));
         } else if (sawText) {
-            StringBuilder text = new StringBuilder();
-            for (IrContentBlock block : contentBlocks) {
-                text.append(((IrContentBlock.TextBlock) block).text());
+            if (contentBlocks.size() == 1) {
+                out.put("content", ((IrContentBlock.TextBlock) contentBlocks.get(0)).text());
+            } else {
+                int totalLength = 0;
+                for (IrContentBlock block : contentBlocks) {
+                    totalLength += ((IrContentBlock.TextBlock) block).text().length();
+                }
+                StringBuilder text = new StringBuilder(totalLength);
+                for (IrContentBlock block : contentBlocks) {
+                    text.append(((IrContentBlock.TextBlock) block).text());
+                }
+                out.put("content", text.toString());
             }
-            out.put("content", text.toString());
         } else if (message.role() == IrRole.ASSISTANT) {
             out.putNull("content");
         } else {
@@ -1156,7 +1168,7 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
 
     private final class OpenAiChatStreamWriter implements ProtocolStreamWriter {
 
-        private final IrRequest request;
+        private final StreamWriteContext context;
         private String id;
         private String model;
         private long created;
@@ -1166,8 +1178,8 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
         private int nextToolIndex;
         private final Map<Integer, Integer> toolIndexByBlock = new LinkedHashMap<>();
 
-        private OpenAiChatStreamWriter(IrRequest request) {
-            this.request = request;
+        private OpenAiChatStreamWriter(StreamWriteContext context) {
+            this.context = context;
         }
 
         @Override
@@ -1269,7 +1281,7 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             terminal = true;
             List<SseEvent> events = new ArrayList<>();
             events.add(chunk(JsonSupport.objectNode(), mapFinishReason(completed.finishReason())));
-            if (request.includeUsage() && usage != null) {
+            if (context.includeUsage() && usage != null) {
                 events.add(usageChunk(usage));
             }
             events.add(SseEvent.message("[DONE]"));
@@ -1297,7 +1309,7 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             out.put("id", id == null ? "chatcmpl-unknown" : id);
             out.put("object", "chat.completion.chunk");
             out.put("created", created);
-            out.put("model", model == null ? request.model() : model);
+            out.put("model", model == null ? context.model() : model);
             ArrayNode choices = out.putArray("choices");
             ObjectNode choice = choices.addObject();
             choice.put("index", 0);
@@ -1315,7 +1327,7 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             out.put("id", id == null ? "chatcmpl-unknown" : id);
             out.put("object", "chat.completion.chunk");
             out.put("created", created);
-            out.put("model", model == null ? request.model() : model);
+            out.put("model", model == null ? context.model() : model);
             out.putArray("choices");
             out.set("usage", writeUsage(usage));
             return SseEvent.message(JsonSupport.write(out));

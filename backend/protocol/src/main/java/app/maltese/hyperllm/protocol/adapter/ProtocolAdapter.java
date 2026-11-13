@@ -27,5 +27,9 @@ public interface ProtocolAdapter {
 
     ProtocolStreamReader streamReader();
 
-    ProtocolStreamWriter streamWriter(IrRequest request);
+    ProtocolStreamWriter streamWriter(StreamWriteContext context);
+
+    default ProtocolStreamWriter streamWriter(IrRequest request) {
+        return streamWriter(StreamWriteContext.from(request));
+    }
 }

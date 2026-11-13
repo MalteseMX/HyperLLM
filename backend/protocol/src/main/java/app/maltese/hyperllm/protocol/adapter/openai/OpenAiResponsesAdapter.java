@@ -3,6 +3,7 @@ package app.maltese.hyperllm.protocol.adapter.openai;
 import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamReader;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamWriter;
+import app.maltese.hyperllm.protocol.adapter.StreamWriteContext;
 import app.maltese.hyperllm.protocol.capability.Capability;
 import app.maltese.hyperllm.protocol.capability.CapabilityRegistry;
 import app.maltese.hyperllm.protocol.capability.Protocol;
@@ -315,8 +316,11 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
     }
 
     @Override
-    public ProtocolStreamWriter streamWriter(IrRequest request) {
-        return new ResponsesStreamWriter(request);
+    public ProtocolStreamWriter streamWriter(StreamWriteContext context) {
+        if (context == null) {
+            throw new IllegalArgumentException("context must not be null");
+        }
+        return new ResponsesStreamWriter(context);
     }
 
     private static List<IrMessage> readInput(JsonNode input) {
@@ -1303,7 +1307,7 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
 
     private final class ResponsesStreamWriter implements ProtocolStreamWriter {
 
-        private final IrRequest request;
+        private final StreamWriteContext context;
         private String id;
         private String model;
         private long createdAt;
@@ -1317,8 +1321,8 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         private IrUsage usage;
         private final Map<Integer, OutputBlock> outputBlocks = new LinkedHashMap<>();
 
-        private ResponsesStreamWriter(IrRequest request) {
-            this.request = request;
+        private ResponsesStreamWriter(StreamWriteContext context) {
+            this.context = context;
         }
 
         @Override
@@ -1619,7 +1623,7 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
             response.put("id", id);
             response.put("object", "response");
             response.put("created_at", createdAt);
-            response.put("model", model == null ? request.model() : model);
+            response.put("model", model == null ? context.model() : model);
             response.put("status", status);
             return response;
         }

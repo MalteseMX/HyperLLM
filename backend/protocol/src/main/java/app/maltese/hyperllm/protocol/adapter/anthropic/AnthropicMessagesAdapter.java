@@ -3,6 +3,7 @@ package app.maltese.hyperllm.protocol.adapter.anthropic;
 import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamReader;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamWriter;
+import app.maltese.hyperllm.protocol.adapter.StreamWriteContext;
 import app.maltese.hyperllm.protocol.capability.CapabilityRegistry;
 import app.maltese.hyperllm.protocol.capability.Protocol;
 import app.maltese.hyperllm.protocol.error.ProtocolException;
@@ -320,8 +321,11 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
     }
 
     @Override
-    public ProtocolStreamWriter streamWriter(IrRequest request) {
-        return new AnthropicStreamWriter(request);
+    public ProtocolStreamWriter streamWriter(StreamWriteContext context) {
+        if (context == null) {
+            throw new IllegalArgumentException("context must not be null");
+        }
+        return new AnthropicStreamWriter();
     }
 
     private static List<IrContentBlock> readSystem(JsonNode system) {
@@ -974,12 +978,10 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
 
     private final class AnthropicStreamWriter implements ProtocolStreamWriter {
 
-        private final IrRequest request;
         private boolean terminal;
         private IrUsage usage;
 
-        private AnthropicStreamWriter(IrRequest request) {
-            this.request = request;
+        private AnthropicStreamWriter() {
         }
 
         @Override

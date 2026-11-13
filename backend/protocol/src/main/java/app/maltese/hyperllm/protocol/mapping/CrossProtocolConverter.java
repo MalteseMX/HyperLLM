@@ -4,6 +4,7 @@ import app.maltese.hyperllm.protocol.adapter.ProtocolAdapter;
 import app.maltese.hyperllm.protocol.adapter.ProtocolAdapterRegistry;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamReader;
 import app.maltese.hyperllm.protocol.adapter.ProtocolStreamWriter;
+import app.maltese.hyperllm.protocol.adapter.StreamWriteContext;
 import app.maltese.hyperllm.protocol.capability.Protocol;
 import app.maltese.hyperllm.protocol.ir.IrRequest;
 import app.maltese.hyperllm.protocol.ir.IrResponse;
@@ -65,6 +66,10 @@ public final class CrossProtocolConverter {
 
     public ProtocolStreamReader streamReader(Protocol source) {
         return registry.get(source).streamReader();
+    }
+
+    public ProtocolStreamWriter streamWriter(Protocol target, StreamWriteContext context) {
+        return registry.get(target).streamWriter(context);
     }
 
     public ProtocolStreamWriter streamWriter(Protocol target, IrRequest request) {
