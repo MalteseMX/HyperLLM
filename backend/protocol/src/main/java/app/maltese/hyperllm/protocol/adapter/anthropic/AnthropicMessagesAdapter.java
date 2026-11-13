@@ -615,7 +615,7 @@ public final class AnthropicMessagesAdapter implements ProtocolAdapter {
         switch (block) {
             case IrContentBlock.TextBlock text -> {
                 out.writeStringProperty("type", "text");
-                out.writeStringProperty("text", text.text());
+                text.jsonText().writePropertyTo("text", out);
             }
             case IrContentBlock.ImageBlock image -> {
                 if (image.detail() != null && !"auto".equals(image.detail())) {

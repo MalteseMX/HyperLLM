@@ -1,5 +1,6 @@
 package app.maltese.hyperllm.protocol.ir;
 
+import app.maltese.hyperllm.protocol.json.JsonText;
 import tools.jackson.databind.JsonNode;
 
 import java.util.List;
@@ -19,17 +20,53 @@ public sealed interface IrContentBlock permits
 
     IrContentType type();
 
-    record TextBlock(String text) implements IrContentBlock {
+    final class TextBlock implements IrContentBlock {
 
-        public TextBlock {
+        private final JsonText value;
+
+        public TextBlock(String text) {
             if (text == null) {
                 throw new IllegalArgumentException("text must not be null");
             }
+            this.value = JsonText.of(text);
+        }
+
+        public TextBlock(JsonText value) {
+            if (value == null) {
+                throw new IllegalArgumentException("text must not be null");
+            }
+            this.value = value;
+        }
+
+        public String text() {
+            return value.asString();
+        }
+
+        public JsonText jsonText() {
+            return value;
         }
 
         @Override
         public IrContentType type() {
             return IrContentType.TEXT;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            return other instanceof TextBlock that && text().equals(that.text());
+        }
+
+        @Override
+        public int hashCode() {
+            return text().hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "TextBlock[text=" + text() + "]";
         }
     }
 

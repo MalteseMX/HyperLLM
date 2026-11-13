@@ -27,6 +27,7 @@ import app.maltese.hyperllm.protocol.ir.IrUsage;
 import app.maltese.hyperllm.protocol.ir.UsageSource;
 import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
+import app.maltese.hyperllm.protocol.json.JsonText;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.JsonNode;
@@ -740,26 +741,20 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
                         throw ProtocolException.invalidRequest(
                                 "responses tool messages require tool_result blocks");
                     }
-                    String outputText;
-                    if (result.content().size() == 1
-                            && result.content().get(0) instanceof IrContentBlock.TextBlock single) {
-                        outputText = single.text();
-                    } else {
-                        StringBuilder output = new StringBuilder();
-                        for (IrContentBlock nested : result.content()) {
-                            if (nested instanceof IrContentBlock.TextBlock text) {
-                                output.append(text.text());
-                            } else {
-                                throw ProtocolException.invalidRequest(
-                                        "responses function_call_output only supports text");
-                            }
+                    List<JsonText> segments = new ArrayList<>(result.content().size());
+                    for (IrContentBlock nested : result.content()) {
+                        if (nested instanceof IrContentBlock.TextBlock text) {
+                            segments.add(text.jsonText());
+                        } else {
+                            throw ProtocolException.invalidRequest(
+                                    "responses function_call_output only supports text");
                         }
-                        outputText = output.toString();
                     }
                     out.writeStartObject();
                     out.writeStringProperty("type", "function_call_output");
                     out.writeStringProperty("call_id", result.toolCallId());
-                    out.writeStringProperty("output", outputText);
+                    out.writeName("output");
+                    JsonText.writeConcatenated(segments, out);
                     out.writeEndObject();
                 }
             }
@@ -792,7 +787,7 @@ public final class OpenAiResponsesAdapter implements ProtocolAdapter {
         switch (block) {
             case IrContentBlock.TextBlock text -> {
                 out.writeStringProperty("type", assistant ? "output_text" : "input_text");
-                out.writeStringProperty("text", text.text());
+                text.jsonText().writePropertyTo("text", out);
                 if (assistant) {
                     out.writeArrayPropertyStart("annotations");
                     out.writeEndArray();

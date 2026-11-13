@@ -77,6 +77,17 @@ public final class JsonSupport {
         }
     }
 
+    public static JsonParser createParser(byte[] json, int offset, int length) {
+        if (json == null || length <= 0) {
+            throw ProtocolException.invalidRequest("JSON body must not be empty");
+        }
+        try {
+            return MAPPER.createParser(json, offset, length);
+        } catch (JacksonException e) {
+            throw ProtocolException.invalidRequest("invalid JSON: " + e.getMessage(), e);
+        }
+    }
+
     public static JsonGenerator createGenerator(OutputStream out) {
         try {
             return MAPPER.createGenerator(out);

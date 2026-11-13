@@ -24,6 +24,7 @@ import app.maltese.hyperllm.protocol.ir.IrUsage;
 import app.maltese.hyperllm.protocol.ir.UsageSource;
 import app.maltese.hyperllm.protocol.json.JsonFields;
 import app.maltese.hyperllm.protocol.json.JsonSupport;
+import app.maltese.hyperllm.protocol.json.JsonText;
 import app.maltese.hyperllm.protocol.sse.SseEvent;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.JsonNode;
@@ -747,19 +748,15 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
             out.writeName("content");
             writeContent(contentBlocks, out);
         } else if (sawText) {
+            out.writeName("content");
             if (contentBlocks.size() == 1) {
-                out.writeStringProperty("content",
-                        ((IrContentBlock.TextBlock) contentBlocks.get(0)).text());
+                ((IrContentBlock.TextBlock) contentBlocks.get(0)).jsonText().writeTo(out);
             } else {
-                int totalLength = 0;
+                List<JsonText> segments = new ArrayList<>(contentBlocks.size());
                 for (IrContentBlock block : contentBlocks) {
-                    totalLength += ((IrContentBlock.TextBlock) block).text().length();
+                    segments.add(((IrContentBlock.TextBlock) block).jsonText());
                 }
-                StringBuilder text = new StringBuilder(totalLength);
-                for (IrContentBlock block : contentBlocks) {
-                    text.append(((IrContentBlock.TextBlock) block).text());
-                }
-                out.writeStringProperty("content", text.toString());
+                JsonText.writeConcatenated(segments, out);
             }
         } else {
             out.writeNullProperty("content");
@@ -785,7 +782,7 @@ public final class OpenAiChatAdapter implements ProtocolAdapter {
                 case IrContentBlock.TextBlock text -> {
                     out.writeStartObject();
                     out.writeStringProperty("type", "text");
-                    out.writeStringProperty("text", text.text());
+                    text.jsonText().writePropertyTo("text", out);
                     out.writeEndObject();
                 }
                 case IrContentBlock.ImageBlock image -> {
