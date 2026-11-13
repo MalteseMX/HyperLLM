@@ -4,6 +4,8 @@ import app.maltese.hyperllm.protocol.error.ProtocolException;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonParser;
+import tools.jackson.core.StreamWriteFeature;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -22,6 +24,11 @@ import java.util.function.Consumer;
 public final class JsonSupport {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final JsonMapper UNCLOSED_STREAM_MAPPER = JsonMapper.builder(
+            JsonFactory.builder()
+                    .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
+                    .build())
+            .build();
 
     private JsonSupport() {
     }
@@ -91,6 +98,17 @@ public final class JsonSupport {
     public static JsonGenerator createGenerator(OutputStream out) {
         try {
             return MAPPER.createGenerator(out);
+        } catch (JacksonException e) {
+            throw ProtocolException.internal("failed to create JSON generator", e);
+        }
+    }
+
+    /**
+     * Creates a UTF-8 {@link JsonGenerator} that flushes on close without closing {@code out}.
+     */
+    public static JsonGenerator createUnclosedGenerator(OutputStream out) {
+        try {
+            return UNCLOSED_STREAM_MAPPER.createGenerator(out);
         } catch (JacksonException e) {
             throw ProtocolException.internal("failed to create JSON generator", e);
         }

@@ -89,6 +89,60 @@ class SseDecoderTest {
                 .hasMessageContaining("UTF-8");
     }
 
+    @Test
+    void rejectsRfc3629InvalidUtf8EdgeCases() {
+        byte[][] invalidInputs = {
+                {(byte) 0xC0, (byte) 0xAF},                         // overlong 2-byte
+                {(byte) 0xE0, (byte) 0x80, (byte) 0xAF},            // overlong 3-byte
+                {(byte) 0xED, (byte) 0xA0, (byte) 0x80},            // UTF-16 surrogate
+                {(byte) 0xF4, (byte) 0x90, (byte) 0x80, (byte) 0x80}, // > U+10FFFF
+                {(byte) 0x80}                                       // stray continuation
+        };
+        for (byte[] bad : invalidInputs) {
+            SseDecoder decoder = new SseDecoder();
+            assertThatThrownBy(() -> decoder.feed(bad))
+                    .isInstanceOf(ProtocolException.class)
+                    .hasMessageContaining("UTF-8");
+        }
+
+        SseDecoder truncated = new SseDecoder();
+        truncated.feed(new byte[]{'d', 'a', 't', 'a', ':', ' ', (byte) 0xE4, (byte) 0xBD});
+        assertThatThrownBy(truncated::finish)
+                .isInstanceOf(ProtocolException.class)
+                .hasMessageContaining("UTF-8");
+    }
+
+    @Test
+    void decodesFourByteEmojiAndSplitCrLfViaByteSliceConsumer() {
+        SseDecoder decoder = new SseDecoder();
+        byte[] payload = bytes("event: content_block_delta\r\ndata: hi🚀\r\n\r\n");
+        List<String> events = new ArrayList<>();
+        List<String> payloads = new ArrayList<>();
+
+        for (int i = 0; i < payload.length; i++) {
+            byte[] padded = new byte[]{0x7F, payload[i], 0x7F};
+            decoder.feed(padded, 1, 1, (ev, data, off, len, id, retry) -> {
+                events.add(ev);
+                payloads.add(new String(data, off, len, StandardCharsets.UTF_8));
+            });
+        }
+        decoder.finish((ev, data, off, len, id, retry) -> {
+            events.add(ev);
+            payloads.add(new String(data, off, len, StandardCharsets.UTF_8));
+        });
+
+        assertThat(events).containsExactly("content_block_delta");
+        assertThat(payloads).containsExactly("hi🚀");
+    }
+
+    @Test
+    void dispatchesEmptyDataLine() {
+        SseDecoder decoder = new SseDecoder();
+
+        assertThat(decoder.feed(bytes("data:\n\n")))
+                .containsExactly(new SseEvent("message", "", null, null));
+    }
+
     private static byte[] bytes(String value) {
         return value.getBytes(StandardCharsets.UTF_8);
     }
