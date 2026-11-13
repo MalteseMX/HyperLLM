@@ -31,6 +31,7 @@ import reactor.netty.resources.ConnectionProvider;
 import tools.jackson.databind.JsonNode;
 
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class UpstreamClient {
 
     private static final String READ_TIMEOUT_HANDLER = "hyperllm.upstream.readTimeout";
+    private static final int DEFAULT_ESTIMATED_BODY_BYTES = 4096;
 
     private final WebClient webClient;
     private final String credentialKey;
@@ -85,16 +87,26 @@ public class UpstreamClient {
             IrRequest request,
             ProtocolAdapter upstreamAdapter
     ) {
-        byte[] body = JsonSupport.writeBytes(upstreamAdapter.writeRequest(request));
+        return request(selected, request, upstreamAdapter, DEFAULT_ESTIMATED_BODY_BYTES);
+    }
+
+    public Mono<JsonNode> request(
+            SelectedRoute selected,
+            IrRequest request,
+            ProtocolAdapter upstreamAdapter,
+            int estimatedBodyBytes
+    ) {
+        JsonSupport.ByteSlice body = JsonSupport.writeToSlice(
+                estimatedBodyBytes, gen -> upstreamAdapter.writeRequest(request, gen));
         URI uri = URI.create(trimTrailingSlash(selected.provider().baseUrl().toString())
                 + Protocols.path(Protocols.fromUpstream(selected.providerModel().protocol())));
         WebClient.RequestHeadersSpec<?> spec = webClient.post()
                 .uri(uri)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON)
-                .contentLength(body.length)
+                .contentLength(body.length())
                 .headers(headers -> applyHeaders(headers, selected))
-                .body(BodyInserters.fromDataBuffers(oneShotBuffer(body)));
+                .body(BodyInserters.fromDataBuffers(oneShotBuffer(body.asByteBuffer())));
 
         return spec.exchangeToMono(response -> {
             if (response.statusCode().is2xxSuccessful()) {
@@ -117,16 +129,26 @@ public class UpstreamClient {
             IrRequest request,
             ProtocolAdapter upstreamAdapter
     ) {
-        byte[] body = JsonSupport.writeBytes(upstreamAdapter.writeRequest(request));
+        return stream(selected, request, upstreamAdapter, DEFAULT_ESTIMATED_BODY_BYTES);
+    }
+
+    public Flux<DataBuffer> stream(
+            SelectedRoute selected,
+            IrRequest request,
+            ProtocolAdapter upstreamAdapter,
+            int estimatedBodyBytes
+    ) {
+        JsonSupport.ByteSlice body = JsonSupport.writeToSlice(
+                estimatedBodyBytes, gen -> upstreamAdapter.writeRequest(request, gen));
         URI uri = URI.create(trimTrailingSlash(selected.provider().baseUrl().toString())
                 + Protocols.path(Protocols.fromUpstream(selected.providerModel().protocol())));
         WebClient.RequestHeadersSpec<?> spec = webClient.post()
                 .uri(uri)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .contentLength(body.length)
+                .contentLength(body.length())
                 .headers(headers -> applyHeaders(headers, selected))
-                .body(BodyInserters.fromDataBuffers(oneShotBuffer(body)));
+                .body(BodyInserters.fromDataBuffers(oneShotBuffer(body.asByteBuffer())));
 
         return spec.exchangeToFlux(response -> {
             if (response.statusCode().is2xxSuccessful()) {
@@ -176,10 +198,10 @@ public class UpstreamClient {
         }
     }
 
-    private static Mono<DataBuffer> oneShotBuffer(byte[] body) {
-        AtomicReference<byte[]> ref = new AtomicReference<>(body);
+    private static Mono<DataBuffer> oneShotBuffer(ByteBuffer body) {
+        AtomicReference<ByteBuffer> ref = new AtomicReference<>(body);
         return Mono.fromSupplier(() -> {
-            byte[] payload = ref.getAndSet(null);
+            ByteBuffer payload = ref.getAndSet(null);
             if (payload == null) {
                 throw new IllegalStateException("outbound request body already consumed");
             }

@@ -210,7 +210,7 @@ public class GatewayPipeline implements DisposableBean {
         ProtocolAdapter upstreamAdapter = adapters.get(
                 app.maltese.hyperllm.gateway.error.Protocols.fromUpstream(
                         selected.providerModel().protocol()));
-        return upstream.request(selected, request, upstreamAdapter)
+        return upstream.request(selected, request, upstreamAdapter, requestBody.length + 1024)
                 .flatMap(wire -> {
                     IrResponse response = upstreamAdapter.readResponse(wire);
                     IrResponse normalized = ResponseNormalizer.normalize(
@@ -317,7 +317,8 @@ public class GatewayPipeline implements DisposableBean {
         AtomicReference<Throwable> streamError = new AtomicReference<>();
         StreamResponseAssembler assembler = new StreamResponseAssembler();
 
-        Flux<DataBuffer> bodyStream = upstream.stream(selected, request, upstreamAdapter);
+        Flux<DataBuffer> bodyStream = upstream.stream(
+                selected, request, upstreamAdapter, requestBody.length + 1024);
 
         Flux<DataBuffer> encoded = encodeStream(
                 bodyStream, upstreamAdapter, inbound, streamContext, usage, streamError, assembler)
