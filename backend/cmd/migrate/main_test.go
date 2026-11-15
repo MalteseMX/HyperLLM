@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
-
-	"github.com/MalteseMX/HyperLLM/backend/internal/infra/postgres"
 )
 
 func TestRunValidatesArgumentsAndDSN(t *testing.T) {
@@ -22,13 +20,14 @@ func TestRunValidatesArgumentsAndDSN(t *testing.T) {
 
 	t.Chdir(t.TempDir())
 	t.Setenv("HYPERLLM_POSTGRES_DSN", "")
-	if err := run(context.Background(), []string{"up"}, logger); err == nil {
-		t.Fatal("expected error when HYPERLLM_POSTGRES_DSN is empty")
+	err := run(context.Background(), []string{"up"}, logger)
+	if err == nil || !strings.Contains(err.Error(), "HYPERLLM_POSTGRES_DSN") {
+		t.Fatalf("err = %v, want missing HYPERLLM_POSTGRES_DSN error", err)
 	}
 
-	t.Setenv("HYPERLLM_POSTGRES_DSN", "postgres://user:pass@localhost:5432/hyperllm?sslmode=disable")
-	err := run(context.Background(), []string{"status"}, logger)
-	if !errors.Is(err, postgres.ErrMigratorNotConfigured) {
-		t.Fatalf("err = %v, want %v", err, postgres.ErrMigratorNotConfigured)
+	t.Setenv("HYPERLLM_POSTGRES_DSN", "://invalid-dsn")
+	err = run(context.Background(), []string{"status"}, logger)
+	if err == nil || !strings.Contains(err.Error(), "parse postgres dsn") {
+		t.Fatalf("err = %v, want parse postgres dsn error", err)
 	}
 }

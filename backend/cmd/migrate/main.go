@@ -43,5 +43,5 @@ func run(parent context.Context, args []string, logger *slog.Logger) error {
 	defer stop()
 
 	logger.Info("running postgres goose migration", "command", string(command))
-	return postgres.RunMigrations(ctx, cfg.PostgresDSN, command)
+	return postgres.RunMigrations(ctx, cfg.PostgresDSN, command, logger)
 }

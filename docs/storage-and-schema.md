@@ -388,10 +388,14 @@ sql:
               type: "time.Time"
               pointer: true
           - db_type: "pg_catalog.jsonb"
-            go_type: "[]byte"
+            go_type:
+              type: "byte"
+              slice: true
           - db_type: "pg_catalog.jsonb"
             nullable: true
-            go_type: "[]byte"
+            go_type:
+              type: "byte"
+              slice: true
           - db_type: "inet"
             nullable: true
             go_type:

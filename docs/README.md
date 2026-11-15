@@ -98,7 +98,7 @@ flowchart TB
 
 | 领域 | 选型 | 选型约束与理由 |
 |---|---|---|
-| 语言版本 | **Go 1.24+** | 利用现代标准库特性、低延迟 GC 表现与原生加密库 |
+| 语言版本 | **Go 1.26+** | 利用现代标准库特性、低延迟 GC 表现与原生加密库 |
 | 控制面 HTTP 框架 | **`github.com/gin-gonic/gin` + `go-playground/validator/v10`** | 仅用于 `transport/ginx`、`transport/adminhttp`、`transport/consolehttp`：路由分组、认证/RBAC 中间件、声明式参数校验（统一映射为 `snake_case` 字段错误） |
 | 数据面 HTTP 服务端 | 标准库 **`net/http` (`http.ServeMux` + `http.ResponseController`)** | 仅用于 `transport/gatewayhttp` 与共享 `transport/httpserver`：**零 Gin 依赖**，`ResponseController` 原生支持按帧 `Flush` 与单次写入超时 `SetWriteDeadline` |
 | HTTP 上游客户端 | 标准库 `net/http` 定制 `http.Transport` | 原生支持按 Host 连接池复用、`context.Context` 断连级联取消、精细化超时控制 |
