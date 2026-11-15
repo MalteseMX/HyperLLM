@@ -34,7 +34,7 @@
 
 **scope**
 
-使用模块或领域名，例如 `gateway`、`protocol`、`domain`、`admin`、`console`、`worker`、`infra`、`docs`、`frontend-admin`、`frontend-console`、`repo`。
+使用模块或领域名，例如 `gateway`、`protocol`、`domain`、`crypto`、`infra`、`service`、`transport`、`migrate`、`worker`、`admin`、`console`、`docs`、`frontend-admin`、`frontend-console`、`repo`。
 
 **subject**
 
@@ -78,7 +78,8 @@ the first byte. Release it before trying the next route.
 - 一个提交只做一件逻辑上的事；功能、重构、格式化不要混在一起。
 - 不要把多个无关模块的改动塞进同一个提交。
 - 不要提交 WIP；PR 前请 squash 或整理历史。
-- 依赖变更才更新 lockfile；lockfile 变更需在 body 中说明原因。
+- 依赖变更才更新 `go.mod` / `go.sum` 或前端 lockfile；变更需在 body 中说明原因。
+- 修改 `backend/migrations/*.sql` 或 `backend/internal/infra/postgres/queries/*.sql` 时，必须同步运行 `sqlc generate` 并提交更新后的 `sqlcdb` 生成文件；**严禁手改 `sqlcdb` 生成代码**。
 - 不提交构建产物、IDE 本地文件、日志、临时文件、密钥或真实凭证。
 - 不为了“让提交通过”而禁用测试、跳过 lint 或删除断言。
 
@@ -97,32 +98,42 @@ the first byte. Release it before trying the next route.
 
 提交前和发起 PR 前必须执行与改动相关的验证。**不要提交未通过验证的代码；失败或未运行要如实说明。**
 
-验证命令以仓库实际配置为准：`pom.xml`、`package.json`、CI 配置或项目脚本。本文只定义默认约定。
+验证命令以仓库实际配置为准：`backend/go.mod`、`backend/sqlc.yaml`、`package.json`、CI 配置或项目脚本。本文只定义默认约定。
 
 ### 2.1 测试
 
-- 后端：
-  - 模块级：`cd backend && ./mvnw -q -pl <module> -am test`；
-  - 多模块或公共代码改动：`cd backend && ./mvnw -q verify`。
+- 后端（Go）：
+  - 包级：`cd backend && go test ./internal/<pkg>/...`；
+  - 全量或跨层公共代码改动：`cd backend && go test -race ./...`（无 CGo 环境使用 `go test ./...` 并说明未开 `-race` 原因）；
+  - 架构依赖边界检查（如确认 `gateway` 不引入 `gin`、`console` 不引入 `infra/archive`）：`cd backend && go list -deps ./cmd/gateway`、`cd backend && go list -deps ./cmd/console`。
 - 前端：运行 `package.json` 中定义的测试脚本；若没有测试脚本，至少完成 lint 与构建。
 - 行为变更必须补测试；缺陷修复必须有回归测试。
-- 不得通过 `@Disabled`、跳过测试、删除断言等方式“通过”验证。
+- 不得通过 `t.Skip(...)` 绕过失败用例或删除断言来“通过”验证。
 
-### 2.2 Format
+### 2.2 Format 与代码生成一致性
 
-- 运行仓库已配置的 formatter；具体命令以构建配置或项目脚本为准。
-- 后端若配置 Spotless，可使用 `./mvnw -q spotless:apply` / `./mvnw -q spotless:check`。
-- 前端若配置 Prettier 或其他 formatter，使用 `package.json` 中对应脚本。
+- 后端：
+  - 执行 `gofmt -w .`（或 `gofmt -l .` 检查无未格式化文件）；
+  - 若改动了 SQL 迁移或查询，执行 `cd backend && sqlc generate && sqlc vet` 并核对生成结果无脏差异。
+- 前端：使用 `package.json` 中配置的 formatter 脚本（如 Prettier）。
 - 不要对无关文件做整文件重排；避免产生纯格式 diff。
 - 任意改动至少运行 `git diff --check`，检查空白错误和冲突标记。
 
-### 2.3 Lint
+### 2.3 Lint 与静态检查
 
-- 前端：运行 `package.json` 中定义的 lint 脚本，例如 `pnpm lint`；构建命令会执行类型检查。
-- 后端：以 Maven 编译、测试以及构建中配置的静态检查为准。
+- 后端：
+  - 必跑：`cd backend && go vet ./...`；
+  - 若环境安装了 `golangci-lint`：`cd backend && golangci-lint run`。
+- 前端：运行 `package.json` 中定义的 lint 脚本，例如 `pnpm lint`；构建命令会执行 TypeScript 类型检查。
 - 不要引入新的编译警告；无法消除时在 PR 中说明。
 
 ### 2.4 首次安装依赖
+
+后端：
+
+```bash
+cd backend && go mod download
+```
 
 前端命令执行前，如依赖未安装：
 
@@ -134,8 +145,9 @@ cd frontend/console && pnpm install --frozen-lockfile
 ## 3. 提交前检查清单
 
 - [ ] 已运行相关测试，结果通过；失败或未运行项已说明
-- [ ] 已执行项目配置的 format；没有无关格式化 diff
-- [ ] 已执行 lint / 类型检查
+- [ ] 已执行 `gofmt` / 前端 format；没有无关格式化 diff
+- [ ] 已执行 `go vet` / `golangci-lint` / 前端 lint 与类型检查
+- [ ] SQL 变更已运行 `sqlc generate` 且迁移包含 `-- +goose Up` / `-- +goose Down`
 - [ ] `git diff --check` 通过
 - [ ] 没有提交密钥、token、真实凭证、构建产物
 - [ ] commit message 符合 Conventional Commits
