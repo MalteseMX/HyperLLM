@@ -1,10 +1,12 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadFindsNearestEnvironmentFile(t *testing.T) {
@@ -44,14 +46,24 @@ func TestLoadFindsNearestEnvironmentFile(t *testing.T) {
 			if actual := os.Getenv(key); actual != test.expected {
 				t.Fatalf("environment value = %q, want %q", actual, test.expected)
 			}
-			if cfg.Env != "local" || cfg.GatewayAddress != ":8080" || cfg.AdminAddress != ":8081" || cfg.ConsoleAddress != ":8082" || cfg.AutoMigrate {
+			if cfg.Env != "local" ||
+				cfg.LogLevel != slog.LevelInfo ||
+				cfg.GatewayAddress != ":8080" ||
+				cfg.AdminAddress != ":8081" ||
+				cfg.ConsoleAddress != ":8082" ||
+				cfg.AutoMigrate ||
+				!cfg.ArchiveEnabled ||
+				cfg.MaxRequestBodyBytes != 2*1024*1024 ||
+				cfg.UpstreamHeaderTimeout != 60*time.Second ||
+				cfg.UpstreamIdleReadTimeout != 120*time.Second ||
+				cfg.BillingWALMaxPending != 10000 {
 				t.Fatalf("unexpected default config: %+v", cfg)
 			}
 		})
 	}
 }
 
-func TestLoadPreservesProcessEnvironment(t *testing.T) {
+func TestLoadPreservesProcessEnvironmentAndParsesOverrides(t *testing.T) {
 	const key = "HYPERLLM_SCAFFOLD_TEST"
 	directory := t.TempDir()
 	if err := os.WriteFile(filepath.Join(directory, ".env"), []byte(key+"=file\n"), 0o600); err != nil {
@@ -59,6 +71,10 @@ func TestLoadPreservesProcessEnvironment(t *testing.T) {
 	}
 	t.Setenv(key, "process")
 	t.Setenv("HYPERLLM_AUTO_MIGRATE", "true")
+	t.Setenv("HYPERLLM_LOG_LEVEL", "debug")
+	t.Setenv("HYPERLLM_KAFKA_BROKERS", " kafka-1:9092 , kafka-2:9092 ")
+	t.Setenv("HYPERLLM_UPSTREAM_HEADER_TIMEOUT", "45s")
+	t.Setenv("HYPERLLM_CLICKHOUSE_URL", "http://127.0.0.1:8123/")
 	t.Chdir(directory)
 
 	cfg, err := Load()
@@ -68,24 +84,42 @@ func TestLoadPreservesProcessEnvironment(t *testing.T) {
 	if actual := os.Getenv(key); actual != "process" {
 		t.Fatalf("environment value = %q, want process", actual)
 	}
-	if !cfg.AutoMigrate {
-		t.Fatal("expected AutoMigrate = true")
+	if !cfg.AutoMigrate || cfg.LogLevel != slog.LevelDebug || cfg.UpstreamHeaderTimeout != 45*time.Second {
+		t.Fatalf("unexpected overrides: %+v", cfg)
+	}
+	if len(cfg.KafkaBrokers) != 2 || cfg.KafkaBrokers[0] != "kafka-1:9092" || cfg.KafkaBrokers[1] != "kafka-2:9092" {
+		t.Fatalf("unexpected kafka brokers: %v", cfg.KafkaBrokers)
+	}
+	if cfg.ClickHouseURL != "http://127.0.0.1:8123" {
+		t.Fatalf("unexpected clickhouse url: %q", cfg.ClickHouseURL)
 	}
 }
 
-func TestLoadValidatesEnvAndAutoMigrate(t *testing.T) {
-	directory := t.TempDir()
-	t.Chdir(directory)
-
-	t.Setenv("HYPERLLM_ENV", "bad:env")
-	if _, err := Load(); err == nil {
-		t.Fatal("expected error for HYPERLLM_ENV with colon")
+func TestLoadValidatesConstraints(t *testing.T) {
+	cases := []struct {
+		name  string
+		env   string
+		value string
+	}{
+		{name: "env colon", env: "HYPERLLM_ENV", value: "bad:env"},
+		{name: "log level", env: "HYPERLLM_LOG_LEVEL", value: "trace"},
+		{name: "auto migrate", env: "HYPERLLM_AUTO_MIGRATE", value: "not-a-bool"},
+		{name: "redis db", env: "HYPERLLM_REDIS_DB", value: "-1"},
+		{name: "max body", env: "HYPERLLM_MAX_REQUEST_BODY_BYTES", value: "0"},
+		{name: "header timeout", env: "HYPERLLM_UPSTREAM_HEADER_TIMEOUT", value: "-5s"},
+		{name: "kafka empty", env: "HYPERLLM_KAFKA_BROKERS", value: " , "},
+		{name: "wal max", env: "HYPERLLM_BILLING_WAL_MAX_PENDING", value: "0"},
 	}
 
-	t.Setenv("HYPERLLM_ENV", "prod")
-	t.Setenv("HYPERLLM_AUTO_MIGRATE", "not-a-bool")
-	if _, err := Load(); err == nil {
-		t.Fatal("expected error for invalid HYPERLLM_AUTO_MIGRATE")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			directory := t.TempDir()
+			t.Chdir(directory)
+			t.Setenv(tc.env, tc.value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("expected error for %s=%q", tc.env, tc.value)
+			}
+		})
 	}
 }
 
