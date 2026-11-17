@@ -62,10 +62,10 @@
 - [x] 本地 ClickHouse 集成测试
 
 ### 2.5 `internal/infra/archive`
-- [ ] `aws-sdk-go-v2/service/s3`（Path-Style）初始化：Bucket 检查/创建与三级 Lifecycle 规则（90d / 7d / 30d）
-- [ ] `SegmentArchiveBundler`（`standard`/`zdr`/`zdr_flagged` 三实例、64MiB 背压、2MiB/50ms Zstd Level 1 微块、100MiB/30s `.part`->`.ready` 轮转、启动恢复与 15s 重试、优雅停机）
-- [ ] `Reader.ReadPayload`（二级 Byte-Range 读取、解压防炸弹校验、同块零额外请求合并、ZDR 7天请求体过期宽容返回）
-- [ ] 单元测试与本地 RustFS 集成测试
+- [x] `aws-sdk-go-v2/service/s3`（Path-Style）初始化：Bucket 检查/创建与三级 Lifecycle 规则（90d / 7d / 30d）
+- [x] `SegmentArchiveBundler`（`standard`/`zdr`/`zdr_flagged` 三实例、64MiB 背压、2MiB/50ms Zstd Level 1 微块、100MiB/30s `.part`->`.ready` 轮转、启动恢复与 15s 重试、优雅停机）
+- [x] `Reader.ReadPayload`（二级 Byte-Range 读取、解压防炸弹校验、同块零额外请求合并、ZDR 7天请求体过期宽容返回）
+- [x] 单元测试与本地 RustFS 集成测试
 
 ---
 
