@@ -43,12 +43,12 @@
 - [x] 集成测试验证查询、唯一冲突映射、`FOR UPDATE` 锁与回滚
 
 ### 2.2 `internal/infra/redis`
-- [ ] `KeyBuilder`（`hyperllm:{env}:...` 与合法性校验）
-- [ ] 4 个内嵌 Lua 脚本（`hold_reserve.lua`、`hold_settle.lua`、`hold_release.lua`、`wallet_adjust.lua`）与自动重加载
-- [ ] `AuthCache`（API Key 鉴权 JSON 缓存读写与单个/批量 `DEL` 失效）
-- [ ] `WalletStore`（`singleflight` 冷加载 `SET NX EX`、预扣/结算/释放/调账封装）
-- [ ] `ConfigPubSub`（发布与订阅 `hyperllm:{env}:config:reload`）
-- [ ] 本地 Redis 集成测试
+- [x] `KeyBuilder`（`hyperllm:{env}:...` 与合法性校验）
+- [x] 4 个内嵌 Lua 脚本（`hold_reserve.lua`、`hold_settle.lua`、`hold_release.lua`、`wallet_adjust.lua`）与自动重加载
+- [x] `AuthCache`（API Key 鉴权 JSON 缓存读写与单个/批量 `DEL` 失效）
+- [x] `WalletStore`（`singleflight` 冷加载 `SET NX EX`、预扣/结算/释放/调账封装）
+- [x] `ConfigPubSub`（发布与订阅 `hyperllm:{env}:config:reload`）
+- [x] 本地 Redis 集成测试
 
 ### 2.3 `internal/infra/kafka`
 - [ ] `BillingSettlementEvent` 与 `RequestLogEvent` 全 `snake_case` 契约结构体
