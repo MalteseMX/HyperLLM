@@ -57,9 +57,9 @@
 - [x] 本地 Kafka 集成测试
 
 ### 2.4 `internal/infra/clickhouse`
-- [ ] HTTP 客户端：Gzip 压缩 `FORMAT JSONEachRow` 批量写入 `hyperllm.request_log`
-- [ ] 参数化查询（`{name:Type}` + `LIMIT limit+1 OFFSET offset` 免 `COUNT(*)` 分页）
-- [ ] 本地 ClickHouse 集成测试
+- [x] HTTP 客户端：Gzip 压缩 `FORMAT JSONEachRow` 批量写入 `hyperllm.request_log`
+- [x] 参数化查询（`{name:Type}` + `LIMIT limit+1 OFFSET offset` 免 `COUNT(*)` 分页）
+- [x] 本地 ClickHouse 集成测试
 
 ### 2.5 `internal/infra/archive`
 - [ ] `aws-sdk-go-v2/service/s3`（Path-Style）初始化：Bucket 检查/创建与三级 Lifecycle 规则（90d / 7d / 30d）
