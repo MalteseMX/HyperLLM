@@ -15,8 +15,172 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/MalteseMX/HyperLLM/backend/internal/domain"
 	"github.com/MalteseMX/HyperLLM/backend/internal/infra/postgres/sqlcdb"
 )
+
+func TestRepositoriesEndToEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pool, err := NewPool(ctx, testPostgresDSN(t))
+	if err != nil {
+		t.Fatalf("NewPool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	txMgr := NewTxManager(pool)
+	accounts := NewAccountRepo(txMgr)
+	tenants := NewTenantRepo(txMgr)
+	catalog := NewCatalogRepo(txMgr)
+	wallets := NewWalletRepo(txMgr)
+	gateway := NewGatewayRepo(txMgr)
+
+	suffix := uuid.NewString()
+	var userID, workspaceID, providerID, groupID, dsModelID, routeID uuid.UUID
+
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		if routeID != uuid.Nil {
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM route WHERE id = $1", routeID)
+		}
+		if dsModelID != uuid.Nil {
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM price_version WHERE downstream_model_id = $1", dsModelID)
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM downstream_model WHERE id = $1", dsModelID)
+		}
+		if groupID != uuid.Nil {
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM model_group WHERE id = $1", groupID)
+		}
+		if providerID != uuid.Nil {
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM provider_model WHERE provider_id = $1", providerID)
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM provider WHERE id = $1", providerID)
+		}
+		if workspaceID != uuid.Nil {
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM api_key WHERE workspace_id = $1", workspaceID)
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM project WHERE workspace_id = $1", workspaceID)
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM wallet WHERE workspace_id = $1", workspaceID)
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM workspace_member WHERE workspace_id = $1", workspaceID)
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM workspace WHERE id = $1", workspaceID)
+		}
+		if userID != uuid.Nil {
+			_, _ = pool.Exec(cleanCtx, "DELETE FROM user_account WHERE id = $1", userID)
+		}
+	})
+
+	err = txMgr.WithinTx(ctx, func(qtx *sqlcdb.Queries) error {
+		user, uErr := accounts.CreateUser(ctx, qtx, "repo-"+suffix+"@example.com", nil, "hash")
+		if uErr != nil {
+			return uErr
+		}
+		userID = user.ID
+
+		ws, wsErr := tenants.CreateWorkspace(ctx, qtx, "Repo WS", "repo-"+suffix, true)
+		if wsErr != nil {
+			return wsErr
+		}
+		workspaceID = ws.ID
+
+		if _, mErr := tenants.AddMember(ctx, qtx, ws.ID, user.ID, domain.MemberRoleOwner); mErr != nil {
+			return mErr
+		}
+		proj, pErr := tenants.CreateProject(ctx, qtx, ws.ID, "Default", "default")
+		if pErr != nil {
+			return pErr
+		}
+		if _, wErr := wallets.Create(ctx, qtx, ws.ID, "USD"); wErr != nil {
+			return wErr
+		}
+		if _, kErr := tenants.CreateAPIKey(ctx, qtx, ws.ID, proj.ID, "key-1", "sk-123456789", "hash-"+suffix, nil); kErr != nil {
+			return kErr
+		}
+
+		prov, prErr := catalog.CreateProvider(ctx, qtx, "prov-"+suffix, "https://api.openai.com/v1", nil, nil)
+		if prErr != nil {
+			return prErr
+		}
+		providerID = prov.ID
+
+		pm, pmErr := catalog.CreateProviderModel(ctx, qtx, domain.ProviderModel{
+			ProviderID:    prov.ID,
+			UpstreamModel: "gpt-5",
+			Protocol:      "openai_chat",
+		})
+		if pmErr != nil {
+			return pmErr
+		}
+
+		mg, mgErr := catalog.CreateModelGroup(ctx, qtx, "grp-"+suffix, nil, domain.RoutingPriorityWeighted)
+		if mgErr != nil {
+			return mgErr
+		}
+		groupID = mg.ID
+
+		dm, dmErr := catalog.CreateDownstreamModel(ctx, qtx, domain.DownstreamModel{
+			ModelGroupID: mg.ID,
+			Name:         "model-" + suffix,
+		})
+		if dmErr != nil {
+			return dmErr
+		}
+		dsModelID = dm.ID
+
+		rt, rtErr := catalog.CreateRoute(ctx, qtx, domain.Route{
+			DownstreamModelID: dm.ID,
+			ProviderModelID:   pm.ID,
+			Priority:          1,
+			Weight:            10,
+		})
+		if rtErr != nil {
+			return rtErr
+		}
+		routeID = rt.ID
+
+		if _, pvErr := catalog.CreatePriceVersion(ctx, qtx, domain.PriceVersion{
+			Scope:             domain.PriceScopeDownstream,
+			DownstreamModelID: &dm.ID,
+			Currency:          "USD",
+			InputPerMillion:   100_000_000,
+			OutputPerMillion:  200_000_000,
+			EffectiveAt:       time.Now().UTC().Add(-time.Minute),
+		}); pvErr != nil {
+			return pvErr
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithinTx setup: %v", err)
+	}
+
+	// Verify unique violation maps to domain.ErrConflict.
+	err = txMgr.WithinTx(ctx, func(qtx *sqlcdb.Queries) error {
+		_, cErr := tenants.CreateWorkspace(ctx, qtx, "Dup WS", "repo-"+suffix, false)
+		return cErr
+	})
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("duplicate slug err = %v, want domain.ErrConflict", err)
+	}
+
+	// Verify GatewayRepo auth lookup and snapshot dataset loading.
+	authRow, err := gateway.LookupAuthByKeyHash(ctx, "hash-"+suffix)
+	if err != nil {
+		t.Fatalf("LookupAuthByKeyHash: %v", err)
+	}
+	if authRow.WorkspaceID != workspaceID || !authRow.ZDREnabled || authRow.Currency != "USD" {
+		t.Fatalf("unexpected auth row: %+v", authRow)
+	}
+
+	ds, err := gateway.LoadSnapshotDataset(ctx)
+	if err != nil {
+		t.Fatalf("LoadSnapshotDataset: %v", err)
+	}
+	if len(ds.Models) == 0 || len(ds.Routes) == 0 {
+		t.Fatalf("expected non-empty snapshot dataset: %+v", ds)
+	}
+	if _, ok := ds.DownstreamPrices[dsModelID]; !ok {
+		t.Fatal("missing effective downstream price in snapshot dataset")
+	}
+}
 
 func testPostgresDSN(t *testing.T) string {
 	t.Helper()

@@ -18,29 +18,29 @@
 ## 里程碑 1：第 1 层核心核（零外部 I/O）
 
 ### 1.1 `internal/domain`
-- [ ] 核心枚举与领域实体（账号、工作区、工作区成员、项目、API Key、供应商、上游模型、模型组、对外模型、路由、价格版本、钱包、调账流水、审计条目）
-- [ ] `Money`（`int64` $10^{-8}$）十进制字符串精确解析/格式化（禁 `float64`）、128 位 `CalculateCost`、准入判定 `CanReserve`
-- [ ] 64 位 SWAR `CountUTF8CodePoints` 与 `BillingEstimator` 预扣拆分
-- [ ] 统一领域错误哨兵（`ErrValidation`、`ErrUnauthenticated`、`ErrForbidden`、`ErrNotFound`、`ErrConflict`、`ErrUnprocessable`、`ErrSecondFactorRequired`、`ErrInsufficientBalance`、`ErrServiceUnavailable`）
-- [ ] 单元测试覆盖定点数边界、溢出防护、SWAR 码点、准入规则
+- [x] 核心枚举与领域实体（账号、工作区、工作区成员、项目、API Key、供应商、上游模型、模型组、对外模型、路由、价格版本、钱包、调账流水、审计条目）
+- [x] `Money`（`int64` $10^{-8}$）十进制字符串精确解析/格式化（禁 `float64`）、128 位 `CalculateCost`、准入判定 `CanReserve`
+- [x] 64 位 SWAR `CountUTF8CodePoints` 与 `BillingEstimator` 预扣拆分
+- [x] 统一领域错误哨兵（`ErrValidation`、`ErrUnauthenticated`、`ErrForbidden`、`ErrNotFound`、`ErrConflict`、`ErrUnprocessable`、`ErrSecondFactorRequired`、`ErrInsufficientBalance`、`ErrServiceUnavailable`）
+- [x] 单元测试覆盖定点数边界、溢出防护、SWAR 码点、准入规则
 
 ### 1.2 `internal/crypto`
-- [ ] `PasswordHasher`（PBKDF2-HMAC-SHA256，210,000 次迭代，16B 随机盐，常量时间比对）
-- [ ] `CredentialCipher`（AES-256-GCM 多版本密钥环，支持无密钥启动降级返回不可用错误）
-- [ ] `TOTP`（RFC 6238，20B Base32 无填充，`otpauth://` URI，`{-1,0,+1}` 时间窗口容差）
-- [ ] `RecoveryCodes`（10×10 无模偏差 32 字符表 + SHA-256 摘要）
-- [ ] `Tokens`（32B `RawURLEncoding` + SHA-256）与 `APIKeyGenerator`（`sk-` + 48 位拒绝采样）
-- [ ] 单元测试覆盖全部密码学原语、错误密文、时间漂移与模偏差校验
+- [x] `PasswordHasher`（PBKDF2-HMAC-SHA256，210,000 次迭代，16B 随机盐，常量时间比对）
+- [x] `CredentialCipher`（AES-256-GCM 多版本密钥环，支持无密钥启动降级返回不可用错误）
+- [x] `TOTP`（RFC 6238，20B Base32 无填充，`otpauth://` URI，`{-1,0,+1}` 时间窗口容差）
+- [x] `RecoveryCodes`（10×10 无模偏差 32 字符表 + SHA-256 摘要）
+- [x] `Tokens`（32B `RawURLEncoding` + SHA-256）与 `APIKeyGenerator`（`sk-` + 48 位拒绝采样）
+- [x] 单元测试覆盖全部密码学原语、错误密文、时间漂移与模偏差校验
 
 ---
 
 ## 里程碑 2：基础设施适配器层（`internal/infra/*`）
 
 ### 2.1 `internal/infra/postgres`
-- [ ] 补全 `queries/*.sql`：`accounts.sql`、`sessions.sql`、`tenants.sql`、`catalog.sql`、`price.sql`、`gateway_read.sql`
-- [ ] 运行 `sqlc generate` 与 `sqlc vet` 生成 `sqlcdb/`
-- [ ] 仓储薄封装（`account_repo.go`、`tenant_repo.go`、`catalog_repo.go`、`wallet_repo.go`、`audit_repo.go`、`gateway_repo.go`）
-- [ ] 集成测试验证查询、唯一冲突映射、`FOR UPDATE` 锁与回滚
+- [x] 补全 `queries/*.sql`：`accounts.sql`、`tenants.sql`、`catalog.sql`、`gateway_read.sql`、`wallet.sql`、`audit.sql`
+- [x] 运行 `sqlc generate` 与 `sqlc vet` 生成 `sqlcdb/`
+- [x] 仓储薄封装（`account_repo.go`、`tenant_repo.go`、`catalog_repo.go`、`wallet_repo.go`、`audit_repo.go`、`gateway_repo.go`）
+- [x] 集成测试验证查询、唯一冲突映射、`FOR UPDATE` 锁与回滚
 
 ### 2.2 `internal/infra/redis`
 - [ ] `KeyBuilder`（`hyperllm:{env}:...` 与合法性校验）
