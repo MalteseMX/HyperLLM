@@ -12,6 +12,14 @@ SELECT id, workspace_id, currency, status,
 FROM wallet
 WHERE workspace_id = $1;
 
+-- name: GetWalletByWorkspaceIDForUpdate :one
+SELECT id, workspace_id, currency, status,
+       ROUND(balance * 100000000)::bigint AS balance_units,
+       version, created_at, updated_at
+FROM wallet
+WHERE workspace_id = $1
+FOR UPDATE;
+
 -- name: UpdateWalletStatus :one
 UPDATE wallet
 SET status     = sqlc.arg(status),

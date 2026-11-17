@@ -176,6 +176,42 @@ func (q *Queries) GetWalletByWorkspaceID(ctx context.Context, workspaceID uuid.U
 	return i, err
 }
 
+const getWalletByWorkspaceIDForUpdate = `-- name: GetWalletByWorkspaceIDForUpdate :one
+SELECT id, workspace_id, currency, status,
+       ROUND(balance * 100000000)::bigint AS balance_units,
+       version, created_at, updated_at
+FROM wallet
+WHERE workspace_id = $1
+FOR UPDATE
+`
+
+type GetWalletByWorkspaceIDForUpdateRow struct {
+	ID           uuid.UUID
+	WorkspaceID  uuid.UUID
+	Currency     string
+	Status       string
+	BalanceUnits int64
+	Version      int64
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) GetWalletByWorkspaceIDForUpdate(ctx context.Context, workspaceID uuid.UUID) (GetWalletByWorkspaceIDForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getWalletByWorkspaceIDForUpdate, workspaceID)
+	var i GetWalletByWorkspaceIDForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Currency,
+		&i.Status,
+		&i.BalanceUnits,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertWalletAdjustment = `-- name: InsertWalletAdjustment :one
 INSERT INTO wallet_adjustment (
     wallet_id,
