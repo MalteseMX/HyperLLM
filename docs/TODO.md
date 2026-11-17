@@ -51,10 +51,10 @@
 - [x] 本地 Redis 集成测试
 
 ### 2.3 `internal/infra/kafka`
-- [ ] `BillingSettlementEvent` 与 `RequestLogEvent` 全 `snake_case` 契约结构体
-- [ ] 基于 `twmb/franz-go` 的幂等 Producer（`acks=all` + LZ4，按 `wallet_id` / `workspace_id` 分区）
-- [ ] 手动提交 Offset 的 Batch Consumer 封装
-- [ ] 本地 Kafka 集成测试
+- [x] `BillingSettlementEvent` 与 `RequestLogEvent` 全 `snake_case` 契约结构体
+- [x] 基于 `twmb/franz-go` 的幂等 Producer（`acks=all` + LZ4，按 `wallet_id` / `workspace_id` 分区）
+- [x] 手动提交 Offset 的 Batch Consumer 封装
+- [x] 本地 Kafka 集成测试
 
 ### 2.4 `internal/infra/clickhouse`
 - [ ] HTTP 客户端：Gzip 压缩 `FORMAT JSONEachRow` 批量写入 `hyperllm.request_log`
