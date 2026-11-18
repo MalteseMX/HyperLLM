@@ -81,8 +81,8 @@
 - [x] `service/payload`：Admin 专属原文调阅 + 强制写 `view_payload` 审计日志
 
 ### 3.2 `internal/transport/{ginx,adminhttp,consolehttp}` 与 `cmd/{admin,console}`
-- [ ] `ginx`：领域错误到 HTTP 状态码统一映射、`AdminAuthMiddleware`、`RequireSuperAdmin`、`UserAuthMiddleware`、`WorkspaceRoleGuard`
-- [ ] `adminhttp`：全部 63 个 `/v1/admin/*` 接口
+- [x] `ginx`：领域错误到 HTTP 状态码统一映射、`AdminAuthMiddleware`、`RequireSuperAdmin`、`UserAuthMiddleware`、`WorkspaceRoleGuard`
+- [x] `adminhttp`：全部 63 个 `/v1/admin/*` 接口
 - [ ] `consolehttp`：全部 27 个 `/v1/console/*` 接口
 - [ ] `cmd/admin` 与 `cmd/console` 装配完整依赖、可选 `HYPERLLM_AUTO_MIGRATE`、Bootstrap 与优雅停机
 - [ ] 控制面端到端测试（含 RBAC、428、最后一名 Owner/SuperAdmin、ZDR 隔离、调账幂等与依赖边界）
