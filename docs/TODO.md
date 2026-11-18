@@ -77,8 +77,8 @@
 - [x] `service/tenant`：用户/工作区/成员/项目/API Key 全生命周期、`super_admin` 与 `owner` 最后一人保护、写后缓存失效
 - [x] `service/catalog`：供应商/密钥旋转/规范化 `base_url`、上游模型、模型组、对外模型、路由、价格版本 + Redis Pub/Sub 广播
 - [x] `service/billing`：钱包开通/状态管理（含失效缓存）/Redis 优先余额查询、PG 先提交后调 Lua 的调账服务、本地双文件轮转 `BillingWAL`（含启动恢复与 10k 背压）、Gateway 预扣结算服务、Worker 水位聚合扣账服务
-- [ ] `service/requestlog`：Admin/Console 共享 ClickHouse 检索（Console 自动剔除上游隐私字段，无 `archive` 依赖）
-- [ ] `service/payload`：Admin 专属原文调阅 + 强制写 `view_payload` 审计日志
+- [x] `service/requestlog`：Admin/Console 共享 ClickHouse 检索（Console 自动剔除上游隐私字段，无 `archive` 依赖）
+- [x] `service/payload`：Admin 专属原文调阅 + 强制写 `view_payload` 审计日志
 
 ### 3.2 `internal/transport/{ginx,adminhttp,consolehttp}` 与 `cmd/{admin,console}`
 - [ ] `ginx`：领域错误到 HTTP 状态码统一映射、`AdminAuthMiddleware`、`RequireSuperAdmin`、`UserAuthMiddleware`、`WorkspaceRoleGuard`
