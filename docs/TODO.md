@@ -72,8 +72,8 @@
 ## 里程碑 3：控制面应用服务与双端 HTTP API
 
 ### 3.1 `internal/service/*`
-- [ ] `service/audit`：`AuditRecorder.RecordTx` 与条件互斥分页查询
-- [ ] `service/auth`：邮箱归一化、Bootstrap `super_admin`、登录 428 状态机、锁定策略、Token 单次轮换、TOTP 绑定/确认、恢复码单次核销
+- [x] `service/audit`：`AuditRecorder.RecordTx` 与条件互斥分页查询
+- [x] `service/auth`：邮箱归一化、Bootstrap `super_admin`、登录 428 状态机、锁定策略、Token 单次轮换、TOTP 绑定/确认、恢复码单次核销
 - [ ] `service/tenant`：用户/工作区/成员/项目/API Key 全生命周期、`super_admin` 与 `owner` 最后一人保护、写后缓存失效
 - [ ] `service/catalog`：供应商/密钥旋转/规范化 `base_url`、上游模型、模型组、对外模型、路由、价格版本 + Redis Pub/Sub 广播
 - [ ] `service/billing`：钱包开通/状态管理（含失效缓存）/Redis 优先余额查询、PG 先提交后调 Lua 的调账服务、本地双文件轮转 `BillingWAL`（含启动恢复与 10k 背压）、Gateway 预扣结算服务、Worker 水位聚合扣账服务
