@@ -12,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"github.com/MalteseMX/HyperLLM/backend/internal/domain"
 )
 
 func TestRouterReturnsSnakeCaseEnvelopeWithRequestID(t *testing.T) {
@@ -127,5 +129,66 @@ func TestRecoveryReturnsSanitizedEnvelope(t *testing.T) {
 	}
 	if strings.Contains(response.Body.String(), "private payload") || strings.Contains(logs.String(), "private payload") {
 		t.Fatal("panic payload leaked into the response or logs")
+	}
+}
+
+func TestWriteDomainErrorPaginationAndHelpers(t *testing.T) {
+	router := NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	router.GET("/err/:kind", func(c *gin.Context) {
+		switch c.Param("kind") {
+		case "428":
+			WriteDomainError(c, nil, domain.NewError(domain.ErrSecondFactorRequired, "2fa needed"))
+		case "422":
+			WriteDomainError(c, nil, domain.NewError(domain.ErrUnprocessable, "last owner"))
+		case "409":
+			WriteDomainError(c, nil, domain.NewError(domain.ErrConflict, "duplicate"))
+		case "503":
+			WriteDomainError(c, nil, domain.NewError(domain.ErrServiceUnavailable, "redis down"))
+		}
+	})
+	router.GET("/page", func(c *gin.Context) {
+		limit, offset, ok := ParsePagination(c)
+		if !ok {
+			return
+		}
+		OK(c, http.StatusOK, PageResult[int]{Items: []int{limit, offset}, Limit: limit, Offset: offset, HasMore: false})
+	})
+
+	cases := []struct {
+		path       string
+		wantStatus int
+		wantCode   string
+	}{
+		{"/err/428", http.StatusPreconditionRequired, "second_factor_required"},
+		{"/err/422", http.StatusUnprocessableEntity, "unprocessable_entity"},
+		{"/err/409", http.StatusConflict, "conflict"},
+		{"/err/503", http.StatusServiceUnavailable, "service_unavailable"},
+		{"/page?limit=201", http.StatusBadRequest, "validation_failed"},
+		{"/page?limit=25&offset=10", http.StatusOK, "ok"},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		if resp.Code != tc.wantStatus {
+			t.Fatalf("%s status = %d, want %d", tc.path, resp.Code, tc.wantStatus)
+		}
+		var env APIEnvelope[any]
+		if err := json.Unmarshal(resp.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Code != tc.wantCode {
+			t.Fatalf("%s code = %q, want %q", tc.path, env.Code, tc.wantCode)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "bearer tok-123")
+	req.Header.Set("X-Forwarded-For", "203.0.113.5, 10.0.0.1")
+	if tok, ok := ExtractBearerToken(req); !ok || tok != "tok-123" {
+		t.Fatalf("ExtractBearerToken = (%q, %v)", tok, ok)
+	}
+	if ip := ClientIP(req); ip == nil || ip.String() != "203.0.113.5" {
+		t.Fatalf("ClientIP = %v", ip)
 	}
 }
