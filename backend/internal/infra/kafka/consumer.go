@@ -67,6 +67,7 @@ func (c *BatchConsumer) PollBatch(ctx context.Context, maxRecords int, maxWait t
 		}
 
 		if fetches.IsClientClosed() {
+			c.client.AllowRebalance()
 			return nil, kgo.ErrClientClosed
 		}
 
@@ -85,6 +86,7 @@ func (c *BatchConsumer) PollBatch(ctx context.Context, maxRecords int, maxWait t
 		})
 		if fatalErr != nil {
 			if len(batch) == 0 {
+				c.client.AllowRebalance()
 				return nil, fatalErr
 			}
 			break
@@ -95,6 +97,7 @@ func (c *BatchConsumer) PollBatch(ctx context.Context, maxRecords int, maxWait t
 		})
 
 		if len(batch) == 0 {
+			c.client.AllowRebalance()
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -118,6 +121,7 @@ func (c *BatchConsumer) AllowRebalance() {
 
 func (c *BatchConsumer) Close() {
 	if c != nil && c.client != nil {
+		c.client.AllowRebalance()
 		c.client.Close()
 	}
 }
