@@ -9,7 +9,7 @@
 - [x] `docs/` 全册定稿（`snake_case` 契约、四层架构、`sqlc + goose` 规范）
 - [x] 仓库根目录 `README.md` 与 `CONTRIBUTING.md`
 - [x] PostgreSQL 18 基线迁移 `backend/migrations/00001_init.sql`、`embed.go`
-- [x] `internal/infra/postgres/{pool,tx,migrator}.go` 与 `cmd/migrate`（`up` / `status` / `down`）
+- [x] `internal/infra/postgres/{pool,tx}.go`、`internal/infra/postgres/migrator` 与 `cmd/migrate`（`up` / `status` / `down`）
 - [x] ClickHouse `infra/clickhouse/001_request_log.sql`
 - [x] `.env.example` 与 `internal/config` 完整 `HYPERLLM_*` 配置加载与校验
 
@@ -104,9 +104,9 @@
 ## 里程碑 5：数据面网关与异步 Worker
 
 ### 5.1 `internal/gateway/*`、`transport/gatewayhttp` 与 `cmd/gateway`
-- [ ] `gateway/snapshot`：`atomic.Pointer` 无锁快照、Redis Pub/Sub 200ms 去抖 + 30s 定时兜底、空库冷启动与失败保留旧快照
-- [ ] `gateway/router`：5 策略路由器（`priority_weighted`、`least_inflight`、`least_latency`、`cost_first`、`sticky_cache`）、CAS 并发限流、三态被动熔断器
-- [ ] `gateway/upstream`：高并发 `http.Transport`、首包前跨协议故障转移、流式逐帧空闲超时、下游写出 Deadline
+- [x] `gateway/snapshot`：`atomic.Pointer` 无锁快照、Redis Pub/Sub 200ms 去抖 + 30s 定时兜底、空库冷启动与失败保留旧快照
+- [x] `gateway/router`：5 策略路由器（`priority_weighted`、`least_inflight`、`least_latency`、`cost_first`、`sticky_cache`）、CAS 并发限流、三态被动熔断器
+- [x] `gateway/upstream`：高并发 `http.Transport`、首包前跨协议故障转移、流式逐帧空闲超时、下游写出 Deadline
 - [ ] `gateway/pipeline`：8 阶段单协程流水线、`MaxBytesReader`、`ExtractAPIKey`、`singleflight` 鉴权、两阶段 `RiskDetector`、收到 200 头即投递归档并释放 `req`/`rawBody`、客户端断连按部分输出结算
 - [ ] `transport/gatewayhttp`：`/v1/chat/completions`、`/v1/responses`、`/v1/messages` 与 `/healthz`、`/readyz`、`/metrics`（零 Gin 依赖）
 - [ ] `cmd/gateway` 完整装配与优雅停机

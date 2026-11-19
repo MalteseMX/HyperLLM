@@ -70,6 +70,10 @@ func (s CapabilitySet) Intersect(other CapabilitySet) CapabilitySet {
 	return CapabilitySet(uint32(s) & uint32(other))
 }
 
+func (s CapabilitySet) ContainsAll(required CapabilitySet) bool {
+	return (uint32(s) & uint32(required)) == uint32(required)
+}
+
 // DefaultCapabilities returns the protocol baseline capabilities (hosted tools off by default).
 func DefaultCapabilities(p Protocol) CapabilitySet {
 	switch p {
