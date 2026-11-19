@@ -112,9 +112,9 @@
 - [x] `cmd/gateway` 完整装配与优雅停机
 
 ### 5.2 `internal/worker` 与 `cmd/worker`
-- [ ] `hyperllm.billing.v1` 批量消费（2000 条 / 500ms）、水位锁 + 死锁排序净额合并 + `:batchexec` 事务入账 + 手动提交 Offset
-- [ ] `hyperllm.usage.v1` 批量消费 + ClickHouse Gzip 批写 + 手动提交 Offset
-- [ ] `cmd/worker` 完整装配与优雅停机
+- [x] `hyperllm.billing.v1` 批量消费（2000 条 / 500ms）、水位锁 + 死锁排序净额合并 + `:batchexec` 事务入账 + 手动提交 Offset
+- [x] `hyperllm.usage.v1` 批量消费 + ClickHouse Gzip 批写 + 手动提交 Offset
+- [x] `cmd/worker` 完整装配与优雅停机
 
 ### 5.3 全链路端到端验证
 - [ ] 控制面建数 $\rightarrow$ 网关 3×3 同步/SSE 转发 + 故障转移 $\rightarrow$ Redis 预扣结算 $\rightarrow$ Worker 落库 PG & ClickHouse $\rightarrow$ RustFS 归档 $\rightarrow$ Admin 调阅原文全链路测试
