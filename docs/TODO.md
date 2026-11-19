@@ -91,11 +91,11 @@
 
 ## 里程碑 4：3×3 跨协议引擎（`internal/protocol`）
 
-- [ ] `CapabilityRegistry`（19 项能力与模型交集收敛）
-- [ ] `jsonx` 零分配 `Utf8Cursor`（位掩码必填/未知字段校验、`RawText` 原地转义/UTF-8 校验）
-- [ ] `RawText`、`Message` 构造不变量、`GroupToolTurns` / `SplitToolResults`
-- [ ] `ThinkingReplay` 隔离、请求级 `Instructions` 投影、Responses `output_index` 切分、四桶无重叠 `Usage` 归一化与还原
-- [ ] 字节级 `SseDecoder`（跨块 UTF-8 状态机、`\r\n` 拆包、64KiB 防膨胀）与 `SseWriter`
+- [x] `CapabilityRegistry`（19 项能力与模型交集收敛）
+- [x] `jsonx` 零分配 `Utf8Cursor`（位掩码必填/未知字段校验、`RawText` 原地转义/UTF-8 校验）
+- [x] `RawText`、`Message` 构造不变量、`GroupToolTurns` / `SplitToolResults`
+- [x] `ThinkingReplay` 隔离、请求级 `Instructions` 投影、Responses `output_index` 切分、四桶无重叠 `Usage` 归一化与还原
+- [x] 字节级 `SseDecoder`（跨块 UTF-8 状态机、`\r\n` 拆包、64KiB 防膨胀）与 `SseWriter`
 - [ ] 3 大协议（`openai_chat`、`openai_responses`、`anthropic_messages`）同步与流式 Reader / Writer + `StreamEventValidator` + `StreamResponseAssembler`
 - [ ] 3×3 全矩阵（同步/流式/错误格式/并行工具/思考回放/能力拒绝）黄金测试
 
