@@ -117,5 +117,5 @@
 - [x] `cmd/worker` 完整装配与优雅停机
 
 ### 5.3 全链路端到端验证
-- [ ] 控制面建数 $\rightarrow$ 网关 3×3 同步/SSE 转发 + 故障转移 $\rightarrow$ Redis 预扣结算 $\rightarrow$ Worker 落库 PG & ClickHouse $\rightarrow$ RustFS 归档 $\rightarrow$ Admin 调阅原文全链路测试
-- [ ] 依赖隔离校验（`cmd/gateway` 无 `gin`/`goose`；`cmd/console` 无 `archive`/`payload`）、`go vet`、`golangci-lint` 全绿
+- [x] 控制面建数 $\rightarrow$ 网关 3×3 同步/SSE 转发 + 故障转移 $\rightarrow$ Redis 预扣结算 $\rightarrow$ Worker 落库 PG & ClickHouse $\rightarrow$ RustFS 归档 $\rightarrow$ Admin 调阅原文全链路测试
+- [x] 依赖隔离校验（`cmd/gateway` 无 `gin`/`goose`；`cmd/console` 无 `archive`/`payload`）、`go vet`、`golangci-lint` 全绿
