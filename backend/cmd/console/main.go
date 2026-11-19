@@ -16,6 +16,7 @@ import (
 	"github.com/MalteseMX/HyperLLM/backend/internal/crypto"
 	"github.com/MalteseMX/HyperLLM/backend/internal/infra/clickhouse"
 	"github.com/MalteseMX/HyperLLM/backend/internal/infra/postgres"
+	"github.com/MalteseMX/HyperLLM/backend/internal/infra/postgres/migrator"
 	"github.com/MalteseMX/HyperLLM/backend/internal/infra/redis"
 	"github.com/MalteseMX/HyperLLM/backend/internal/service/audit"
 	"github.com/MalteseMX/HyperLLM/backend/internal/service/auth"
@@ -70,7 +71,7 @@ func runWithListener(ctx context.Context, cfg config.Config, listener net.Listen
 	defer pool.Close()
 
 	if cfg.AutoMigrate {
-		if err := postgres.MigratePool(ctx, pool, postgres.MigrationUp, logger); err != nil {
+		if err := migrator.MigratePool(ctx, pool, migrator.MigrationUp, logger); err != nil {
 			return fmt.Errorf("auto migrate: %w", err)
 		}
 	}

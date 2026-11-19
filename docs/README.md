@@ -161,7 +161,7 @@ HyperLLM/
 │       │   ├── postgres/
 │       │   │   ├── queries/        # sqlc 参数化查询 (*.sql，含 :one/:many/:exec/:batchexec)
 │       │   │   ├── sqlcdb/         # sqlc 自动生成强类型 Go 代码（禁止手改）
-│       │   │   ├── migrator.go     # goose.Provider + PostgresSessionLocker 迁移执行器
+│       │   │   ├── migrator/       # goose.Provider + PostgresSessionLocker 迁移执行子包（与运行期仓储物理隔离）
 │       │   │   ├── tx.go           # TxManager (pgx.Tx + sqlcdb.Queries.WithTx)
 │       │   │   └── *repo.go        # 面向领域的薄仓储封装 (sqlcdb <-> domain 映射)
 │       │   ├── redis/              # KeyBuilder、4 个内嵌 Lua 脚本、AuthCache、WalletStore、PubSub

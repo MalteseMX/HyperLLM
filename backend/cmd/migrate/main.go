@@ -9,7 +9,7 @@ import (
 	"syscall"
 
 	"github.com/MalteseMX/HyperLLM/backend/internal/config"
-	"github.com/MalteseMX/HyperLLM/backend/internal/infra/postgres"
+	"github.com/MalteseMX/HyperLLM/backend/internal/infra/postgres/migrator"
 )
 
 func main() {
@@ -29,7 +29,7 @@ func run(parent context.Context, args []string, logger *slog.Logger) error {
 		rawCommand = args[0]
 	}
 
-	command, err := postgres.ParseMigrationCommand(rawCommand)
+	command, err := migrator.ParseMigrationCommand(rawCommand)
 	if err != nil {
 		return err
 	}
@@ -43,5 +43,5 @@ func run(parent context.Context, args []string, logger *slog.Logger) error {
 	defer stop()
 
 	logger.Info("running postgres goose migration", "command", string(command))
-	return postgres.RunMigrations(ctx, cfg.PostgresDSN, command, logger)
+	return migrator.RunMigrations(ctx, cfg.PostgresDSN, command, logger)
 }

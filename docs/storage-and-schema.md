@@ -22,7 +22,7 @@
 
 - **迁移目录与命名**：所有 SQL 迁移文件统一存放在 `backend/migrations/`，采用 `goose` 5 位递增编号命名（如 `00001_init.sql`），并通过 `backend/migrations/embed.go`（`//go:embed *.sql`）编译为 `embed.FS`；同时该目录直接作为 `backend/sqlc.yaml` 的唯一 Schema 输入源（`sqlc` 原生解析 `-- +goose Up` 段并忽略 `-- +goose Down` 段）。
 - **迁移脚本规范**：每个迁移文件必须同时提供 `-- +goose Up` 与 `-- +goose Down` 段；包含多语句块或函数定义时使用 `-- +goose StatementBegin` / `-- +goose StatementEnd` 包裹。
-- **并发安全执行器**：`backend/internal/infra/postgres/migrator.go` 基于 `github.com/pressly/goose/v3` 构造 `goose.Provider`，强制挂载 `lock.NewPostgresSessionLocker()`（使用 PostgreSQL 会话咨询锁串行保护），迁移版本记录在 goose 默认表 `goose_db_version`。
+- **并发安全执行器**：`backend/internal/infra/postgres/migrator/migrator.go` 基于 `github.com/pressly/goose/v3` 构造 `goose.Provider`，强制挂载 `lock.NewPostgresSessionLocker()`（使用 PostgreSQL 会话咨询锁串行保护），迁移版本记录在 goose 默认表 `goose_db_version`。
 - **执行入口与运维边界**：
   - **生产与 CI 标准入口**：独立命令行 `backend/cmd/migrate`（支持 `up`、`status`、`down` 子命令），在服务滚动发布前以一次性 Job / InitContainer 执行；
   - **开发态可选自动迁移**：仅当显式配置 `HYPERLLM_AUTO_MIGRATE=true` 时，允许 `admin` / `console` / `worker` 启动阶段调用同一 `migrator.Up(ctx)` 幂等升级；

@@ -1,4 +1,5 @@
-package postgres
+// Package migrator runs embedded goose PostgreSQL schema migrations under advisory locks.
+package migrator
 
 import (
 	"context"
@@ -12,6 +13,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 
+	"github.com/MalteseMX/HyperLLM/backend/internal/infra/postgres"
 	"github.com/MalteseMX/HyperLLM/backend/migrations"
 )
 
@@ -143,7 +145,7 @@ func RunMigrations(ctx context.Context, dsn string, command MigrationCommand, lo
 		return err
 	}
 
-	pool, err := NewPool(ctx, dsn)
+	pool, err := postgres.NewPool(ctx, dsn)
 	if err != nil {
 		return err
 	}

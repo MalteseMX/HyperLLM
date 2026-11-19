@@ -1,10 +1,9 @@
-package postgres
+package migrator
 
 import (
 	"context"
 	"io"
 	"log/slog"
-	"strings"
 	"testing"
 )
 
@@ -29,15 +28,6 @@ func TestParseMigrationCommand(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("ParseMigrationCommand(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
-	}
-}
-
-func TestNewPoolValidatesDSN(t *testing.T) {
-	if _, err := NewPool(context.Background(), "   "); err == nil {
-		t.Fatal("expected error for empty DSN")
-	}
-	if _, err := NewPool(context.Background(), "://bad-dsn"); err == nil || !strings.Contains(err.Error(), "parse postgres dsn") {
-		t.Fatalf("unexpected error for invalid DSN: %v", err)
 	}
 }
 

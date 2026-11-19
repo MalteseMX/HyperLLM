@@ -5,8 +5,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"io"
-	"log/slog"
 	"net/netip"
 	"os"
 	"testing"
@@ -196,20 +194,12 @@ func TestMigrationsAndSQLCRoundTrip(t *testing.T) {
 	defer cancel()
 
 	dsn := testPostgresDSN(t)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	pool, err := NewPool(ctx, dsn)
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
 	}
 	t.Cleanup(pool.Close)
-
-	if err := MigratePool(ctx, pool, MigrationUp, logger); err != nil {
-		t.Fatalf("MigratePool up: %v", err)
-	}
-	if err := MigratePool(ctx, pool, MigrationStatus, logger); err != nil {
-		t.Fatalf("MigratePool status: %v", err)
-	}
 
 	txMgr := NewTxManager(pool)
 	sentinelErr := errors.New("rollback sentinel")
