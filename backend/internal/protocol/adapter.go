@@ -1,0 +1,415 @@
+package protocol
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/MalteseMX/HyperLLM/backend/internal/protocol/jsonx"
+)
+
+// StreamReader incrementally parses upstream SSE chunks into canonical StreamEvents.
+type StreamReader interface {
+	Feed(chunk []byte, emit func(StreamEvent) error) error
+	Finish(emit func(StreamEvent) error) error
+}
+
+// StreamWriter serializes canonical StreamEvents into downstream SSE bytes appended to dst.
+type StreamWriter interface {
+	WriteEvent(ev StreamEvent, dst []byte) ([]byte, error)
+}
+
+func DecodeRequest(p Protocol, body []byte) (*Request, error) {
+	switch p {
+	case ProtocolOpenAIChat:
+		return decodeOpenAIChatRequest(body)
+	case ProtocolOpenAIResponses:
+		return decodeOpenAIResponsesRequest(body)
+	case ProtocolAnthropicMessages:
+		return decodeAnthropicRequest(body)
+	default:
+		return nil, NewInvalidRequestError(fmt.Sprintf("unsupported protocol %q", p), "protocol")
+	}
+}
+
+func EncodeRequest(p Protocol, req *Request, dst []byte) ([]byte, error) {
+	switch p {
+	case ProtocolOpenAIChat:
+		return encodeOpenAIChatRequest(req, dst)
+	case ProtocolOpenAIResponses:
+		return encodeOpenAIResponsesRequest(req, dst)
+	case ProtocolAnthropicMessages:
+		return encodeAnthropicRequest(req, dst)
+	default:
+		return nil, NewInvalidRequestError(fmt.Sprintf("unsupported protocol %q", p), "protocol")
+	}
+}
+
+func DecodeResponse(p Protocol, body []byte) (*Response, error) {
+	switch p {
+	case ProtocolOpenAIChat:
+		return decodeOpenAIChatResponse(body)
+	case ProtocolOpenAIResponses:
+		return decodeOpenAIResponsesResponse(body)
+	case ProtocolAnthropicMessages:
+		return decodeAnthropicResponse(body)
+	default:
+		return nil, NewProtocolViolationError(fmt.Sprintf("unsupported upstream protocol %q", p))
+	}
+}
+
+func EncodeResponse(p Protocol, resp *Response, dst []byte) ([]byte, error) {
+	switch p {
+	case ProtocolOpenAIChat:
+		return encodeOpenAIChatResponse(resp, dst)
+	case ProtocolOpenAIResponses:
+		return encodeOpenAIResponsesResponse(resp, dst)
+	case ProtocolAnthropicMessages:
+		return encodeAnthropicResponse(resp, dst)
+	default:
+		return nil, NewInvalidRequestError(fmt.Sprintf("unsupported protocol %q", p), "protocol")
+	}
+}
+
+func DecodeError(p Protocol, statusCode int, body []byte) ErrorEnvelope {
+	switch p {
+	case ProtocolAnthropicMessages:
+		return decodeAnthropicError(statusCode, body)
+	default:
+		return decodeOpenAIError(statusCode, body)
+	}
+}
+
+func EncodeError(p Protocol, env ErrorEnvelope, dst []byte) (int, []byte) {
+	status := env.StatusCode
+	if status < 400 || status > 599 {
+		status = 500
+	}
+	msg := env.Message
+	if msg == "" {
+		msg = "upstream request failed"
+	}
+
+	switch p {
+	case ProtocolAnthropicMessages:
+		errType := anthropicErrorTypeForStatus(status, env.Type)
+		dst = append(dst, `{"type":"error","error":{"type":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, errType)
+		dst = append(dst, `,"message":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, msg)
+		dst = append(dst, `}}`...)
+		return status, dst
+	default:
+		errType := env.Type
+		if errType == "" {
+			errType = openAIErrorTypeForStatus(status)
+		}
+		dst = append(dst, `{"error":{"message":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, msg)
+		dst = append(dst, `,"type":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, errType)
+		dst = append(dst, `,"param":`...)
+		if env.Param == "" {
+			dst = append(dst, "null"...)
+		} else {
+			dst = jsonx.AppendEscapedJSONString(dst, env.Param)
+		}
+		dst = append(dst, `,"code":`...)
+		if env.Code == "" {
+			dst = append(dst, "null"...)
+		} else {
+			dst = jsonx.AppendEscapedJSONString(dst, env.Code)
+		}
+		dst = append(dst, `}}`...)
+		return status, dst
+	}
+}
+
+func NewStreamReader(p Protocol) (StreamReader, error) {
+	switch p {
+	case ProtocolOpenAIChat:
+		return newOpenAIChatStreamReader(), nil
+	case ProtocolOpenAIResponses:
+		return newOpenAIResponsesStreamReader(), nil
+	case ProtocolAnthropicMessages:
+		return newAnthropicStreamReader(), nil
+	default:
+		return nil, NewProtocolViolationError(fmt.Sprintf("unsupported upstream protocol %q", p))
+	}
+}
+
+func NewStreamWriter(p Protocol, ctx StreamWriteContext) (StreamWriter, error) {
+	switch p {
+	case ProtocolOpenAIChat:
+		return newOpenAIChatStreamWriter(ctx), nil
+	case ProtocolOpenAIResponses:
+		return newOpenAIResponsesStreamWriter(ctx), nil
+	case ProtocolAnthropicMessages:
+		return newAnthropicStreamWriter(ctx), nil
+	default:
+		return nil, NewInvalidRequestError(fmt.Sprintf("unsupported downstream protocol %q", p), "protocol")
+	}
+}
+
+func decodeOpenAIError(statusCode int, body []byte) ErrorEnvelope {
+	env := ErrorEnvelope{
+		StatusCode: statusCode,
+		Type:       openAIErrorTypeForStatus(statusCode),
+		Message:    strings.TrimSpace(string(body)),
+	}
+	cur := jsonx.NewCursor(body)
+	if err := cur.ReadObject(func(key []byte) error {
+		if string(key) == "error" {
+			return cur.ReadObject(func(ek []byte) error {
+				switch string(ek) {
+				case "message":
+					v, e := cur.ReadString()
+					if e == nil {
+						env.Message = v
+					}
+					return e
+				case "type":
+					if cur.TryConsumeNull() {
+						return nil
+					}
+					v, e := cur.ReadString()
+					if e == nil {
+						env.Type = v
+					}
+					return e
+				case "param":
+					if cur.TryConsumeNull() {
+						return nil
+					}
+					v, e := cur.ReadString()
+					if e == nil {
+						env.Param = v
+					}
+					return e
+				case "code":
+					if cur.TryConsumeNull() {
+						return nil
+					}
+					v, e := cur.ReadString()
+					if e == nil {
+						env.Code = v
+					}
+					return e
+				default:
+					return cur.SkipValue()
+				}
+			})
+		}
+		return cur.SkipValue()
+	}); err != nil {
+		return env
+	}
+	return env
+}
+
+func decodeAnthropicError(statusCode int, body []byte) ErrorEnvelope {
+	env := ErrorEnvelope{
+		StatusCode: statusCode,
+		Type:       anthropicErrorTypeForStatus(statusCode, ""),
+		Message:    strings.TrimSpace(string(body)),
+	}
+	cur := jsonx.NewCursor(body)
+	_ = cur.ReadObject(func(key []byte) error {
+		if string(key) == "error" {
+			return cur.ReadObject(func(ek []byte) error {
+				switch string(ek) {
+				case "type":
+					v, e := cur.ReadString()
+					if e == nil {
+						env.Type = v
+						env.Code = v
+					}
+					return e
+				case "message":
+					v, e := cur.ReadString()
+					if e == nil {
+						env.Message = v
+					}
+					return e
+				default:
+					return cur.SkipValue()
+				}
+			})
+		}
+		return cur.SkipValue()
+	})
+	return env
+}
+
+func openAIErrorTypeForStatus(status int) string {
+	switch status {
+	case 400, 422:
+		return "invalid_request_error"
+	case 401:
+		return "authentication_error"
+	case 403:
+		return "permission_error"
+	case 429:
+		return "rate_limit_error"
+	default:
+		return "server_error"
+	}
+}
+
+func anthropicErrorTypeForStatus(status int, existing string) string {
+	if existing != "" && !strings.Contains(existing, "server") {
+		switch existing {
+		case "invalid_request_error", "authentication_error", "permission_error", "not_found_error", "rate_limit_error", "api_error", "overloaded_error":
+			return existing
+		}
+	}
+	switch status {
+	case 400, 422:
+		return "invalid_request_error"
+	case 401:
+		return "authentication_error"
+	case 403:
+		return "permission_error"
+	case 404:
+		return "not_found_error"
+	case 429:
+		return "rate_limit_error"
+	case 529:
+		return "overloaded_error"
+	default:
+		return "api_error"
+	}
+}
+
+// Shared JSON serialization & media URL helpers.
+
+func appendDataURL(dst []byte, m MediaSource) []byte {
+	if m.Kind == MediaURL {
+		return jsonx.AppendEscapedJSONString(dst, m.URL)
+	}
+	dst = append(dst, `"data:`...)
+	dst = append(dst, m.MIMEType...)
+	dst = append(dst, `;base64,`...)
+	dst = append(dst, m.Data...)
+	dst = append(dst, '"')
+	return dst
+}
+
+func parseDataOrRemoteURL(u string) MediaSource {
+	if strings.HasPrefix(u, "data:") {
+		if meta, payload, ok := strings.Cut(u[len("data:"):], ";base64,"); ok && meta != "" {
+			return MediaSource{
+				Kind:     MediaBase64,
+				MIMEType: meta,
+				Data:     payload,
+			}
+		}
+	}
+	return MediaSource{Kind: MediaURL, URL: u}
+}
+
+func appendValidatedArgsJSONString(dst []byte, args []byte) []byte {
+	if len(args) == 0 {
+		return append(dst, `"{}"`...)
+	}
+	return jsonx.AppendEscapedJSONString(dst, string(args))
+}
+
+func parseJSONObjectBytes(raw []byte) ([]byte, error) {
+	if len(raw) == 0 {
+		return []byte(`{}`), nil
+	}
+	cur := jsonx.NewCursor(raw)
+	b, ok := cur.Peek()
+	if !ok || b != '{' {
+		return nil, NewInvalidRequestError("expected JSON object", "arguments")
+	}
+	obj, err := cur.ReadRawValue()
+	if err != nil {
+		return nil, NewInvalidRequestError(fmt.Sprintf("invalid JSON object: %v", err), "arguments")
+	}
+	if err := cur.ExpectEOF(); err != nil {
+		return nil, NewInvalidRequestError(fmt.Sprintf("trailing data in JSON object: %v", err), "arguments")
+	}
+	return obj, nil
+}
+
+func appendTextOnlyResult(dst []byte, b ContentBlock) []byte {
+	if len(b.SubBlocks) == 0 {
+		return append(dst, `""`...)
+	}
+	if len(b.SubBlocks) == 1 && b.SubBlocks[0].Type == ContentText {
+		return b.SubBlocks[0].Text.WriteJSONString(dst)
+	}
+	allText := true
+	for _, sub := range b.SubBlocks {
+		if sub.Type != ContentText {
+			allText = false
+			break
+		}
+	}
+	if allText {
+		segs := make([]RawText, 0, len(b.SubBlocks))
+		for _, sub := range b.SubBlocks {
+			segs = append(segs, sub.Text)
+		}
+		return jsonx.WriteConcatJSONString(dst, segs...)
+	}
+	var sb strings.Builder
+	for _, sub := range b.SubBlocks {
+		if sub.Type == ContentText {
+			sb.WriteString(sub.Text.String())
+		}
+	}
+	return jsonx.AppendEscapedJSONString(dst, sb.String())
+}
+
+func appendOptionalFloatField(dst []byte, comma *bool, name string, val *float64) []byte {
+	if val == nil {
+		return dst
+	}
+	if *comma {
+		dst = append(dst, ',')
+	}
+	*comma = true
+	dst = append(dst, '"')
+	dst = append(dst, name...)
+	dst = append(dst, `":`...)
+	return strconv.AppendFloat(dst, *val, 'g', -1, 64)
+}
+
+func appendOptionalIntField(dst []byte, comma *bool, name string, val *int) []byte {
+	if val == nil {
+		return dst
+	}
+	if *comma {
+		dst = append(dst, ',')
+	}
+	*comma = true
+	dst = append(dst, '"')
+	dst = append(dst, name...)
+	dst = append(dst, `":`...)
+	return strconv.AppendInt(dst, int64(*val), 10)
+}
+
+func appendOptionalBoolField(dst []byte, comma *bool, name string, val *bool) []byte {
+	if val == nil {
+		return dst
+	}
+	if *comma {
+		dst = append(dst, ',')
+	}
+	*comma = true
+	dst = append(dst, '"')
+	dst = append(dst, name...)
+	dst = append(dst, `":`...)
+	return strconv.AppendBool(dst, *val)
+}
+
+func commaPrefix(dst []byte, comma *bool) []byte {
+	if *comma {
+		return append(dst, ',')
+	}
+	*comma = true
+	return dst
+}

@@ -1,0 +1,1220 @@
+package protocol
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/MalteseMX/HyperLLM/backend/internal/protocol/jsonx"
+)
+
+func mapParseErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := err.(*Error); ok {
+		return err
+	}
+	return NewInvalidRequestError(err.Error(), "")
+}
+
+func decodeAnthropicRequest(body []byte) (*Request, error) {
+	cur := jsonx.NewCursor(body)
+	req := &Request{}
+	var seen uint32
+	const (
+		reqModel = 1 << 0
+		reqMsgs  = 1 << 1
+	)
+	var systemMsgs []Message
+	var convMsgs []Message
+
+	err := cur.ReadObject(func(key []byte) error {
+		switch string(key) {
+		case "model":
+			seen |= reqModel
+			v, e := cur.ReadString()
+			req.Model = v
+			return e
+		case "system":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			b, ok := cur.Peek()
+			if !ok {
+				return NewInvalidRequestError("unexpected EOF in system", "system")
+			}
+			if b == '"' {
+				rt, e := cur.ReadRawText()
+				if e == nil {
+					systemMsgs = append(systemMsgs, Message{
+						Role:    RoleSystem,
+						Content: []ContentBlock{{Type: ContentText, Text: rt}},
+					})
+				}
+				return e
+			}
+			var blocks []ContentBlock
+			if e := cur.ReadArray(func(_ int) error {
+				blk, be := decodeAnthropicBlock(&cur)
+				if be == nil {
+					blocks = append(blocks, blk)
+				}
+				return be
+			}); e != nil {
+				return e
+			}
+			systemMsgs = append(systemMsgs, Message{Role: RoleSystem, Content: blocks})
+			return nil
+		case "messages":
+			seen |= reqMsgs
+			return cur.ReadArray(func(_ int) error {
+				m, e := decodeAnthropicMessage(&cur)
+				if e == nil {
+					convMsgs = append(convMsgs, m)
+				}
+				return e
+			})
+		case "max_tokens":
+			v, e := cur.ReadInt()
+			req.MaxTokens = &v
+			return e
+		case "stream":
+			v, e := cur.ReadBool()
+			req.Stream = v
+			req.IncludeUsage = v
+			return e
+		case "temperature":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			v, e := cur.ReadFloat64()
+			req.Temperature = &v
+			return e
+		case "top_p":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			v, e := cur.ReadFloat64()
+			req.TopP = &v
+			return e
+		case "stop_sequences":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			return cur.ReadArray(func(_ int) error {
+				s, e := cur.ReadString()
+				if e == nil {
+					req.Stop = append(req.Stop, s)
+				}
+				return e
+			})
+		case "tools":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			return cur.ReadArray(func(_ int) error {
+				t, e := decodeAnthropicTool(&cur)
+				if e == nil {
+					req.Tools = append(req.Tools, t)
+				}
+				return e
+			})
+		case "tool_choice":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			return decodeAnthropicToolChoice(&cur, req)
+		case "thinking", "metadata":
+			return cur.SkipValue()
+		default:
+			return NewInvalidRequestError("unknown field "+string(key), string(key))
+		}
+	})
+	if err != nil {
+		return nil, mapParseErr(err)
+	}
+	if err := cur.ExpectEOF(); err != nil {
+		return nil, mapParseErr(err)
+	}
+	if (seen & (reqModel | reqMsgs)) != (reqModel | reqMsgs) {
+		return nil, NewInvalidRequestError("model and messages are required", "messages")
+	}
+	req.Messages = append(systemMsgs, convMsgs...)
+	return req, nil
+}
+
+func decodeAnthropicMessage(cur *jsonx.Cursor) (Message, error) {
+	var roleStr string
+	var blocks []ContentBlock
+	err := cur.ReadObject(func(key []byte) error {
+		switch string(key) {
+		case "role":
+			v, e := cur.ReadString()
+			roleStr = v
+			return e
+		case "content":
+			b, ok := cur.Peek()
+			if !ok {
+				return NewInvalidRequestError("unexpected EOF in message.content", "messages")
+			}
+			if b == '"' {
+				rt, e := cur.ReadRawText()
+				if e == nil {
+					blocks = append(blocks, ContentBlock{Type: ContentText, Text: rt})
+				}
+				return e
+			}
+			return cur.ReadArray(func(_ int) error {
+				blk, e := decodeAnthropicBlock(cur)
+				if e == nil {
+					blocks = append(blocks, blk)
+				}
+				return e
+			})
+		default:
+			return NewInvalidRequestError("unknown field "+string(key)+" in message", "messages")
+		}
+	})
+	if err != nil {
+		return Message{}, err
+	}
+	var role Role
+	switch roleStr {
+	case "user":
+		role = RoleUser
+	case "assistant":
+		role = RoleAssistant
+	default:
+		return Message{}, NewInvalidRequestError("unsupported anthropic message role "+roleStr, "messages")
+	}
+	return NewMessage(role, blocks)
+}
+
+func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
+	var bType, id, name, toolUseID, thinkingStr, sigStr string
+	var text RawText
+	var inputRaw []byte
+	var media MediaSource
+	var isError bool
+	var resultSubBlocks []ContentBlock
+
+	err := cur.ReadObject(func(key []byte) error {
+		switch string(key) {
+		case "type":
+			v, e := cur.ReadString()
+			bType = v
+			return e
+		case "text":
+			rt, e := cur.ReadRawText()
+			text = rt
+			return e
+		case "source":
+			return cur.ReadObject(func(sk []byte) error {
+				switch string(sk) {
+				case "type":
+					v, e := cur.ReadString()
+					if e == nil {
+						switch v {
+						case "base64":
+							media.Kind = MediaBase64
+						case "url":
+							media.Kind = MediaURL
+						default:
+							return NewInvalidRequestError("unsupported anthropic media source type "+v, "messages")
+						}
+					}
+					return e
+				case "media_type":
+					v, e := cur.ReadString()
+					media.MIMEType = v
+					return e
+				case "data":
+					v, e := cur.ReadString()
+					media.Data = v
+					return e
+				case "url":
+					v, e := cur.ReadString()
+					media.URL = v
+					return e
+				default:
+					return NewInvalidRequestError("unknown field "+string(sk)+" in source", "messages")
+				}
+			})
+		case "id":
+			v, e := cur.ReadString()
+			id = v
+			return e
+		case "name":
+			v, e := cur.ReadString()
+			name = v
+			return e
+		case "input":
+			raw, e := cur.ReadRawValue()
+			if e != nil {
+				return e
+			}
+			obj, objErr := parseJSONObjectBytes(raw)
+			inputRaw = obj
+			return objErr
+		case "tool_use_id":
+			v, e := cur.ReadString()
+			toolUseID = v
+			return e
+		case "is_error":
+			v, e := cur.ReadBool()
+			isError = v
+			return e
+		case "content":
+			b, ok := cur.Peek()
+			if !ok {
+				return NewInvalidRequestError("unexpected EOF in tool_result content", "messages")
+			}
+			if b == '"' {
+				rt, e := cur.ReadRawText()
+				if e == nil {
+					resultSubBlocks = append(resultSubBlocks, ContentBlock{Type: ContentText, Text: rt})
+				}
+				return e
+			}
+			return cur.ReadArray(func(_ int) error {
+				sub, e := decodeAnthropicBlock(cur)
+				if e == nil {
+					resultSubBlocks = append(resultSubBlocks, sub)
+				}
+				return e
+			})
+		case "thinking":
+			v, e := cur.ReadString()
+			thinkingStr = v
+			return e
+		case "signature":
+			v, e := cur.ReadString()
+			sigStr = v
+			return e
+		case "cache_control", "citations":
+			return cur.SkipValue()
+		default:
+			return NewInvalidRequestError("unknown field "+string(key)+" in anthropic block", "messages")
+		}
+	})
+	if err != nil {
+		return ContentBlock{}, err
+	}
+
+	switch bType {
+	case "text":
+		return ContentBlock{Type: ContentText, Text: text}, nil
+	case "image":
+		return ContentBlock{Type: ContentImage, Media: media}, nil
+	case "document":
+		return ContentBlock{Type: ContentFile, Media: media}, nil
+	case "tool_use":
+		return ContentBlock{
+			Type:       ContentToolCall,
+			ToolCallID: id,
+			ToolName:   name,
+			Arguments:  inputRaw,
+		}, nil
+	case "tool_result":
+		return ContentBlock{
+			Type:       ContentToolResult,
+			ToolCallID: toolUseID,
+			SubBlocks:  resultSubBlocks,
+			IsError:    isError,
+		}, nil
+	case "thinking":
+		return ContentBlock{
+			Type:     ContentThinking,
+			Thinking: thinkingStr,
+			Replay: ThinkingReplay{
+				Source:    ThinkingSourceAnthropic,
+				Signature: sigStr,
+			},
+		}, nil
+	default:
+		return ContentBlock{}, NewInvalidRequestError("unsupported anthropic content block type "+bType, "messages")
+	}
+}
+
+func decodeAnthropicTool(cur *jsonx.Cursor) (Tool, error) {
+	raw, err := cur.ReadRawValue()
+	if err != nil {
+		return Tool{}, err
+	}
+	sub := jsonx.NewCursor(raw)
+	var tType string
+	var out Tool
+	out.RawConfig = raw
+
+	if err := sub.ReadObject(func(key []byte) error {
+		switch string(key) {
+		case "type":
+			v, e := sub.ReadString()
+			tType = v
+			return e
+		case "name":
+			v, e := sub.ReadString()
+			out.Name = v
+			return e
+		case "description":
+			v, e := sub.ReadString()
+			out.Description = v
+			return e
+		case "input_schema":
+			rawSchema, e := sub.ReadRawValue()
+			out.Parameters = rawSchema
+			return e
+		default:
+			if tType == "" || tType == "custom" {
+				return NewInvalidRequestError("unknown field "+string(key)+" in anthropic tool", "tools")
+			}
+			return sub.SkipValue()
+		}
+	}); err != nil {
+		return Tool{}, err
+	}
+
+	switch {
+	case tType == "" || tType == "custom":
+		if out.Name == "" {
+			return Tool{}, NewInvalidRequestError("anthropic tool requires name", "tools")
+		}
+		out.Type = ToolFunction
+	case strings.HasPrefix(tType, "web_search"):
+		out.Type = ToolWebSearch
+	case strings.HasPrefix(tType, "computer"):
+		out.Type = ToolComputerUse
+	case strings.HasPrefix(tType, "bash"), strings.HasPrefix(tType, "code_execution"):
+		out.Type = ToolCodeInterpreter
+	default:
+		return Tool{}, NewInvalidRequestError("unsupported anthropic tool type "+tType, "tools")
+	}
+	return out, nil
+}
+
+func decodeAnthropicToolChoice(cur *jsonx.Cursor, req *Request) error {
+	var tcType, tcName string
+	var disableParallel *bool
+	err := cur.ReadObject(func(key []byte) error {
+		switch string(key) {
+		case "type":
+			v, e := cur.ReadString()
+			tcType = v
+			return e
+		case "name":
+			v, e := cur.ReadString()
+			tcName = v
+			return e
+		case "disable_parallel_tool_use":
+			v, e := cur.ReadBool()
+			disableParallel = &v
+			return e
+		default:
+			return NewInvalidRequestError("unknown field "+string(key)+" in tool_choice", "tool_choice")
+		}
+	})
+	if err != nil {
+		return err
+	}
+	switch tcType {
+	case "auto":
+		req.ToolChoice = ToolChoice{Mode: ToolChoiceAuto}
+	case "none":
+		req.ToolChoice = ToolChoice{Mode: ToolChoiceNone}
+	case "any":
+		req.ToolChoice = ToolChoice{Mode: ToolChoiceRequired}
+	case "tool":
+		if tcName == "" {
+			return NewInvalidRequestError("tool_choice type='tool' requires name", "tool_choice")
+		}
+		req.ToolChoice = ToolChoice{Mode: ToolChoiceTool, Name: tcName}
+	default:
+		return NewInvalidRequestError("unsupported anthropic tool_choice type "+tcType, "tool_choice")
+	}
+	if disableParallel != nil && req.ParallelToolCalls == nil {
+		allowed := !*disableParallel
+		req.ParallelToolCalls = &allowed
+	}
+	return nil
+}
+
+func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
+	msgs, err := req.MessagesWithInstructions()
+	if err != nil {
+		return nil, err
+	}
+
+	var sysBlocks []RawText
+	var conv []Message
+	for _, m := range msgs {
+		switch m.Role {
+		case RoleDeveloper:
+			return nil, NewUnsupportedCapabilityError("developer role is not supported on anthropic_messages")
+		case RoleSystem:
+			for _, b := range m.Content {
+				if b.Type == ContentText {
+					sysBlocks = append(sysBlocks, b.Text)
+				}
+			}
+		default:
+			for _, b := range m.Content {
+				if b.Type == ContentThinking && b.Replay.Source != ThinkingSourceAnthropic {
+					return nil, NewInvalidRequestError("thinking block without anthropic signature replay cannot be sent to anthropic_messages", "messages")
+				}
+				if b.Type == ContentRefusal {
+					return nil, NewUnsupportedCapabilityError("refusal blocks are not supported on anthropic_messages")
+				}
+			}
+			conv = append(conv, m)
+		}
+	}
+
+	grouped := GroupToolTurns(conv)
+
+	dst = append(dst, '{')
+	comma := false
+	commaPtr := &comma
+
+	dst = commaPrefix(dst, commaPtr)
+	dst = append(dst, `"model":`...)
+	dst = jsonx.AppendEscapedJSONString(dst, req.Model)
+
+	maxTok := 4096
+	if req.MaxTokens != nil {
+		maxTok = *req.MaxTokens
+	}
+	dst = commaPrefix(dst, commaPtr)
+	dst = append(dst, `"max_tokens":`...)
+	dst = strconv.AppendInt(dst, int64(maxTok), 10)
+
+	if len(sysBlocks) > 0 {
+		dst = commaPrefix(dst, commaPtr)
+		dst = append(dst, `"system":`...)
+		dst = jsonx.WriteConcatJSONString(dst, sysBlocks...)
+	}
+
+	dst = commaPrefix(dst, commaPtr)
+	dst = append(dst, `"messages":[`...)
+	for i, m := range grouped {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		roleStr := "user"
+		if m.Role == RoleAssistant {
+			roleStr = "assistant"
+		}
+		dst = append(dst, `{"role":"`...)
+		dst = append(dst, roleStr...)
+		dst = append(dst, `","content":[`...)
+		for j, b := range m.Content {
+			if j > 0 {
+				dst = append(dst, ',')
+			}
+			var bErr error
+			dst, bErr = encodeAnthropicBlock(dst, b)
+			if bErr != nil {
+				return nil, bErr
+			}
+		}
+		dst = append(dst, `]}`...)
+	}
+	dst = append(dst, ']')
+
+	if req.Stream {
+		dst = commaPrefix(dst, commaPtr)
+		dst = append(dst, `"stream":true`...)
+	}
+	dst = appendOptionalFloatField(dst, commaPtr, "temperature", req.Temperature)
+	dst = appendOptionalFloatField(dst, commaPtr, "top_p", req.TopP)
+	if len(req.Stop) > 0 {
+		dst = commaPrefix(dst, commaPtr)
+		dst = append(dst, `"stop_sequences":[`...)
+		for i, s := range req.Stop {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			dst = jsonx.AppendEscapedJSONString(dst, s)
+		}
+		dst = append(dst, ']')
+	}
+
+	if len(req.Tools) > 0 {
+		dst = commaPrefix(dst, commaPtr)
+		dst = append(dst, `"tools":[`...)
+		for i, t := range req.Tools {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			if t.Type != ToolFunction && len(t.RawConfig) > 0 {
+				dst = append(dst, t.RawConfig...)
+				continue
+			}
+			switch t.Type {
+			case ToolFunction:
+				dst = append(dst, `{"name":`...)
+				dst = jsonx.AppendEscapedJSONString(dst, t.Name)
+				if t.Description != "" {
+					dst = append(dst, `,"description":`...)
+					dst = jsonx.AppendEscapedJSONString(dst, t.Description)
+				}
+				dst = append(dst, `,"input_schema":`...)
+				if len(t.Parameters) > 0 {
+					dst = append(dst, t.Parameters...)
+				} else {
+					dst = append(dst, `{"type":"object"}`...)
+				}
+				dst = append(dst, '}')
+			case ToolWebSearch:
+				dst = append(dst, `{"type":"web_search_20250305","name":"web_search"}`...)
+			case ToolComputerUse:
+				dst = append(dst, `{"type":"computer_20250124","name":"computer"}`...)
+			case ToolCodeInterpreter:
+				dst = append(dst, `{"type":"code_execution_20250522","name":"code_execution"}`...)
+			case ToolFileSearch:
+				return nil, NewUnsupportedCapabilityError("hosted file_search is not supported on anthropic_messages")
+			}
+		}
+		dst = append(dst, ']')
+	}
+
+	if req.ToolChoice.Mode != ToolChoiceUnset || (req.ParallelToolCalls != nil && !*req.ParallelToolCalls) {
+		dst = commaPrefix(dst, commaPtr)
+		dst = append(dst, `"tool_choice":{`...)
+		tcMode := "auto"
+		switch req.ToolChoice.Mode {
+		case ToolChoiceNone:
+			tcMode = "none"
+		case ToolChoiceRequired:
+			tcMode = "any"
+		case ToolChoiceTool:
+			tcMode = "tool"
+		}
+		dst = append(dst, `"type":"`...)
+		dst = append(dst, tcMode...)
+		dst = append(dst, '"')
+		if req.ToolChoice.Mode == ToolChoiceTool {
+			dst = append(dst, `,"name":`...)
+			dst = jsonx.AppendEscapedJSONString(dst, req.ToolChoice.Name)
+		}
+		if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && req.ToolChoice.Mode != ToolChoiceNone {
+			dst = append(dst, `,"disable_parallel_tool_use":true`...)
+		}
+		dst = append(dst, '}')
+	}
+
+	dst = append(dst, '}')
+	return dst, nil
+}
+
+func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
+	switch b.Type {
+	case ContentText:
+		dst = append(dst, `{"type":"text","text":`...)
+		dst = b.Text.WriteJSONString(dst)
+		dst = append(dst, '}')
+	case ContentImage:
+		dst = append(dst, `{"type":"image","source":`...)
+		dst = appendAnthropicMediaSource(dst, b.Media)
+		dst = append(dst, '}')
+	case ContentFile:
+		dst = append(dst, `{"type":"document","source":`...)
+		dst = appendAnthropicMediaSource(dst, b.Media)
+		dst = append(dst, '}')
+	case ContentToolCall:
+		dst = append(dst, `{"type":"tool_use","id":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, b.ToolCallID)
+		dst = append(dst, `,"name":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, b.ToolName)
+		dst = append(dst, `,"input":`...)
+		if len(b.Arguments) > 0 {
+			dst = append(dst, b.Arguments...)
+		} else {
+			dst = append(dst, `{}`...)
+		}
+		dst = append(dst, '}')
+	case ContentToolResult:
+		dst = append(dst, `{"type":"tool_result","tool_use_id":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, b.ToolCallID)
+		if b.IsError {
+			dst = append(dst, `,"is_error":true`...)
+		}
+		dst = append(dst, `,"content":[`...)
+		for i, sub := range b.SubBlocks {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			var sErr error
+			dst, sErr = encodeAnthropicBlock(dst, sub)
+			if sErr != nil {
+				return nil, sErr
+			}
+		}
+		dst = append(dst, `]}`...)
+	case ContentThinking:
+		dst = append(dst, `{"type":"thinking","thinking":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, b.Thinking)
+		dst = append(dst, `,"signature":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, b.Replay.Signature)
+		dst = append(dst, '}')
+	case ContentRefusal:
+		return nil, NewUnsupportedCapabilityError("refusal blocks are not supported on anthropic_messages")
+	}
+	return dst, nil
+}
+
+func appendAnthropicMediaSource(dst []byte, m MediaSource) []byte {
+	if m.Kind == MediaURL {
+		dst = append(dst, `{"type":"url","url":`...)
+		dst = jsonx.AppendEscapedJSONString(dst, m.URL)
+		dst = append(dst, '}')
+		return dst
+	}
+	mime := m.MIMEType
+	if mime == "" {
+		mime = "image/png"
+	}
+	dst = append(dst, `{"type":"base64","media_type":`...)
+	dst = jsonx.AppendEscapedJSONString(dst, mime)
+	dst = append(dst, `,"data":`...)
+	dst = jsonx.AppendEscapedJSONString(dst, m.Data)
+	dst = append(dst, '}')
+	return dst
+}
+
+func decodeAnthropicResponse(body []byte) (*Response, error) {
+	cur := jsonx.NewCursor(body)
+	resp := &Response{
+		Message:      Message{Role: RoleAssistant},
+		FinishReason: FinishStop,
+	}
+	err := cur.ReadObject(func(key []byte) error {
+		switch string(key) {
+		case "id":
+			v, e := cur.ReadString()
+			resp.ID = v
+			return e
+		case "model":
+			v, e := cur.ReadString()
+			resp.Model = v
+			return e
+		case "content":
+			return cur.ReadArray(func(_ int) error {
+				blk, e := decodeAnthropicBlock(&cur)
+				if e == nil {
+					resp.Message.Content = append(resp.Message.Content, blk)
+				}
+				return e
+			})
+		case "stop_reason":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			sr, e := cur.ReadString()
+			if e == nil {
+				resp.FinishReason = mapAnthropicStopReason(sr)
+			}
+			return e
+		case "usage":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			u, e := decodeAnthropicUsage(&cur)
+			if e == nil {
+				resp.Usage = &u
+			}
+			return e
+		default:
+			return cur.SkipValue()
+		}
+	})
+	if err != nil {
+		return nil, NewProtocolViolationError(fmt.Sprintf("decode anthropic response: %v", err))
+	}
+	return resp, nil
+}
+
+func decodeAnthropicUsage(cur *jsonx.Cursor) (Usage, error) {
+	var u Usage
+	err := cur.ReadObject(func(key []byte) error {
+		switch string(key) {
+		case "input_tokens":
+			v, e := cur.ReadInt64()
+			if e == nil && v > 0 {
+				u.InputTokens = uint64(v)
+			}
+			return e
+		case "output_tokens":
+			v, e := cur.ReadInt64()
+			if e == nil && v > 0 {
+				u.OutputTokens = uint64(v)
+			}
+			return e
+		case "cache_read_input_tokens":
+			v, e := cur.ReadInt64()
+			if e == nil && v > 0 {
+				u.CacheReadTokens = uint64(v)
+			}
+			return e
+		case "cache_creation_input_tokens":
+			v, e := cur.ReadInt64()
+			if e == nil && v > 0 {
+				u.CacheWriteTokens = uint64(v)
+			}
+			return e
+		default:
+			return cur.SkipValue()
+		}
+	})
+	return u, err
+}
+
+func encodeAnthropicResponse(resp *Response, dst []byte) ([]byte, error) {
+	dst = append(dst, `{"id":`...)
+	dst = jsonx.AppendEscapedJSONString(dst, resp.ID)
+	dst = append(dst, `,"type":"message","role":"assistant","model":`...)
+	dst = jsonx.AppendEscapedJSONString(dst, resp.Model)
+	dst = append(dst, `,"content":[`...)
+	for i, b := range resp.Message.Content {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		if b.Type == ContentRefusal {
+			dst = append(dst, `{"type":"text","text":`...)
+			dst = b.Text.WriteJSONString(dst)
+			dst = append(dst, '}')
+			continue
+		}
+		var err error
+		dst, err = encodeAnthropicBlock(dst, b)
+		if err != nil {
+			return nil, err
+		}
+	}
+	dst = append(dst, `],"stop_reason":`...)
+	dst = jsonx.AppendEscapedJSONString(dst, mapFinishReasonToAnthropic(resp.FinishReason))
+	dst = append(dst, `,"stop_sequence":null`...)
+	if resp.Usage != nil {
+		dst = append(dst, `,"usage":`...)
+		dst = appendAnthropicUsage(dst, *resp.Usage)
+	}
+	dst = append(dst, '}')
+	return dst, nil
+}
+
+func appendAnthropicUsage(dst []byte, u Usage) []byte {
+	dst = append(dst, `{"input_tokens":`...)
+	dst = strconv.AppendUint(dst, u.InputTokens, 10)
+	dst = append(dst, `,"cache_creation_input_tokens":`...)
+	dst = strconv.AppendUint(dst, u.CacheWriteTokens, 10)
+	dst = append(dst, `,"cache_read_input_tokens":`...)
+	dst = strconv.AppendUint(dst, u.CacheReadTokens, 10)
+	dst = append(dst, `,"output_tokens":`...)
+	dst = strconv.AppendUint(dst, u.OutputTokens, 10)
+	dst = append(dst, '}')
+	return dst
+}
+
+func mapAnthropicStopReason(sr string) FinishReason {
+	switch sr {
+	case "max_tokens":
+		return FinishLength
+	case "tool_use":
+		return FinishToolCalls
+	case "refusal":
+		return FinishContentFilter
+	default:
+		return FinishStop
+	}
+}
+
+func mapFinishReasonToAnthropic(fr FinishReason) string {
+	switch fr {
+	case FinishLength:
+		return "max_tokens"
+	case FinishToolCalls:
+		return "tool_use"
+	case FinishContentFilter:
+		return "refusal"
+	default:
+		return "end_turn"
+	}
+}
+
+// --- Streaming Reader & Writer for anthropic_messages ---
+
+type anthropicStreamReader struct {
+	sse           *SseDecoder
+	blockTypes    map[int]ContentType
+	pendingUsage  *Usage
+	pendingFinish FinishReason
+	emittedDone   bool
+}
+
+func newAnthropicStreamReader() *anthropicStreamReader {
+	return &anthropicStreamReader{
+		sse:           NewSseDecoder(),
+		blockTypes:    make(map[int]ContentType),
+		pendingFinish: FinishStop,
+	}
+}
+
+func (r *anthropicStreamReader) Feed(chunk []byte, emit func(StreamEvent) error) error {
+	return r.sse.Feed(chunk, func(event, data []byte) error {
+		return r.handleEvent(string(event), data, emit)
+	})
+}
+
+func (r *anthropicStreamReader) Finish(emit func(StreamEvent) error) error {
+	if err := r.sse.Finish(); err != nil {
+		return err
+	}
+	return r.flushStop(emit)
+}
+
+func (r *anthropicStreamReader) flushStop(emit func(StreamEvent) error) error {
+	if r.emittedDone {
+		return nil
+	}
+	r.emittedDone = true
+	if r.pendingUsage != nil {
+		if err := emit(StreamEvent{Kind: EventUsage, Usage: r.pendingUsage}); err != nil {
+			return err
+		}
+		r.pendingUsage = nil
+	}
+	return emit(StreamEvent{Kind: EventResponseCompleted, FinishReason: r.pendingFinish})
+}
+
+func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit func(StreamEvent) error) error {
+	cur := jsonx.NewCursor(data)
+	switch eventName {
+	case "message_start":
+		var id, model string
+		var initUsage *Usage
+		if err := cur.ReadObject(func(key []byte) error {
+			if string(key) == "message" {
+				return cur.ReadObject(func(mk []byte) error {
+					switch string(mk) {
+					case "id":
+						v, e := cur.ReadString()
+						id = v
+						return e
+					case "model":
+						v, e := cur.ReadString()
+						model = v
+						return e
+					case "usage":
+						if cur.TryConsumeNull() {
+							return nil
+						}
+						u, e := decodeAnthropicUsage(&cur)
+						if e == nil {
+							initUsage = &u
+						}
+						return e
+					default:
+						return cur.SkipValue()
+					}
+				})
+			}
+			return cur.SkipValue()
+		}); err != nil {
+			return NewProtocolViolationError(fmt.Sprintf("parse anthropic message_start: %v", err))
+		}
+		if initUsage != nil {
+			r.pendingUsage = initUsage
+		}
+		return emit(StreamEvent{Kind: EventMessageStart, ResponseID: id, Model: model})
+
+	case "content_block_start":
+		var idx int
+		var blk ContentBlock
+		if err := cur.ReadObject(func(key []byte) error {
+			switch string(key) {
+			case "index":
+				v, e := cur.ReadInt()
+				idx = v
+				return e
+			case "content_block":
+				b, e := decodeAnthropicBlock(&cur)
+				blk = b
+				return e
+			default:
+				return cur.SkipValue()
+			}
+		}); err != nil {
+			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_start: %v", err))
+		}
+		r.blockTypes[idx] = blk.Type
+		return emit(StreamEvent{
+			Kind:       EventContentBlockStart,
+			BlockIndex: idx,
+			BlockType:  blk.Type,
+			ToolCallID: blk.ToolCallID,
+			ToolName:   blk.ToolName,
+			Replay:     ThinkingReplay{Source: ThinkingSourceAnthropic},
+		})
+
+	case "content_block_delta":
+		var idx int
+		var deltaType, text, thinking, sig, partialJSON string
+		if err := cur.ReadObject(func(key []byte) error {
+			switch string(key) {
+			case "index":
+				v, e := cur.ReadInt()
+				idx = v
+				return e
+			case "delta":
+				return cur.ReadObject(func(dk []byte) error {
+					switch string(dk) {
+					case "type":
+						v, e := cur.ReadString()
+						deltaType = v
+						return e
+					case "text":
+						v, e := cur.ReadString()
+						text = v
+						return e
+					case "thinking":
+						v, e := cur.ReadString()
+						thinking = v
+						return e
+					case "signature":
+						v, e := cur.ReadString()
+						sig = v
+						return e
+					case "partial_json":
+						v, e := cur.ReadString()
+						partialJSON = v
+						return e
+					default:
+						return cur.SkipValue()
+					}
+				})
+			default:
+				return cur.SkipValue()
+			}
+		}); err != nil {
+			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_delta: %v", err))
+		}
+		switch deltaType {
+		case "text_delta":
+			return emit(StreamEvent{Kind: EventContentBlockDelta, BlockIndex: idx, BlockType: ContentText, TextDelta: text})
+		case "thinking_delta":
+			return emit(StreamEvent{Kind: EventContentBlockDelta, BlockIndex: idx, BlockType: ContentThinking, Thinking: thinking})
+		case "signature_delta":
+			return emit(StreamEvent{Kind: EventThinkingSignatureDelta, BlockIndex: idx, BlockType: ContentThinking, Signature: sig})
+		case "input_json_delta":
+			return emit(StreamEvent{Kind: EventToolInputDelta, BlockIndex: idx, ToolArgsJSON: partialJSON})
+		}
+		return nil
+
+	case "content_block_stop":
+		var idx int
+		if err := cur.ReadObject(func(key []byte) error {
+			if string(key) == "index" {
+				v, e := cur.ReadInt()
+				idx = v
+				return e
+			}
+			return cur.SkipValue()
+		}); err != nil {
+			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_stop: %v", err))
+		}
+		return emit(StreamEvent{Kind: EventContentBlockStop, BlockIndex: idx, BlockType: r.blockTypes[idx]})
+
+	case "message_delta":
+		var stopReason string
+		var deltaUsage *Usage
+		if err := cur.ReadObject(func(key []byte) error {
+			switch string(key) {
+			case "delta":
+				return cur.ReadObject(func(dk []byte) error {
+					if string(dk) == "stop_reason" && !cur.TryConsumeNull() {
+						v, e := cur.ReadString()
+						stopReason = v
+						return e
+					}
+					return cur.SkipValue()
+				})
+			case "usage":
+				if cur.TryConsumeNull() {
+					return nil
+				}
+				u, e := decodeAnthropicUsage(&cur)
+				if e == nil {
+					deltaUsage = &u
+				}
+				return e
+			default:
+				return cur.SkipValue()
+			}
+		}); err != nil {
+			return NewProtocolViolationError(fmt.Sprintf("parse anthropic message_delta: %v", err))
+		}
+		if stopReason != "" {
+			r.pendingFinish = mapAnthropicStopReason(stopReason)
+		}
+		if deltaUsage != nil {
+			if r.pendingUsage == nil {
+				r.pendingUsage = deltaUsage
+			} else {
+				if deltaUsage.InputTokens > 0 {
+					r.pendingUsage.InputTokens = deltaUsage.InputTokens
+				}
+				if deltaUsage.CacheReadTokens > 0 {
+					r.pendingUsage.CacheReadTokens = deltaUsage.CacheReadTokens
+				}
+				if deltaUsage.CacheWriteTokens > 0 {
+					r.pendingUsage.CacheWriteTokens = deltaUsage.CacheWriteTokens
+				}
+				if deltaUsage.OutputTokens > 0 {
+					r.pendingUsage.OutputTokens = deltaUsage.OutputTokens
+				}
+			}
+		}
+		return nil
+
+	case "message_stop":
+		return r.flushStop(emit)
+
+	case "error":
+		r.emittedDone = true
+		ev := decodeAnthropicError(502, data)
+		return emit(StreamEvent{Kind: EventError, Error: &ev})
+	}
+	return nil
+}
+
+type anthropicStreamWriter struct {
+	ctx        StreamWriteContext
+	respID     string
+	started    bool
+	openBlocks map[int]bool
+	lastUsage  *Usage
+	terminated bool
+}
+
+func newAnthropicStreamWriter(ctx StreamWriteContext) *anthropicStreamWriter {
+	return &anthropicStreamWriter{
+		ctx:        ctx,
+		openBlocks: make(map[int]bool),
+	}
+}
+
+func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
+	if ev.ResponseID != "" && w.respID == "" {
+		w.respID = ev.ResponseID
+	}
+	switch ev.Kind {
+	case EventResponseStart, EventMessageStart:
+		if !w.started {
+			w.started = true
+			id := w.respID
+			if id == "" {
+				id = "msg_hyperllm"
+			}
+			p := fmt.Sprintf(`{"type":"message_start","message":{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"usage":{"input_tokens":0,"output_tokens":0}}}`,
+				string(jsonx.AppendEscapedJSONString(nil, id)),
+				string(jsonx.AppendEscapedJSONString(nil, w.ctx.Model)))
+			dst = AppendSSENamedFrame(dst, "message_start", []byte(p))
+		}
+	case EventContentBlockStart:
+		w.openBlocks[ev.BlockIndex] = true
+		var blkJSON string
+		switch ev.BlockType {
+		case ContentToolCall:
+			blkJSON = fmt.Sprintf(`{"type":"tool_use","id":%s,"name":%s,"input":{}}`,
+				string(jsonx.AppendEscapedJSONString(nil, ev.ToolCallID)),
+				string(jsonx.AppendEscapedJSONString(nil, ev.ToolName)))
+		case ContentThinking:
+			blkJSON = `{"type":"thinking","thinking":"","signature":""}`
+		default:
+			blkJSON = `{"type":"text","text":""}`
+		}
+		p := fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":%s}`, ev.BlockIndex, blkJSON)
+		dst = AppendSSENamedFrame(dst, "content_block_start", []byte(p))
+
+	case EventContentBlockDelta:
+		if !w.openBlocks[ev.BlockIndex] {
+			w.openBlocks[ev.BlockIndex] = true
+			initBlk := `{"type":"text","text":""}`
+			if ev.BlockType == ContentThinking {
+				initBlk = `{"type":"thinking","thinking":"","signature":""}`
+			}
+			dst = AppendSSENamedFrame(dst, "content_block_start",
+				fmt.Appendf(nil, `{"type":"content_block_start","index":%d,"content_block":%s}`, ev.BlockIndex, initBlk))
+		}
+		if ev.BlockType == ContentThinking {
+			txt := ev.Thinking
+			if txt == "" {
+				txt = ev.TextDelta
+			}
+			p := fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"thinking_delta","thinking":%s}}`,
+				ev.BlockIndex, string(jsonx.AppendEscapedJSONString(nil, txt)))
+			dst = AppendSSENamedFrame(dst, "content_block_delta", []byte(p))
+		} else {
+			p := fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"text_delta","text":%s}}`,
+				ev.BlockIndex, string(jsonx.AppendEscapedJSONString(nil, ev.TextDelta)))
+			dst = AppendSSENamedFrame(dst, "content_block_delta", []byte(p))
+		}
+
+	case EventThinkingSignatureDelta:
+		p := fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"signature_delta","signature":%s}}`,
+			ev.BlockIndex, string(jsonx.AppendEscapedJSONString(nil, ev.Signature)))
+		dst = AppendSSENamedFrame(dst, "content_block_delta", []byte(p))
+
+	case EventToolInputDelta:
+		p := fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":%s}}`,
+			ev.BlockIndex, string(jsonx.AppendEscapedJSONString(nil, ev.ToolArgsJSON)))
+		dst = AppendSSENamedFrame(dst, "content_block_delta", []byte(p))
+
+	case EventContentBlockStop:
+		if w.openBlocks[ev.BlockIndex] {
+			delete(w.openBlocks, ev.BlockIndex)
+			p := fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, ev.BlockIndex)
+			dst = AppendSSENamedFrame(dst, "content_block_stop", []byte(p))
+		}
+
+	case EventUsage:
+		if ev.Usage != nil {
+			u := *ev.Usage
+			w.lastUsage = &u
+		}
+
+	case EventResponseCompleted:
+		if ev.Usage != nil {
+			u := *ev.Usage
+			w.lastUsage = &u
+		}
+		if !w.terminated {
+			w.terminated = true
+			for idx := range w.openBlocks {
+				dst = AppendSSENamedFrame(dst, "content_block_stop", fmt.Appendf(nil, `{"type":"content_block_stop","index":%d}`, idx))
+			}
+			clear(w.openBlocks)
+			var usageField string
+			if w.lastUsage != nil {
+				usageField = string(appendAnthropicUsage(nil, *w.lastUsage))
+			} else {
+				usageField = `{"input_tokens":0,"output_tokens":0}`
+			}
+			p := fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%s,"stop_sequence":null},"usage":%s}`,
+				string(jsonx.AppendEscapedJSONString(nil, mapFinishReasonToAnthropic(ev.FinishReason))),
+				usageField)
+			dst = AppendSSENamedFrame(dst, "message_delta", []byte(p))
+			dst = AppendSSENamedFrame(dst, "message_stop", []byte(`{"type":"message_stop"}`))
+		}
+
+	case EventError:
+		if !w.terminated {
+			w.terminated = true
+			if ev.Error != nil {
+				_, errJSON := EncodeError(ProtocolAnthropicMessages, *ev.Error, nil)
+				dst = AppendSSENamedFrame(dst, "error", errJSON)
+			}
+		}
+	}
+	return dst, nil
+}
