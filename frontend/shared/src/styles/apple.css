@@ -99,7 +99,7 @@
 
   /* Text & subtle internal dividers (WCAG AA >= 4.5:1 verified via contrast.mjs) */
   --label: light-dark(#000000, #ffffff);
-  --label-2: light-dark(rgba(60, 60, 67, 0.73), rgba(235, 235, 245, 0.65));
+  --label-2: light-dark(rgba(60, 60, 67, 0.76), rgba(235, 235, 245, 0.65));
   --label-3: light-dark(rgba(60, 60, 67, 0.3), rgba(235, 235, 245, 0.3));
   --label-4: light-dark(rgba(60, 60, 67, 0.18), rgba(235, 235, 245, 0.16));
   --placeholder: light-dark(rgba(60, 60, 67, 0.76), rgba(235, 235, 245, 0.65));

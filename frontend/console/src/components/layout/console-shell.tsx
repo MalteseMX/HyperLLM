@@ -64,72 +64,74 @@ export function ConsoleShell() {
           </div>
         }
         sidebarTopSlot={(collapsed) => (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              aria-label="切换当前工作区"
-              className={cn(
-                'flex w-full cursor-pointer items-center rounded-[12px] bg-(--bg-grouped) px-2.5 py-2 text-left transition-colors hover:bg-(--fill-2) outline-none focus-visible:ring-2 focus-visible:ring-(--accent)',
-                collapsed ? 'justify-center px-0' : 'justify-between gap-2',
-              )}
-            >
-              {collapsed ? (
-                <span className="flex size-7 items-center justify-center rounded-[8px] bg-(--accent-fill)/15 text-xs font-bold text-(--accent-text)">
-                  {activeWorkspace?.name.slice(0, 1).toUpperCase() ?? '+'}
-                </span>
-              ) : (
-                <>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13px] font-semibold text-foreground">
-                        {activeWorkspace?.name ?? '选择工作区'}
-                      </span>
-                      {activeWorkspace?.zdr_enabled ? (
-                        <ShieldCheck
-                          className="size-3.5 shrink-0 text-(--accent-text)"
-                          aria-label="已开启 ZDR"
-                        />
-                      ) : null}
-                    </div>
-                    <div className="truncate font-mono text-[11px] text-muted-foreground">
-                      {activeWorkspace ? activeWorkspace.slug : '暂无工作区'}
-                    </div>
-                  </div>
-                  <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
-                </>
-              )}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="right" className="w-60">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>我的工作区</DropdownMenuLabel>
-                {workspaces.length === 0 ? (
-                  <div className="px-2.5 py-2 text-xs text-muted-foreground">暂无加入的工作区</div>
-                ) : (
-                  workspaces.map((ws) => (
-                    <DropdownMenuItem
-                      key={ws.id}
-                      onClick={() => setActiveWorkspaceId(ws.id)}
-                      className="flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-medium">{ws.name}</div>
-                        <div className="truncate font-mono text-[10px] text-muted-foreground">
-                          {ws.slug}
-                        </div>
-                      </div>
-                      {ws.id === activeWorkspaceId ? (
-                        <Check className="size-3.5 shrink-0 text-(--accent-text)" />
-                      ) : null}
-                    </DropdownMenuItem>
-                  ))
+          <div className="px-3 pb-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="切换当前工作区"
+                className={cn(
+                  'flex w-full cursor-pointer items-center rounded-[12px] bg-(--bg-grouped) px-2.5 py-2 text-left transition-colors hover:bg-(--fill-2) outline-none focus-visible:ring-2 focus-visible:ring-(--accent)',
+                  collapsed ? 'justify-center px-0' : 'justify-between gap-2',
                 )}
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => setCreateOpen(true)}>
-                <Plus className="size-3.5" />
-                <span>新建工作区…</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              >
+                {collapsed ? (
+                  <span className="flex size-7 items-center justify-center rounded-[8px] bg-(--accent-fill)/15 text-xs font-bold text-(--accent-text)">
+                    {activeWorkspace?.name.slice(0, 1).toUpperCase() ?? '+'}
+                  </span>
+                ) : (
+                  <>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[13px] font-semibold text-foreground">
+                          {activeWorkspace?.name ?? '选择工作区'}
+                        </span>
+                        {activeWorkspace?.zdr_enabled ? (
+                          <ShieldCheck
+                            className="size-3.5 shrink-0 text-(--accent-text)"
+                            aria-label="已开启 ZDR"
+                          />
+                        ) : null}
+                      </div>
+                      <div className="truncate font-mono text-[11px] text-muted-foreground">
+                        {activeWorkspace ? activeWorkspace.slug : '暂无工作区'}
+                      </div>
+                    </div>
+                    <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
+                  </>
+                )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" side="right" className="w-60">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>我的工作区</DropdownMenuLabel>
+                  {workspaces.length === 0 ? (
+                    <div className="px-2.5 py-2 text-xs text-muted-foreground">暂无加入的工作区</div>
+                  ) : (
+                    workspaces.map((ws) => (
+                      <DropdownMenuItem
+                        key={ws.id}
+                        onClick={() => setActiveWorkspaceId(ws.id)}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-medium">{ws.name}</div>
+                          <div className="truncate font-mono text-[10px] text-muted-foreground">
+                            {ws.slug}
+                          </div>
+                        </div>
+                        {ws.id === activeWorkspaceId ? (
+                          <Check className="size-3.5 shrink-0 text-(--accent-text)" />
+                        ) : null}
+                      </DropdownMenuItem>
+                    ))
+                  )}
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => setCreateOpen(true)}>
+                  <Plus className="size-3.5" />
+                  <span>新建工作区…</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         )}
       />
 

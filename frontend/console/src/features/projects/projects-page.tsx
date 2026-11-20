@@ -192,7 +192,7 @@ export function ProjectsPage() {
                     className={cn(
                       'w-full rounded-[12px] px-3 py-2.5 text-left transition-colors',
                       selected
-                        ? 'bg-(--sidebar-selected-bg) text-(--sidebar-selected-fg)'
+                        ? 'bg-(--status-info-bg) text-(--accent-text)'
                         : 'hover:bg-(--fill-2)',
                     )}
                   >
@@ -203,7 +203,7 @@ export function ProjectsPage() {
                     <div
                       className={cn(
                         'mt-1 truncate font-mono text-[11px]',
-                        selected ? 'text-(--sidebar-selected-fg)/80' : 'text-muted-foreground',
+                        selected ? 'text-(--accent-text)/85' : 'text-muted-foreground',
                       )}
                     >
                       {proj.slug}
