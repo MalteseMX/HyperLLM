@@ -1,0 +1,393 @@
+/*
+ * HyperLLM Apple HIG Design Tokens & Base Styles
+ * Aligned with apple-design/references/tokens.md, dark-mode.md, materials.md,
+ * Modern Web Guidance, and Yuki Admin visual elevation semantics.
+ */
+
+/* Base UI data-attribute custom variants for Tailwind v4 */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-checked {
+  &:where([data-state="checked"]),
+  &:where([data-checked]:not([data-checked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-unchecked {
+  &:where([data-state="unchecked"]),
+  &:where([data-unchecked]:not([data-unchecked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-selected {
+  &:where([data-selected="true"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}
+
+/* Tailwind dark: responds to explicit <meta name="color-scheme"> override AND system preference */
+@custom-variant dark {
+  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not(:has(> head > meta[name="color-scheme"][content="light"])) *) {
+      @slot;
+    }
+  }
+}
+
+/* ---------- Apple HIG Web Tokens (System default + explicit light/dark override) ---------- */
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  /* Semantic surfaces: elevation via luminance, not box borders */
+  --bg: light-dark(#ffffff, #000000);
+  --bg-2: light-dark(#f2f2f7, #1c1c1e);
+  --bg-grouped: light-dark(#f2f2f7, #000000);
+  --bg-cell: light-dark(#ffffff, #1c1c1e);
+  --bg-elevated: light-dark(#ffffff, #2c2c2e);
+  --bg-sidebar: light-dark(#ebebf0, #141416);
+
+  /* Text & subtle internal dividers (WCAG AA >= 4.5:1 verified via contrast.mjs) */
+  --label: light-dark(#000000, #ffffff);
+  --label-2: light-dark(rgba(60, 60, 67, 0.73), rgba(235, 235, 245, 0.65));
+  --label-3: light-dark(rgba(60, 60, 67, 0.3), rgba(235, 235, 245, 0.3));
+  --label-4: light-dark(rgba(60, 60, 67, 0.18), rgba(235, 235, 245, 0.16));
+  --placeholder: light-dark(rgba(60, 60, 67, 0.76), rgba(235, 235, 245, 0.65));
+  --separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.38));
+
+  /* Neutral fills & controls */
+  --fill: light-dark(rgba(120, 120, 128, 0.18), rgba(120, 120, 128, 0.36));
+  --fill-2: light-dark(rgba(120, 120, 128, 0.11), rgba(120, 120, 128, 0.24));
+  --switch-off: light-dark(#e9e9eb, #39393d);
+  --segment-selected: light-dark(#ffffff, #48484a);
+  --segment-track: light-dark(rgba(118, 118, 128, 0.12), rgba(118, 118, 128, 0.24));
+
+  /* Apple system accent & semantic signals */
+  --accent: light-dark(#007aff, #0a84ff);
+  --accent-fill: light-dark(#0071ec, #0974df);
+  --accent-text: light-dark(#0062ce, #3f9eff);
+  --red: light-dark(#ff3b30, #ff453a);
+  --red-fill: light-dark(#de332a, #d83b31);
+  --green: light-dark(#34c759, #30d158);
+  --orange: light-dark(#ff9500, #ff9f0a);
+  --gray: #8e8e93;
+
+  /* Verified >= 4.5:1 status badge foregrounds & soft tints */
+  --status-success-fg: light-dark(#1a7f37, #30d158);
+  --status-success-bg: light-dark(rgba(52, 199, 89, 0.13), rgba(48, 209, 88, 0.16));
+  --status-warning-fg: light-dark(#9a5000, #ff9f0a);
+  --status-warning-bg: light-dark(rgba(255, 149, 0, 0.14), rgba(255, 159, 10, 0.18));
+  --status-danger-fg: light-dark(#c7231a, #ff6961);
+  --status-danger-bg: light-dark(rgba(255, 59, 48, 0.12), rgba(255, 69, 58, 0.18));
+  --status-info-fg: light-dark(#0062ce, #3f9eff);
+  --status-info-bg: light-dark(rgba(0, 122, 255, 0.11), rgba(10, 132, 255, 0.18));
+
+  /* Liquid Glass functional layer (ONLY for scrolled Toolbar & Command Palette) */
+  --glass-bg: light-dark(rgba(242, 242, 247, 0.78), rgba(20, 20, 22, 0.78));
+  --glass-border: light-dark(rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.1));
+  --glass-highlight: light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.08));
+
+  /* Soft tactile shadows (light default; dark overrides below) */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 16px rgba(0, 0, 0, 0.025);
+  --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.04);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-popover: 0 12px 36px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.05);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.16), 0 4px 16px rgba(0, 0, 0, 0.06);
+  --shadow-scroll-edge: 0 1px 0 rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.04);
+
+  /* Scrollbar tokens */
+  --scrollbar-thumb: light-dark(#86868b, #7c7c84);
+  --scrollbar-track: transparent;
+
+  /* Radii & motion */
+  --radius: 0.75rem;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Bridge Apple semantic tokens to Tailwind utilities */
+  --background: var(--bg-grouped);
+  --foreground: var(--label);
+  --card: var(--bg-cell);
+  --card-foreground: var(--label);
+  --popover: var(--bg-elevated);
+  --popover-foreground: var(--label);
+  --primary: var(--accent-fill);
+  --primary-foreground: #ffffff;
+  --secondary: var(--fill-2);
+  --secondary-foreground: var(--label);
+  --muted: var(--fill-2);
+  --muted-foreground: var(--label-2);
+  --accent-surface: var(--fill-2);
+  --accent-foreground: var(--label);
+  --destructive: var(--red-fill);
+  --destructive-foreground: #ffffff;
+  --border: var(--separator);
+  --input: var(--fill-2);
+  --ring: var(--accent);
+
+  --chart-1: light-dark(#0071ec, #3f9eff);
+  --chart-2: light-dark(#0088ff, #0a84ff);
+  --chart-3: light-dark(#34c759, #30d158);
+  --chart-4: light-dark(#ff9500, #ff9f0a);
+  --chart-5: light-dark(#6155f5, #6d7cff);
+}
+
+/* ---------- Non-color Dark Shadows (follow both system dark & explicit override) ---------- */
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --shadow-card: none;
+    --shadow-card-hover: 0 4px 20px rgba(0, 0, 0, 0.35);
+    --shadow-control: none;
+    --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.55);
+    --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.7);
+    --shadow-scroll-edge: 0 1px 0 rgba(255, 255, 255, 0.07), 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  --shadow-card: none;
+  --shadow-card-hover: 0 4px 20px rgba(0, 0, 0, 0.35);
+  --shadow-control: none;
+  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.7);
+  --shadow-scroll-edge: 0 1px 0 rgba(255, 255, 255, 0.07), 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+/* ---------- Accessibility: Increase Contrast ---------- */
+@media (prefers-contrast: more) {
+  :root {
+    --label-2: light-dark(rgba(60, 60, 67, 0.86), rgba(235, 235, 245, 0.88));
+    --label-3: light-dark(rgba(60, 60, 67, 0.7), rgba(235, 235, 245, 0.7));
+    --separator: light-dark(rgba(60, 60, 67, 0.55), rgba(235, 235, 245, 0.45));
+    --scrollbar-thumb: light-dark(#000000, #ffffff);
+    --scrollbar-track: light-dark(#ffffff, #1c1c1e);
+  }
+}
+
+/* ---------- Accessibility: Reduce Transparency ---------- */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-bg: var(--bg-elevated);
+  }
+  .apple-glass {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: var(--bg-elevated) !important;
+  }
+}
+
+/* ---------- Accessibility: Reduce Motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent-surface);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    * {
+      scrollbar-width: auto;
+    }
+    *::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    *::-webkit-scrollbar-button {
+      display: none;
+    }
+    *::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 9999px;
+    }
+    *::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+  }
+
+  html {
+    font-size: 100%;
+    -webkit-text-size-adjust: 100%;
+    accent-color: var(--accent);
+    @apply font-sans antialiased;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg-grouped);
+    color: var(--label);
+    text-rendering: optimizeLegibility;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2.5px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* Post-interaction validation feedback without disrupting initial typing */
+  :is(input, select, textarea):user-invalid {
+    box-shadow: inset 0 0 0 1.5px var(--red-fill);
+  }
+
+  /* Prevent scroll chaining beneath modal dialogs and floating sheets */
+  dialog:modal,
+  [data-slot="dialog-content"],
+  [data-slot="sheet-content"],
+  [data-slot="alert-dialog-content"] {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop,
+  [data-slot="dialog-overlay"],
+  [data-slot="sheet-overlay"],
+  [data-slot="alert-dialog-overlay"] {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Liquid Glass functional layer (ONLY for scrolled Toolbar & Command Palette) */
+.apple-glass {
+  background-color: var(--glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+/* Borderless surface elevation cards (Apple HIG: luminance + soft shadow, never hard borders) */
+.apple-surface {
+  background-color: var(--bg-cell);
+  box-shadow: var(--shadow-card);
+}
+
+/* Clean macOS table: subtle row dividers only, zero zebra+border clash */
+.apple-table tbody tr {
+  transition: background-color 120ms ease;
+}
+.apple-table tbody tr:hover {
+  background-color: var(--fill-2);
+}
+.apple-table tbody tr[data-selected="true"] {
+  background-color: var(--status-info-bg);
+}
+
+/* Skip link for keyboard navigation */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--accent-fill);
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: top 0.15s ease;
+}
+.skip-link:focus {
+  top: 12px;
+}
