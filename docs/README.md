@@ -192,9 +192,12 @@ HyperLLM/
 │           ├── adminhttp/          # Admin Gin 路由组、AdminAuth/SuperAdmin 中间件、DTO 与 Handlers
 │           ├── consolehttp/        # Console Gin 路由组、UserAuth/WorkspaceRBAC 中间件、DTO 与 Handlers
 │           └── gatewayhttp/        # 纯 net/http 推理入口 (/v1/*) 与运维端点 (/healthz /readyz /metrics)
-├── frontend/
-│   ├── admin/                      # Admin 管理后台前端 (React + TypeScript + Vite)
-│   └── console/                    # Console 租户控制台前端 (React + TypeScript + Vite)
+├── frontend/                       # pnpm Workspace 前端工程根目录
+│   ├── package.json                # 统一 typecheck / lint / test / build / dev 脚本
+│   ├── pnpm-workspace.yaml         # shared / admin / console 工作区清单
+│   ├── shared/                     # @hyperllm/shared Apple HIG 令牌、API 客户端、认证与通用 UI
+│   ├── admin/                      # Admin 管理后台前端 (:5173 -> /v1/admin/*, 63 接口)
+│   └── console/                    # Console 租户控制台前端 (:5174 -> /v1/console/*, 27 接口)
 ├── benchmark/
 │   ├── cmd/upstream/               # Linux io_uring 高吞吐模拟上游服务
 │   └── cmd/load/                   # 无锁对数直方图压测客户端

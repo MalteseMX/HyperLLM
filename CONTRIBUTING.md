@@ -124,7 +124,7 @@ the first byte. Release it before trying the next route.
 - 后端：
   - 必跑：`cd backend && go vet ./...`；
   - 若环境安装了 `golangci-lint`：`cd backend && golangci-lint run`。
-- 前端：运行 `package.json` 中定义的 lint 脚本，例如 `pnpm lint`；构建命令会执行 TypeScript 类型检查。
+- 前端：在 `frontend/` 下通过 `pnpm typecheck`（`tsc`）、`pnpm lint`（`oxlint`）与 `pnpm test`（`vitest run`）完成校验。
 - 不要引入新的编译警告；无法消除时在 PR 中说明。
 
 ### 2.4 首次安装依赖
@@ -135,11 +135,20 @@ the first byte. Release it before trying the next route.
 cd backend && go mod download
 ```
 
-前端命令执行前，如依赖未安装：
+前端命令执行前，在 `frontend/` 工作区根目录安装依赖：
 
 ```bash
-cd frontend/admin && pnpm install --frozen-lockfile
-cd frontend/console && pnpm install --frozen-lockfile
+cd frontend && pnpm install --frozen-lockfile
+```
+
+常用全量前端校验：
+
+```bash
+cd frontend
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build
 ```
 
 ## 3. 提交前检查清单

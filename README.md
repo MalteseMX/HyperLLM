@@ -29,8 +29,17 @@ HyperLLM 是面向高并发生产场景的**多协议大模型推理网关、实
 ## 常用验证命令
 
 ```bash
+# 后端 Go
 cd backend
 go test ./...
 go vet ./...
 sqlc generate
+
+# 前端 React (pnpm workspace)
+cd frontend
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build
 ```

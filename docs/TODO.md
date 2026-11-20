@@ -125,32 +125,32 @@
 ## 里程碑 6：双管理前端（React 19 + pnpm Workspace + Apple HIG）
 
 ### 6.1 `frontend/` Workspace 与 `frontend/shared`（`@hyperllm/shared`）
-- [ ] 初始化 `frontend/package.json`、`frontend/pnpm-workspace.yaml`（`shared` / `admin` / `console`）、统一 `typecheck` / `lint` / `test` / `build` 脚本与 `oxlint` 配置
-- [ ] Apple HIG 无边框亮度分层样式系统（Tailwind CSS v4 + `@theme inline` + `light-dark()` 语义 Token、`--bg-grouped` / `--bg-sidebar` / `--bg-cell` / `--bg-elevated`、Scroll-Edge `.apple-glass`、无障碍 `prefers-reduced-motion` / `prefers-reduced-transparency` / `prefers-contrast: more`、`scrollbar-color` 回退与 `skip-link`）
-- [ ] 零 FOUC 主题机制（`<meta name="color-scheme" content="light dark">` + `theme-init.js` + `ColorSchemeProvider` Smart Two-State 切换 / 菜单三态选择 / 跨标签页 `storage` 同步）
-- [ ] 基于 `@base-ui/react` 的 shadcn/ui Apple 定制原语（`Button`、`Card`、`Table`、`Input`、`Select`、`Switch`、`Dialog`、`AlertDialog`、悬浮圆角 `Sheet`、`DropdownMenu`、`Tooltip`、`Collapsible`、`Badge`、`Skeleton`、`Sonner`）
-- [ ] 通用业务与布局组件：`AppShell`（可折叠 `68px` Icon Rail + Scroll-Edge Liquid Glass Toolbar + 窄屏左侧 Sheet）、`CommandPalette`（`⌘K` Spotlight 毛玻璃命令面板）、`PageHeader`、`SegmentedControl`、`FilterBar`（`<search>` + IME 安全防抖）、`StatusBadge`（色彩 + 图标 + 文案）、`DiagnosticSection`、`ConfirmDialog`、`UnsavedChangesDialog`、`PaginationBar`（免 `COUNT(*)` `has_more`）、`QueryErrorCard`（含 `request_id` 与重试）、`EmptyState`、`ReadonlyNotice`
-- [ ] 共享认证与协议工具：全 `snake_case` `APIEnvelope<T>` / `PageResult<T>` 客户端、内存 Access Token + `localStorage` Refresh Token + 单飞 401 `refreshPromise` 并发刷新重放、`AuthSplash`、支持 HTTP 428 `second_factor_required`（6 位 TOTP + 10 位恢复码）的 `LoginPage`、右上角唤出的 `SecurityDrawer`（TOTP 配网/确认 + 恢复码生成）
-- [ ] 金融精度与通用 Hooks：零浮点十进制字符串金额格式化（去尾零保 2~8 位）、绝对本地时区时间格式化（`YYYY-MM-DD HH:mm:ss +08:00`）、`middleTruncate`、`useUrlFilters`、`useUnsavedGuard`、`useClipboard`
-- [ ] `shared` 单元测试（Vitest：单飞 401 刷新、428 状态机、金额/时间格式化、主题切换、IME FilterBar）与 `apple-design/scripts/contrast.mjs` 全量 `>= 4.5:1` 校验
+- [x] 初始化 `frontend/package.json`、`frontend/pnpm-workspace.yaml`（`shared` / `admin` / `console`）、统一 `typecheck` / `lint` / `test` / `build` 脚本与 `oxlint` 配置
+- [x] Apple HIG 无边框亮度分层样式系统（Tailwind CSS v4 + `@theme inline` + `light-dark()` 语义 Token、`--bg-grouped` / `--bg-sidebar` / `--bg-cell` / `--bg-elevated`、Scroll-Edge `.apple-glass`、无障碍 `prefers-reduced-motion` / `prefers-reduced-transparency` / `prefers-contrast: more`、`scrollbar-color` 回退与 `skip-link`）
+- [x] 零 FOUC 主题机制（`<meta name="color-scheme" content="light dark">` + `theme-init.js` + `ColorSchemeProvider` Smart Two-State 切换 / 菜单三态选择 / 跨标签页 `storage` 同步）
+- [x] 基于 `@base-ui/react` 的 shadcn/ui Apple 定制原语（`Button`、`Card`、`Table`、`Input`、`Select`、`Switch`、`Dialog`、`AlertDialog`、悬浮圆角 `Sheet`、`DropdownMenu`、`Tooltip`、`Collapsible`、`Badge`、`Skeleton`、`Sonner`）
+- [x] 通用业务与布局组件：`AppShell`（可折叠 `68px` Icon Rail + Scroll-Edge Liquid Glass Toolbar + 窄屏左侧 Sheet）、`CommandPalette`（`⌘K` Spotlight 毛玻璃命令面板）、`PageHeader`、`SegmentedControl`、`FilterBar`（`role="search"` + IME 安全防抖）、`StatusBadge`（色彩 + 图标 + 文案）、`DiagnosticSection`、`ConfirmDialog`、`UnsavedChangesDialog`、`PaginationBar`（免 `COUNT(*)` `has_more`）、`QueryErrorCard`（含 `request_id` 与重试）、`EmptyState`、`ReadonlyNotice`
+- [x] 共享认证与协议工具：全 `snake_case` `APIEnvelope<T>` / `PageResult<T>` 客户端、内存 Access Token + `localStorage` Refresh Token + 单飞 401 `refreshPromise` 并发刷新重放、`AuthSplash`、支持 HTTP 428 `second_factor_required`（6 位 TOTP + 10 位恢复码）的 `LoginView`、右上角唤出的 `SecurityDrawer`（TOTP 配网/确认 + 恢复码生成）
+- [x] 金融精度与通用 Hooks：零浮点十进制字符串金额格式化（去尾零保 2~8 位）、绝对本地时区时间格式化（`YYYY-MM-DD HH:mm:ss ±HH:MM`）、`middleTruncate`、`useUrlFilters`、`useUnsavedGuard`、`useClipboard`
+- [x] `shared` 单元测试（Vitest：单飞 401 刷新、428 状态机、金额/时间格式化、主题切换、IME FilterBar）与 `apple-design/scripts/contrast.mjs` 全量 `>= 4.5:1` 校验
 
 ### 6.2 `frontend/admin`（Admin 运营控制面，全量 63 接口）
-- [ ] 工程骨架、Vite `/api -> :8081/v1/admin` 代理、路由守卫、认证集成（登录/428/刷新/登出/`SecurityDrawer`）与全量 63 接口强类型 `src/lib/api/admin.ts`
-- [ ] 租户与账号域：`工作区与账务`（列表/新建；详情页 `SegmentedControl` 切 概览与 ZDR 开关 / 成员管理含最后一名 `owner` 422 保护 / 项目与 API Key 吊销 / 钱包开通、状态切换与人工调账 `WalletAdjustDialog` + 调账流水 / 工作区请求日志）、`用户与管理员`（`SegmentedControl` 切 租户用户 / 平台管理员，含 `super_admin` 写权限门禁与最后一人 422 保护）
-- [ ] 模型与路由域：单页 `SegmentedControl` 分区管理——供应商 CRUD（`base_url` 规范化提示 + AES 密钥旋转/清空）、上游模型 CRUD 与 19 项能力开关、模型组（5 种路由策略）与对外模型及 Priority 路由分桶表、价格版本（`downstream`/`provider` 历史与未来定时生效价目）
-- [ ] 观测与审计域：`请求日志抽查`（ClickHouse 筛选检索 + 右侧悬浮 `PayloadInspectorSheet` 原文双栏抽查，明示 `view_payload` 审计并优雅处理 `request_body_expired: true` 与 `DiagnosticSection`）、`安全审计`（`workspace_id` 与 `actor` 互斥分段查询 + Before/After Diff 抽屉）
-- [ ] Admin 关键页面与交互单元测试（Vitest + Testing Library）
+- [x] 工程骨架、Vite `/api -> :8081/v1/admin` 代理、路由守卫、认证集成（登录/428/刷新/登出/`SecurityDrawer`）与全量 63 接口强类型 `src/lib/api/admin.ts`
+- [x] 租户与账号域：`工作区与账务`（列表/新建；详情页 `SegmentedControl` 切 概览与 ZDR 开关 / 成员管理含最后一名 `owner` 422 保护 / 项目与 API Key 吊销 / 钱包开通、状态切换与人工调账 `WalletAdjustDialog` + 调账流水 / 工作区请求日志）、`用户与管理员`（`SegmentedControl` 切 租户用户 / 平台管理员，含 `super_admin` 写权限门禁与最后一人 422 保护）
+- [x] 模型与路由域：单页 `SegmentedControl` 分区管理——供应商 CRUD（`base_url` 规范化提示 + AES 密钥旋转/清空）、上游模型 CRUD 与 19 项能力开关、模型组（5 种路由策略）与对外模型及 Priority 路由分桶表、价格版本（`downstream`/`provider` 历史与未来定时生效价目）
+- [x] 观测与审计域：`请求日志抽查`（ClickHouse 筛选检索 + 右侧悬浮 `PayloadInspectorSheet` 原文双栏抽查，明示 `view_payload` 审计并优雅处理 `request_body_expired: true` 与 `DiagnosticSection`）、`安全审计`（`workspace_id` 与 `actor` 互斥分段查询 + Before/After Diff 抽屉）
+- [x] Admin 关键页面与交互单元测试（Vitest + Testing Library）
 
 ### 6.3 `frontend/console`（Console 租户控制面，全量 27 接口，物理 ZDR 隔离）
-- [ ] 工程骨架、Vite `/api -> :8082/v1/console` 代理、路由守卫、工作区上下文与三级 RBAC（`owner`/`admin`/`member`）门禁、全量 27 接口强类型 `src/lib/api/console.ts`（确保零 `payload`/`archive` 引用）
-- [ ] `概览与钱包`（侧栏顶部工作区切换器 + 新建工作区、工作区信息与 `admin`/`owner` 名称/`slug` 编辑、Redis 实时可用余额卡片；严禁暴露 `zdr_enabled`/`status`）
-- [ ] `项目与 API Key`（项目列表/新建/编辑/归档；`admin`/`owner` 创建 Key 时居中 Dialog 唯一一次明文展示与复制确认 + 吊销二次确认；`member` 展示 `ReadonlyNotice`）
-- [ ] `请求日志`（脱敏 ClickHouse 筛选与 `has_more` 分页，无上游渠道字段、无原文抽查入口）
-- [ ] `可用模型`（活跃对外模型目录与能力详情）与 `工作区成员`（邮箱直邀、三级角色调整与最后一名 `owner` 422 保护）
-- [ ] 个人资料编辑（`PATCH /me`）与 `SecurityDrawer`（TOTP 配网/确认、恢复码生成）
-- [ ] Console 关键页面与 RBAC 单元测试（Vitest + Testing Library）
+- [x] 工程骨架、Vite `/api -> :8082/v1/console` 代理、路由守卫、工作区上下文与三级 RBAC（`owner`/`admin`/`member`）门禁、全量 27 接口强类型 `src/lib/api/console.ts`（确保零 `payload`/`archive` 引用）
+- [x] `概览与钱包`（侧栏顶部工作区切换器 + 新建工作区、工作区信息与 `admin`/`owner` 名称/`slug` 编辑、Redis 实时可用余额卡片；严禁暴露 `zdr_enabled`/`status` 修改入口）
+- [x] `项目与 API Key`（项目列表/新建/编辑/归档；`admin`/`owner` 创建 Key 时居中 Dialog 唯一一次明文展示与复制确认 + 吊销二次确认；`member` 展示 `ReadonlyNotice`）
+- [x] `请求日志`（脱敏 ClickHouse 筛选与 `has_more` 分页，无上游渠道字段、无原文抽查入口）
+- [x] `可用模型`（活跃对外模型目录与能力详情）与 `工作区成员`（邮箱直邀、三级角色调整与最后一名 `owner` 422 保护）
+- [x] 个人资料编辑（`PATCH /me`）与 `SecurityDrawer`（TOTP 配网/确认、恢复码生成）
+- [x] Console 关键页面与 RBAC 单元测试（Vitest + Testing Library）
 
 ### 6.4 验收、联调与文档同步
-- [ ] 同步更新 `docs/control-plane-and-frontend.md`、`docs/README.md` 与 `CONTRIBUTING.md`（补充 `frontend/shared` workspace 说明与 `pnpm` 校验命令）
-- [ ] 全量静态与构建校验：`pnpm typecheck`（`tsc -b`）、`pnpm lint`（`oxlint`）、`pnpm test`（`vitest run`）、`pnpm build`、`contrast.mjs` 与 Console 零 `payload`/`archive` 依赖核验
-- [ ] 拉起本地 Go `admin`（`:8081`）与 `console`（`:8082`）控制面实测登录/428、工作区/路由/调账与日志抽查端到端闭环
+- [x] 同步更新 `docs/control-plane-and-frontend.md`、`docs/README.md`、`README.md` 与 `CONTRIBUTING.md`（补充 `frontend/shared` workspace 说明与 `pnpm` 校验命令）
+- [x] 全量静态与构建校验：`pnpm typecheck`（`tsc -b`）、`pnpm lint`（`oxlint`）、`pnpm test`（`vitest run`）、`pnpm build`、`contrast.mjs` 与 Console 零 `payload`/`archive` 依赖核验
+- [x] 拉起本地 Go `admin` 与 `console` 控制面及 Vite 代理实测登录/428、工作区/目录路由/调账幂等与脱敏日志/密钥端到端 API 闭环

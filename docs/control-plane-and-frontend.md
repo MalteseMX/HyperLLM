@@ -180,21 +180,22 @@ Admin（`internal/transport/adminhttp`）与 Console（`internal/transport/conso
 
 ---
 
-## 4. 双管理前端实现规范（`frontend/admin` & `frontend/console`）
+## 4. 双管理前端实现规范（`frontend/shared`、`frontend/admin` & `frontend/console`）
 
 ### 4.1 技术栈与状态管理原则
 
-- **核心依赖**：React 19 + TypeScript + Vite + `react-router` + `@tanstack/react-query` + `react-hook-form` + `zod` + `shadcn/ui`。
+- **工程结构与核心依赖**：`pnpm` Workspace 单仓管理 `@hyperllm/shared`（`frontend/shared`）、`@hyperllm/admin`（`frontend/admin`，Vite `:5173` `/api -> :8081/v1/admin`）与 `@hyperllm/console`（`frontend/console`，Vite `:5174` `/api -> :8082/v1/console`）；技术栈为 React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + `@base-ui/react`（shadcn 风格无障碍原语）+ `react-router` v8 + `@tanstack/react-query` v5 + `zod` + `lucide-react` + `sonner`。
+- **Apple HIG 视觉与零 FOUC 主题**：采用无边框亮度层级（`--bg-grouped` / `--bg-sidebar` / `--bg-cell` / `--bg-elevated`）、仅悬浮工具栏滚动吸附与 `⌘K` 命令面板使用 `.apple-glass`、原生 `light-dark()` + `<meta name="color-scheme">` + 同步 `theme-init.js`、以及 `contrast.mjs` WCAG `>= 4.5:1` 校验。
 - **API 契约对齐**：前端 API 类型与请求/响应解析直接遵循后端 `snake_case` 字段（如 `request_id`、`access_token`、`refresh_token`、`totp_code`、`recovery_code`、`has_more`）。
-- **无外部全局状态库**：服务端资源缓存统一归 TanStack Query 管理；Access Token 仅保存在模块内存变量，Refresh Token 保存在 `localStorage`。
-- **单飞 401 刷新拦截器（`src/lib/api/client.ts`）**：
+- **无外部全局状态库**：服务端资源缓存统一归 TanStack Query 管理，列表筛选优先通过 `useUrlFilters` 与 URL 查询参数同步；Access Token 仅保存在模块内存变量，Refresh Token 保存在独立 `localStorage` 键（`hyperllm.admin.refresh_token` / `hyperllm.console.refresh_token`）。
+- **单飞 401 刷新拦截器（`frontend/shared/src/lib/api-client.ts`）**：
   - 页面首次加载时若内存无 Access Token 但存在 Refresh Token，先阻塞完成一次 `POST /auth/refresh` 再挂载受保护路由（展示 `AuthSplash`）；
-  - 并发业务请求收到 `401` 时，共享同一个 `refreshPromise: Promise<TokenResponse> | null` 单飞刷新一次并自动重放原请求；若刷新失败则清空 `localStorage` 并跳转 `/login`。
+  - 并发业务请求收到 `401` 时，共享同一个 `refreshPromise: Promise<TokenResponseDTO> | null` 单飞刷新一次并自动重放原请求；若刷新失败则清空 `localStorage` 并跳转 `/login`。
 - **428 二步验证交互**：登录表单提交收到 `HTTP 428`（`code === "second_factor_required"`）时，密码仅保留在当前组件内存中，界面切换至 6 位 TOTP 输入框（附「无法使用验证器？使用恢复码」切换入口），携带 `totp_code` 或 `recovery_code` 再次提交至同一登录接口。
 - **展示格式化硬约束**：
-  - 时间统一格式化为带本地时区偏移的绝对时间 `YYYY-MM-DD HH:mm:ss +08:00`；
-  - 金额直接解析后端十进制字符串（去除多余尾零，保留 2~8 位小数），表格右对齐并启用 `tabular-nums` 等宽数字排版；
-  - 全部列表须完备覆盖 **Skeleton 加载态**、**带 `request_id` 与重试按钮的错误态**、以及**带下一步引导动作的空状态**。
+  - 时间统一格式化为带本地时区偏移的绝对时间 `YYYY-MM-DD HH:mm:ss ±HH:MM`（`frontend/shared/src/lib/datetime.ts`）；
+  - 金额通过十进制字符串解析（`frontend/shared/src/lib/money.ts`，严禁经过 `float64`），支持 $10^{-8}$ 精度，表格右对齐并启用 `tabular-nums` 等宽数字排版；
+  - 全部列表须完备覆盖 **Skeleton 加载态**、**带 `request_id` 与重试按钮的错误态**、以及**带下一步引导动作的空状态**；Console 编译期与静态代码完全禁止引入任何 `/payload` 或 `archive` 引用。
 
 ---
 
