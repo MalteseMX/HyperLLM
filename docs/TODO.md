@@ -98,6 +98,8 @@
 - [x] 字节级 `SseDecoder`（跨块 UTF-8 状态机、`\r\n` 拆包、64KiB 防膨胀）与 `SseWriter`
 - [x] 3 大协议（`openai_chat`、`openai_responses`、`anthropic_messages`）同步与流式 Reader / Writer + `StreamEventValidator` + `StreamResponseAssembler`
 - [x] 3×3 全矩阵（同步/流式/错误格式/并行工具/思考回放/能力拒绝）黄金测试
+- [x] Responses reasoning `content` 字段顺序无关解析、空数组保留及回归/模糊测试
+- [ ] 无状态三协议官方契约复核、Codex/Claude Code 工具循环、SSE 完整性及全量模糊测试验收
 
 ---
 

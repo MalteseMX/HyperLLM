@@ -263,6 +263,10 @@ IR `Usage` 中的四个计费字段定义为**互不重叠（Non-Overlapping）*
 
 验证应覆盖同协议往返、各方向跨协议转换、对象字段顺序变化、流式分片边界，以及目标协议无法表达时的报错。依据官方资料补充回归测试和模糊测试。
 
+### 4.7 无状态协议核查进度
+
+- 已修复 Responses reasoning item 的 `content` 在 `type` 之前时的解析。通过游标保留原始切片，在取得判别字段后解析，覆盖请求历史、同步响应和 `response.output_item.done`。显式空 `content: []` 保留数组，缺省或 `null` 保留缺省语义。回归与字段顺序模糊测试见 `responses_order_test.go`。字段结构依据 [Responses reasoning item](https://developers.openai.com/api/reference/resources/responses/objects/response/#output-reasoning-content)，对象无序语义依据 [RFC 8259 §4](https://www.rfc-editor.org/rfc/rfc8259#section-4)。
+
 ## 5. 流式 JSON 游标与字节级 SSE 编解码实现方法
 
 ### 5.1 零分配 UTF-8 JSON 游标（`Utf8Cursor`）

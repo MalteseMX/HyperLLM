@@ -149,7 +149,7 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 	var outputBlocks []ContentBlock
 	var summaryTexts []string
 	var contentTexts []string
-	var sawContentTexts bool
+	var rawContent []byte
 
 	err := cur.ReadObject(func(key []byte) error {
 		switch string(key) {
@@ -213,53 +213,12 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 				return e
 			})
 		case "content":
-			if itemType == "reasoning" {
-				sawContentTexts = true
-				if cur.TryConsumeNull() {
-					return nil
-				}
-				return cur.ReadArray(func(_ int) error {
-					var txt string
-					e := cur.ReadObject(func(sk []byte) error {
-						switch string(sk) {
-						case "type":
-							_, e2 := cur.ReadString()
-							return e2
-						case "text":
-							v, e2 := cur.ReadString()
-							txt = v
-							return e2
-						default:
-							return NewInvalidRequestError("unknown field "+string(sk)+" in reasoning.content", "input")
-						}
-					})
-					if e == nil {
-						contentTexts = append(contentTexts, txt)
-					}
-					return e
-				})
-			}
 			if cur.TryConsumeNull() {
 				return nil
 			}
-			b, ok := cur.Peek()
-			if !ok {
-				return NewInvalidRequestError("unexpected EOF in input content", "input")
-			}
-			if b == '"' {
-				rt, e := cur.ReadRawText()
-				if e == nil {
-					contentBlocks = append(contentBlocks, ContentBlock{Type: ContentText, Text: rt})
-				}
-				return e
-			}
-			return cur.ReadArray(func(_ int) error {
-				part, e := decodeResponsesContentPart(cur)
-				if e == nil {
-					contentBlocks = append(contentBlocks, part)
-				}
-				return e
-			})
+			raw, e := cur.ReadRawValue()
+			rawContent = raw
+			return e
 		case "output":
 			b, ok := cur.Peek()
 			if !ok {
@@ -289,6 +248,55 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 
 	if itemType == "" && roleStr != "" {
 		itemType = "message"
+	}
+
+	// The content shape depends on type, which may follow content in a JSON object.
+	// Keep a borrowed slice until the discriminator is known.
+	if rawContent != nil {
+		contentCur := jsonx.NewCursor(rawContent)
+		if itemType == "reasoning" {
+			contentTexts = make([]string, 0)
+			err = contentCur.ReadArray(func(_ int) error {
+				var text, partType string
+				e := contentCur.ReadObject(func(key []byte) error {
+					switch string(key) {
+					case "type":
+						v, e := contentCur.ReadString()
+						partType = v
+						return e
+					case "text":
+						v, e := contentCur.ReadString()
+						text = v
+						return e
+					default:
+						return NewInvalidRequestError("unknown field "+string(key)+" in reasoning.content", "input")
+					}
+				})
+				if e != nil {
+					return e
+				}
+				if partType != "reasoning_text" {
+					return NewInvalidRequestError("reasoning content requires type='reasoning_text'", "input")
+				}
+				contentTexts = append(contentTexts, text)
+				return nil
+			})
+		} else if b, _ := contentCur.Peek(); b == '"' {
+			var text RawText
+			text, err = contentCur.ReadRawText()
+			contentBlocks = append(contentBlocks, ContentBlock{Type: ContentText, Text: text})
+		} else {
+			err = contentCur.ReadArray(func(_ int) error {
+				part, e := decodeResponsesContentPart(&contentCur)
+				if e == nil {
+					contentBlocks = append(contentBlocks, part)
+				}
+				return e
+			})
+		}
+		if err != nil {
+			return err
+		}
 	}
 
 	switch itemType {
@@ -343,9 +351,6 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 		*msgs = append(*msgs, m)
 		return nil
 	case "reasoning":
-		if !sawContentTexts {
-			contentTexts = nil
-		}
 		humanText := strings.Join(summaryTexts, "") + strings.Join(contentTexts, "")
 		m, mErr := NewMessage(RoleAssistant, []ContentBlock{{
 			Type:     ContentThinking,
