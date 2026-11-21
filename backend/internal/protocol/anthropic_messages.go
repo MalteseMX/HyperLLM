@@ -869,7 +869,10 @@ func (r *anthropicStreamReader) Finish(emit func(StreamEvent) error) error {
 	if err := r.sse.Finish(); err != nil {
 		return err
 	}
-	return r.flushStop(emit)
+	if !r.emittedDone {
+		return NewProtocolViolationError("anthropic SSE stream ended without message_stop or error")
+	}
+	return nil
 }
 
 func (r *anthropicStreamReader) flushStop(emit func(StreamEvent) error) error {
@@ -887,6 +890,9 @@ func (r *anthropicStreamReader) flushStop(emit func(StreamEvent) error) error {
 }
 
 func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit func(StreamEvent) error) error {
+	if r.emittedDone {
+		return NewProtocolViolationError("anthropic emitted an event after termination")
+	}
 	cur := jsonx.NewCursor(data)
 	switch eventName {
 	case "message_start":

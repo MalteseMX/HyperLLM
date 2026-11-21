@@ -919,12 +919,18 @@ func (r *openAIChatStreamReader) Finish(emit func(StreamEvent) error) error {
 	if err := r.sse.Finish(); err != nil {
 		return err
 	}
-	return r.flushCompletion(emit)
+	if !r.completed {
+		return NewProtocolViolationError("openai_chat SSE stream ended without [DONE] or error")
+	}
+	return nil
 }
 
 func (r *openAIChatStreamReader) flushCompletion(emit func(StreamEvent) error) error {
 	if r.completed {
 		return nil
+	}
+	if r.pendingFinish == nil {
+		return NewProtocolViolationError("openai_chat [DONE] arrived without finish_reason")
 	}
 	r.completed = true
 	if r.textBlockOpen {
@@ -947,6 +953,9 @@ func (r *openAIChatStreamReader) flushCompletion(emit func(StreamEvent) error) e
 }
 
 func (r *openAIChatStreamReader) handlePayload(data []byte, emit func(StreamEvent) error) error {
+	if r.completed {
+		return NewProtocolViolationError("openai_chat emitted an event after termination")
+	}
 	cur := jsonx.NewCursor(data)
 	var id, model, deltaText, deltaRefusal string
 	var sawText, sawRefusal bool
@@ -1152,9 +1161,6 @@ func (r *openAIChatStreamReader) handlePayload(data []byte, emit func(StreamEven
 	if usage != nil {
 		if err := emit(StreamEvent{Kind: EventUsage, Usage: usage}); err != nil {
 			return err
-		}
-		if r.pendingFinish != nil {
-			return r.flushCompletion(emit)
 		}
 	}
 	return nil

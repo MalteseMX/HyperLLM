@@ -1029,12 +1029,18 @@ func (r *openAIResponsesStreamReader) Finish(emit func(StreamEvent) error) error
 	if err := r.sse.Finish(); err != nil {
 		return err
 	}
+	if !r.completed {
+		return NewProtocolViolationError("openai_responses SSE stream ended without a terminal event")
+	}
 	return nil
 }
 
 func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte, emit func(StreamEvent) error) error {
 	if string(data) == "[DONE]" {
 		return nil
+	}
+	if r.completed {
+		return NewProtocolViolationError("openai_responses emitted an event after termination")
 	}
 	cur := jsonx.NewCursor(data)
 	switch eventName {

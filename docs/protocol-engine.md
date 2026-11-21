@@ -266,6 +266,7 @@ IR `Usage` 中的四个计费字段定义为**互不重叠（Non-Overlapping）*
 ### 4.7 无状态协议核查进度
 
 - 已修复 Responses reasoning item 的 `content` 在 `type` 之前时的解析。通过游标保留原始切片，在取得判别字段后解析，覆盖请求历史、同步响应和 `response.output_item.done`。显式空 `content: []` 保留数组，缺省或 `null` 保留缺省语义。回归与字段顺序模糊测试见 `responses_order_test.go`。字段结构依据 [Responses reasoning item](https://developers.openai.com/api/reference/resources/responses/objects/response/#output-reasoning-content)，对象无序语义依据 [RFC 8259 §4](https://www.rfc-editor.org/rfc/rfc8259#section-4)。
+- 已修复 SSE 提前 EOF 被接受或补成正常完成的问题。Chat 需要 `finish_reason` 和 `[DONE]`，Responses 需要 `response.completed`、`response.incomplete`、`response.failed` 或 `error`，Messages 需要 `message_stop` 或 `error`。Chat usage 帧到达后继续等待 `[DONE]`，终止后的 JSON 事件返回上游协议错误。覆盖三个 Reader 的截断位置与分片边界模糊测试见 `stream_terminal_test.go`。依据 [Chat stream options](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/#body-stream_options)、[Responses streaming](https://developers.openai.com/api/docs/guides/streaming-responses) 与 [Messages streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)。
 
 ## 5. 流式 JSON 游标与字节级 SSE 编解码实现方法
 
