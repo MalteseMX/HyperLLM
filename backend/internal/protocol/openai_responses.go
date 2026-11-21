@@ -553,6 +553,9 @@ func decodeResponsesToolChoice(cur *jsonx.Cursor) (ToolChoice, error) {
 }
 
 func encodeOpenAIResponsesRequest(req *Request, dst []byte) ([]byte, error) {
+	if hasAnthropicRequestOptions(req.AnthropicOptions) {
+		return nil, NewUnsupportedCapabilityError("Anthropic request options cannot be represented in openai_responses")
+	}
 	for _, m := range req.Messages {
 		for _, b := range m.Content {
 			if b.Type == ContentThinking && b.Replay.Source != ThinkingSourceOpenAIResponses {

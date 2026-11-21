@@ -334,6 +334,41 @@ func parseJSONObjectBytes(raw []byte) ([]byte, error) {
 	return obj, nil
 }
 
+func readRawJSONObject(cur *jsonx.Cursor, field string) ([]byte, error) {
+	if cur.TryConsumeNull() {
+		return nil, nil
+	}
+	raw, err := cur.ReadRawValue()
+	if err != nil {
+		return nil, NewInvalidRequestError(fmt.Sprintf("invalid JSON object: %v", err), field)
+	}
+	objCur := jsonx.NewCursor(raw)
+	first, ok := objCur.Peek()
+	if !ok || first != '{' {
+		return nil, NewInvalidRequestError("expected JSON object", field)
+	}
+	return raw, nil
+}
+
+func appendRawJSONObjectField(dst []byte, comma *bool, name string, raw []byte) ([]byte, error) {
+	if raw == nil {
+		return dst, nil
+	}
+	obj, err := parseJSONObjectBytes(raw)
+	if err != nil {
+		return nil, err
+	}
+	dst = commaPrefix(dst, comma)
+	dst = jsonx.AppendEscapedJSONString(dst, name)
+	dst = append(dst, ':')
+	dst = append(dst, obj...)
+	return dst, nil
+}
+
+func hasAnthropicRequestOptions(options *AnthropicRequestOptions) bool {
+	return options != nil && (options.Thinking != nil || options.Metadata != nil || options.OutputConfig != nil)
+}
+
 func appendTextOnlyResult(dst []byte, b ContentBlock) []byte {
 	if len(b.SubBlocks) == 0 {
 		return append(dst, `""`...)

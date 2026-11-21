@@ -103,6 +103,7 @@
 - [x] OpenAI 工具参数字符串无损保留与 Anthropic 对象边界校验及模糊测试
 - [x] Responses SSE 完成快照、最终 output、sequence_number 与模糊测试
 - [x] Anthropic redacted_thinking opaque 数据回放及不可表达目标拒绝
+- [x] Anthropic thinking、metadata 与 output_config 无损保留及跨协议拒绝
 - [ ] 无状态三协议官方契约复核、Codex/Claude Code 工具循环、SSE 完整性及全量模糊测试验收
 
 ---

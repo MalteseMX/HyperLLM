@@ -125,8 +125,27 @@ func decodeAnthropicRequest(body []byte) (*Request, error) {
 				return nil
 			}
 			return decodeAnthropicToolChoice(&cur, req)
-		case "thinking", "metadata":
-			return cur.SkipValue()
+		case "thinking":
+			if req.AnthropicOptions == nil {
+				req.AnthropicOptions = &AnthropicRequestOptions{}
+			}
+			v, e := readRawJSONObject(&cur, "thinking")
+			req.AnthropicOptions.Thinking = v
+			return e
+		case "metadata":
+			if req.AnthropicOptions == nil {
+				req.AnthropicOptions = &AnthropicRequestOptions{}
+			}
+			v, e := readRawJSONObject(&cur, "metadata")
+			req.AnthropicOptions.Metadata = v
+			return e
+		case "output_config":
+			if req.AnthropicOptions == nil {
+				req.AnthropicOptions = &AnthropicRequestOptions{}
+			}
+			v, e := readRawJSONObject(&cur, "output_config")
+			req.AnthropicOptions.OutputConfig = v
+			return e
 		default:
 			return NewInvalidRequestError("unknown field "+string(key), string(key))
 		}
@@ -550,6 +569,22 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 			dst = jsonx.AppendEscapedJSONString(dst, s)
 		}
 		dst = append(dst, ']')
+	}
+	if req.AnthropicOptions != nil {
+		for _, option := range []struct {
+			name string
+			raw  []byte
+		}{
+			{name: "thinking", raw: req.AnthropicOptions.Thinking},
+			{name: "metadata", raw: req.AnthropicOptions.Metadata},
+			{name: "output_config", raw: req.AnthropicOptions.OutputConfig},
+		} {
+			var optionErr error
+			dst, optionErr = appendRawJSONObjectField(dst, commaPtr, option.name, option.raw)
+			if optionErr != nil {
+				return nil, optionErr
+			}
+		}
 	}
 
 	if len(req.Tools) > 0 {

@@ -186,6 +186,12 @@ type ToolChoice struct {
 	Name string
 }
 
+type AnthropicRequestOptions struct {
+	Thinking     []byte
+	Metadata     []byte
+	OutputConfig []byte
+}
+
 type State struct {
 	PreviousResponseID string
 	Store              *bool
@@ -205,6 +211,7 @@ type Request struct {
 	Tools             []Tool
 	ToolChoice        ToolChoice
 	ParallelToolCalls *bool
+	AnthropicOptions  *AnthropicRequestOptions
 	State             State
 }
 
