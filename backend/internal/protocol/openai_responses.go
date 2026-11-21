@@ -1400,6 +1400,8 @@ type openAIResponsesStreamWriter struct {
 	openThink  map[int]respStreamThink
 	lastUsage  *Usage
 	terminated bool
+	sequence   int
+	items      []ResponsesOutputItem
 }
 
 type respStreamPart struct {
@@ -1407,6 +1409,7 @@ type respStreamPart struct {
 	msgID      string
 	contentIdx int
 	partType   string
+	text       *strings.Builder
 }
 
 type respStreamItem struct {
@@ -1414,13 +1417,15 @@ type respStreamItem struct {
 	itemID string
 	callID string
 	name   string
+	args   *strings.Builder
 }
 
 type respStreamThink struct {
-	outIdx   int
-	itemID   string
-	replay   ThinkingReplay
-	thinking strings.Builder
+	outIdx      int
+	itemID      string
+	replay      ThinkingReplay
+	thinking    *strings.Builder
+	finalReplay bool
 }
 
 func newOpenAIResponsesStreamWriter(ctx StreamWriteContext) *openAIResponsesStreamWriter {
@@ -1449,7 +1454,7 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			p := fmt.Sprintf(`{"type":"response.created","response":{"id":%s,"object":"response","model":%s,"status":"in_progress","output":[]}}`,
 				string(jsonx.AppendEscapedJSONString(nil, id)),
 				string(jsonx.AppendEscapedJSONString(nil, w.ctx.Model)))
-			dst = AppendSSENamedFrame(dst, "response.created", []byte(p))
+			dst = w.appendFrame(dst, "response.created", []byte(p))
 		}
 	case EventContentBlockStart:
 		switch ev.BlockType {
@@ -1459,9 +1464,10 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 				w.outIdx++
 				w.openMsgID = fmt.Sprintf("msg_%d", w.openMsgIdx)
 				w.contentSeq = 0
+				w.items = append(w.items, ResponsesOutputItem{OutputIndex: w.openMsgIdx, Kind: ResponsesItemMessage, ItemID: w.openMsgID})
 				p := fmt.Sprintf(`{"type":"response.output_item.added","output_index":%d,"item":{"type":"message","id":%q,"status":"in_progress","role":"assistant","content":[]}}`,
 					w.openMsgIdx, w.openMsgID)
-				dst = AppendSSENamedFrame(dst, "response.output_item.added", []byte(p))
+				dst = w.appendFrame(dst, "response.output_item.added", []byte(p))
 			}
 			partType := "output_text"
 			if ev.BlockType == ContentRefusal {
@@ -1474,7 +1480,9 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 				msgID:      w.openMsgID,
 				contentIdx: ci,
 				partType:   partType,
+				text:       &strings.Builder{},
 			}
+			w.items[w.openMsgIdx].Parts = append(w.items[w.openMsgIdx].Parts, ContentBlock{Type: ev.BlockType})
 			var partJSON string
 			if partType == "refusal" {
 				partJSON = `{"type":"refusal","refusal":""}`
@@ -1483,7 +1491,7 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			}
 			p := fmt.Sprintf(`{"type":"response.content_part.added","item_id":%q,"output_index":%d,"content_index":%d,"part":%s}`,
 				w.openMsgID, w.openMsgIdx, ci, partJSON)
-			dst = AppendSSENamedFrame(dst, "response.content_part.added", []byte(p))
+			dst = w.appendFrame(dst, "response.content_part.added", []byte(p))
 
 		case ContentToolCall:
 			dst = w.closeOpenMessageIfAny(dst)
@@ -1498,13 +1506,16 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 				itemID: itemID,
 				callID: ev.ToolCallID,
 				name:   ev.ToolName,
+				args:   &strings.Builder{},
 			}
+			w.items = append(w.items, ResponsesOutputItem{OutputIndex: oi, Kind: ResponsesItemFunctionCall, ItemID: itemID,
+				Block: ContentBlock{Type: ContentToolCall, ToolCallID: ev.ToolCallID, ToolName: ev.ToolName}})
 			p := fmt.Sprintf(`{"type":"response.output_item.added","output_index":%d,"item":{"type":"function_call","id":%s,"call_id":%s,"name":%s,"arguments":"","status":"in_progress"}}`,
 				oi,
 				string(jsonx.AppendEscapedJSONString(nil, itemID)),
 				string(jsonx.AppendEscapedJSONString(nil, ev.ToolCallID)),
 				string(jsonx.AppendEscapedJSONString(nil, ev.ToolName)))
-			dst = AppendSSENamedFrame(dst, "response.output_item.added", []byte(p))
+			dst = w.appendFrame(dst, "response.output_item.added", []byte(p))
 
 		case ContentThinking:
 			dst = w.closeOpenMessageIfAny(dst)
@@ -1515,13 +1526,16 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 				itemID = fmt.Sprintf("rs_%d", oi)
 			}
 			w.openThink[ev.BlockIndex] = respStreamThink{
-				outIdx: oi,
-				itemID: itemID,
-				replay: ev.Replay,
+				outIdx:   oi,
+				itemID:   itemID,
+				replay:   ev.Replay,
+				thinking: &strings.Builder{},
 			}
+			w.items = append(w.items, ResponsesOutputItem{OutputIndex: oi, Kind: ResponsesItemReasoning, ItemID: itemID,
+				Block: ContentBlock{Type: ContentThinking, Replay: ev.Replay}})
 			p := fmt.Sprintf(`{"type":"response.output_item.added","output_index":%d,"item":{"type":"reasoning","id":%s,"status":"in_progress","summary":[]}}`,
 				oi, string(jsonx.AppendEscapedJSONString(nil, itemID)))
-			dst = AppendSSENamedFrame(dst, "response.output_item.added", []byte(p))
+			dst = w.appendFrame(dst, "response.output_item.added", []byte(p))
 		}
 
 	case EventContentBlockDelta:
@@ -1537,11 +1551,12 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 					string(jsonx.AppendEscapedJSONString(nil, st.itemID)),
 					st.outIdx,
 					string(jsonx.AppendEscapedJSONString(nil, delta)))
-				dst = AppendSSENamedFrame(dst, "response.reasoning_summary_text.delta", []byte(p))
+				dst = w.appendFrame(dst, "response.reasoning_summary_text.delta", []byte(p))
 			}
 			break
 		}
 		if part, ok := w.openParts[ev.BlockIndex]; ok {
+			part.text.WriteString(ev.TextDelta)
 			evName := "response.output_text.delta"
 			if part.partType == "refusal" {
 				evName = "response.refusal.delta"
@@ -1549,52 +1564,82 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			p := fmt.Sprintf(`{"type":%q,"item_id":%q,"output_index":%d,"content_index":%d,"delta":%s}`,
 				evName, part.msgID, part.msgOutIdx, part.contentIdx,
 				string(jsonx.AppendEscapedJSONString(nil, ev.TextDelta)))
-			dst = AppendSSENamedFrame(dst, evName, []byte(p))
+			dst = w.appendFrame(dst, evName, []byte(p))
 		}
 
 	case EventToolInputDelta:
 		if item, ok := w.openTools[ev.BlockIndex]; ok {
+			item.args.WriteString(ev.ToolArgsJSON)
 			p := fmt.Sprintf(`{"type":"response.function_call_arguments.delta","item_id":%s,"output_index":%d,"delta":%s}`,
 				string(jsonx.AppendEscapedJSONString(nil, item.itemID)),
 				item.outIdx,
 				string(jsonx.AppendEscapedJSONString(nil, ev.ToolArgsJSON)))
-			dst = AppendSSENamedFrame(dst, "response.function_call_arguments.delta", []byte(p))
+			dst = w.appendFrame(dst, "response.function_call_arguments.delta", []byte(p))
 		}
 
 	case EventThinkingBlockCompleted:
 		if st, ok := w.openThink[ev.BlockIndex]; ok {
 			st.replay = ev.Replay
+			st.finalReplay = true
 			w.openThink[ev.BlockIndex] = st
 		}
 
 	case EventContentBlockStop:
 		if part, ok := w.openParts[ev.BlockIndex]; ok {
-			p := fmt.Sprintf(`{"type":"response.content_part.done","item_id":%q,"output_index":%d,"content_index":%d}`,
-				part.msgID, part.msgOutIdx, part.contentIdx)
-			dst = AppendSSENamedFrame(dst, "response.content_part.done", []byte(p))
+			text := part.text.String()
+			w.items[part.msgOutIdx].Parts[part.contentIdx].Text = RawTextFromString(text)
+			eventName, field := "response.output_text.done", "text"
+			if part.partType == "refusal" {
+				eventName, field = "response.refusal.done", "refusal"
+			}
+			p := fmt.Sprintf(`{"type":%q,"item_id":%q,"output_index":%d,"content_index":%d,%q:%s`,
+				eventName, part.msgID, part.msgOutIdx, part.contentIdx, field, jsonx.AppendEscapedJSONString(nil, text))
+			if part.partType == "output_text" {
+				p += `,"logprobs":[]`
+			}
+			p += `}`
+			dst = w.appendFrame(dst, eventName, []byte(p))
+			partJSON := fmt.Sprintf(`{"type":%q,%q:%s}`, part.partType, field, jsonx.AppendEscapedJSONString(nil, text))
+			if part.partType == "output_text" {
+				partJSON = fmt.Sprintf(`{"type":"output_text","text":%s,"annotations":[]}`, jsonx.AppendEscapedJSONString(nil, text))
+			}
+			p = fmt.Sprintf(`{"type":"response.content_part.done","item_id":%q,"output_index":%d,"content_index":%d,"part":%s}`,
+				part.msgID, part.msgOutIdx, part.contentIdx, partJSON)
+			dst = w.appendFrame(dst, "response.content_part.done", []byte(p))
+			delete(w.openParts, ev.BlockIndex)
 		}
 		if item, ok := w.openTools[ev.BlockIndex]; ok {
-			p := fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":{"type":"function_call","id":%s,"call_id":%s,"name":%s,"status":"completed"}}`,
-				item.outIdx,
-				string(jsonx.AppendEscapedJSONString(nil, item.itemID)),
-				string(jsonx.AppendEscapedJSONString(nil, item.callID)),
-				string(jsonx.AppendEscapedJSONString(nil, item.name)))
-			dst = AppendSSENamedFrame(dst, "response.output_item.done", []byte(p))
+			arguments := item.args.String()
+			w.items[item.outIdx].Block.Arguments = []byte(arguments)
+			p := fmt.Sprintf(`{"type":"response.function_call_arguments.done","item_id":%s,"output_index":%d,"arguments":%s}`,
+				jsonx.AppendEscapedJSONString(nil, item.itemID), item.outIdx, jsonx.AppendEscapedJSONString(nil, arguments))
+			dst = w.appendFrame(dst, "response.function_call_arguments.done", []byte(p))
+			p = fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":%s}`,
+				item.outIdx, appendResponsesOutputItemJSON(nil, w.items[item.outIdx]))
+			dst = w.appendFrame(dst, "response.output_item.done", []byte(p))
 			delete(w.openTools, ev.BlockIndex)
 		}
 		if st, ok := w.openThink[ev.BlockIndex]; ok {
-			itemJSON := appendResponsesOutputItemJSON(nil, ResponsesOutputItem{
-				OutputIndex: st.outIdx,
-				Kind:        ResponsesItemReasoning,
-				ItemID:      st.itemID,
-				Block: ContentBlock{
-					Type:     ContentThinking,
-					Thinking: st.thinking.String(),
-					Replay:   st.replay,
-				},
-			})
+			if !st.finalReplay && st.replay.Summary == nil && st.thinking.Len() > 0 {
+				st.replay.Summary = []string{st.thinking.String()}
+			}
+			if st.replay.Status == "" {
+				st.replay.Status = "completed"
+			}
+			w.items[st.outIdx].Block = ContentBlock{Type: ContentThinking, Thinking: st.thinking.String(), Replay: st.replay}
+			for i, text := range st.replay.Summary {
+				p := fmt.Sprintf(`{"type":"response.reasoning_summary_text.done","item_id":%s,"output_index":%d,"summary_index":%d,"text":%s}`,
+					jsonx.AppendEscapedJSONString(nil, st.itemID), st.outIdx, i, jsonx.AppendEscapedJSONString(nil, text))
+				dst = w.appendFrame(dst, "response.reasoning_summary_text.done", []byte(p))
+			}
+			for i, text := range st.replay.Content {
+				p := fmt.Sprintf(`{"type":"response.reasoning_text.done","item_id":%s,"output_index":%d,"content_index":%d,"text":%s}`,
+					jsonx.AppendEscapedJSONString(nil, st.itemID), st.outIdx, i, jsonx.AppendEscapedJSONString(nil, text))
+				dst = w.appendFrame(dst, "response.reasoning_text.done", []byte(p))
+			}
+			itemJSON := appendResponsesOutputItemJSON(nil, w.items[st.outIdx])
 			p := fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":%s}`, st.outIdx, string(itemJSON))
-			dst = AppendSSENamedFrame(dst, "response.output_item.done", []byte(p))
+			dst = w.appendFrame(dst, "response.output_item.done", []byte(p))
 			delete(w.openThink, ev.BlockIndex)
 		}
 
@@ -1622,13 +1667,22 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			if w.lastUsage != nil {
 				usageField = `,"usage":` + string(appendOpenAIResponsesUsage(nil, *w.lastUsage))
 			}
-			p := fmt.Sprintf(`{"type":%q,"response":{"id":%s,"object":"response","model":%s,"status":%q%s}}`,
+			output := []byte{'['}
+			for i, item := range w.items {
+				if i > 0 {
+					output = append(output, ',')
+				}
+				output = appendResponsesOutputItemJSON(output, item)
+			}
+			output = append(output, ']')
+			p := fmt.Sprintf(`{"type":%q,"response":{"id":%s,"object":"response","model":%s,"status":%q,"output":%s%s}}`,
 				evName,
 				string(jsonx.AppendEscapedJSONString(nil, id)),
 				string(jsonx.AppendEscapedJSONString(nil, w.ctx.Model)),
 				status,
+				output,
 				usageField)
-			dst = AppendSSENamedFrame(dst, evName, []byte(p))
+			dst = w.appendFrame(dst, evName, []byte(p))
 			dst = append(dst, FrameOpenAIDone...)
 		}
 
@@ -1637,7 +1691,7 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			w.terminated = true
 			if ev.Error != nil {
 				_, errJSON := EncodeError(ProtocolOpenAIResponses, *ev.Error, nil)
-				dst = AppendSSENamedFrame(dst, "error", errJSON)
+				dst = w.appendFrame(dst, "error", errJSON)
 			}
 			dst = append(dst, FrameOpenAIDone...)
 		}
@@ -1649,11 +1703,19 @@ func (w *openAIResponsesStreamWriter) closeOpenMessageIfAny(dst []byte) []byte {
 	if w.openMsgIdx < 0 {
 		return dst
 	}
-	p := fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":{"type":"message","id":%q,"status":"completed","role":"assistant"}}`,
-		w.openMsgIdx, w.openMsgID)
-	dst = AppendSSENamedFrame(dst, "response.output_item.done", []byte(p))
+	p := fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":%s}`,
+		w.openMsgIdx, appendResponsesOutputItemJSON(nil, w.items[w.openMsgIdx]))
+	dst = w.appendFrame(dst, "response.output_item.done", []byte(p))
 	w.openMsgIdx = -1
 	w.openMsgID = ""
 	w.contentSeq = 0
 	return dst
+}
+
+func (w *openAIResponsesStreamWriter) appendFrame(dst []byte, event string, payload []byte) []byte {
+	payload = append(payload[:len(payload)-1], `,"sequence_number":`...)
+	payload = strconv.AppendInt(payload, int64(w.sequence), 10)
+	payload = append(payload, '}')
+	w.sequence++
+	return AppendSSENamedFrame(dst, event, payload)
 }
