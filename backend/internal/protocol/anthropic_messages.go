@@ -397,6 +397,10 @@ func decodeAnthropicTool(cur *jsonx.Cursor) (Tool, error) {
 			rawSchema, e := sub.ReadRawValue()
 			out.Parameters = rawSchema
 			return e
+		case "strict":
+			v, e := sub.ReadBool()
+			out.Strict = &v
+			return e
 		default:
 			if tType == "" || tType == "custom" {
 				return NewInvalidRequestError("unknown field "+string(key)+" in anthropic tool", "tools")
@@ -611,6 +615,10 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 					dst = append(dst, t.Parameters...)
 				} else {
 					dst = append(dst, `{"type":"object"}`...)
+				}
+				if t.Strict != nil {
+					dst = append(dst, `,"strict":`...)
+					dst = strconv.AppendBool(dst, *t.Strict)
 				}
 				dst = append(dst, '}')
 			case ToolWebSearch:
