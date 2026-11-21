@@ -246,6 +246,23 @@ IR `Usage` 中的四个计费字段定义为**互不重叠（Non-Overlapping）*
 
 ---
 
+### 4.6 协议转换分析与验证关注点
+
+本节记录后续无状态协议转换工作需要核对的边界和风险。这里列出的项目需要结合代码、官方文档和测试逐项验证，不代表当前实现已经覆盖。测试样本应以官方协议、客户端实现和相关开源项目的实际实现为依据。
+
+1. **对象字段顺序和数组顺序** JSON 对象中的 `type`、`role` 等判别字段可能出现在其他字段之后，解析结果应独立于对象字段顺序。消息、内容块、工具调用和工具结果的数组顺序承载语义，需要验证转换前后保持一致。
+2. **协议能力与空值** 跨协议可能无法表达 `include`、推理配置、引用、缓存控制、概率数据或停止详情。要逐字段区分缺省、`null`、空数组、空对象和非空值的官方语义，对无法完整表达的内容明确报错，避免静默丢失。
+3. **工具调用** Chat 和 Responses 的函数参数以字符串传递，可能为空或在流中尚未完整。Anthropic 的工具输入使用 JSON 对象。需要检查完整参数的转换、流式分片、工具调用与结果的关联，以及 `strict` 的省略、`null` 和布尔值在目标协议中的默认行为。参考 [OpenAI Chat 请求类型](https://github.com/openai/openai-python/blob/main/src/openai/types/chat/completion_create_params.py) 和 [Anthropic 工具调用](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)。
+4. **混合内容和内联媒体** 文本、推理、拒绝、工具调用及工具结果可能交错出现。应验证协议间拆分或合并时的边界与顺序，并覆盖内联图片、文件及工具结果中的多模态内容。目标格式不能完整承载时需要明确处理。
+5. **流式时序和终止** 工具参数可能分片到达，多个工具调用的增量可能交错。内容块开始、增量、结束、停止原因和最终终止事件需要一致。还要覆盖缺失终止事件、未知事件、错误事件，以及响应开始后才发现参数无法转换的情况。参考 [Anthropic 流式消息](https://platform.claude.com/docs/en/build-with-claude/streaming)。
+6. **用量口径** 按各协议定义核对输入、输出、缓存读取、缓存写入和推理 token，避免重复计数。流中可能出现多份累计用量，最终用量也可能在包含停止原因的片段之后到达。缓存时长、托管工具等明细也需要验证能否保留。参考 [OpenAI 提示缓存用量](https://developers.openai.com/api/docs/guides/prompt-caching) 和 [Responses 用量类型](https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response_usage.py)。
+7. **Codex 请求字段** 官方客户端的 Responses 请求结构包含 `prompt_cache_key`、`prompt_cache_options`、`service_tier`、`client_metadata` 和 `stream_options` 等字段。当前 Responses 请求解码器会拒绝其中部分字段，需要逐项核对同协议保留和跨协议可表达性。参考 [Codex 请求类型](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/common.rs)。
+8. **停止原因与失败详情** 正常结束、token 上限、工具调用、拒绝和失败可能携带不同详情。同步响应及流式终止事件均需验证停止原因、错误详情和用量的处理。参考 [Anthropic 停止原因](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) 和 [Responses 失败事件类型](https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response_failed_event.py)。
+9. **无状态请求** 分别核对 `store`、`background` 和 `previous_response_id` 的语义，以及顶层 `instructions` 与历史消息中的 system、developer 消息。用户输入中的内联文件应在支持的目标协议中保留其内容和关联元数据。
+10. **开源 Chat 兼容性** 分别依据 vLLM、SGLang 和 llama.cpp 的官方规范或实现验证工具调用、推理字段、流式用量和终止行为。对扩展字段逐项确认支持范围，兼顾兼容性与语义保持。参考 [vLLM Chat 实现](https://github.com/vllm-project/vllm/blob/main/vllm/entrypoints/openai/chat_completion/serving.py)、[SGLang Chat 实现](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/entrypoints/openai/serving_chat.py) 和 [llama.cpp 服务器](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)。
+
+验证应覆盖同协议往返、各方向跨协议转换、对象字段顺序变化、流式分片边界，以及目标协议无法表达时的报错。依据官方资料补充回归测试和模糊测试。
+
 ## 5. 流式 JSON 游标与字节级 SSE 编解码实现方法
 
 ### 5.1 零分配 UTF-8 JSON 游标（`Utf8Cursor`）
