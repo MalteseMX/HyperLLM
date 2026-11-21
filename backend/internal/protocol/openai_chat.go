@@ -1193,6 +1193,8 @@ func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte,
 		}
 	case EventContentBlockDelta:
 		switch ev.BlockType {
+		case ContentThinking:
+			return nil, NewUnsupportedCapabilityError("thinking replay cannot be represented in openai_chat")
 		case ContentText:
 			payload := w.buildChunkPrefix(nil)
 			payload = append(payload, `[{"index":0,"delta":{"content":`...)
@@ -1207,6 +1209,9 @@ func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte,
 			dst = AppendSSEDataFrame(dst, payload)
 		}
 	case EventContentBlockStart:
+		if ev.BlockType == ContentThinking {
+			return nil, NewUnsupportedCapabilityError("thinking replay cannot be represented in openai_chat")
+		}
 		if ev.BlockType == ContentToolCall {
 			ti, ok := w.toolIndex[ev.BlockIndex]
 			if !ok {
@@ -1238,6 +1243,8 @@ func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte,
 		payload = jsonx.AppendEscapedJSONString(payload, ev.ToolArgsJSON)
 		payload = append(payload, `}}]},"finish_reason":null}]}`...)
 		dst = AppendSSEDataFrame(dst, payload)
+	case EventThinkingSignatureDelta, EventThinkingBlockCompleted:
+		return nil, NewUnsupportedCapabilityError("thinking replay cannot be represented in openai_chat")
 	case EventUsage:
 		if ev.Usage != nil {
 			u := *ev.Usage

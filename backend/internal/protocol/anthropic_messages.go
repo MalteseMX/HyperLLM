@@ -192,11 +192,12 @@ func decodeAnthropicMessage(cur *jsonx.Cursor) (Message, error) {
 }
 
 func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
-	var bType, id, name, toolUseID, thinkingStr, sigStr string
+	var bType, id, name, toolUseID, thinkingStr, sigStr, redactedData string
 	var text RawText
 	var inputRaw []byte
 	var media MediaSource
 	var isError bool
+	var hasRedactedData bool
 	var resultSubBlocks []ContentBlock
 
 	err := cur.ReadObject(func(key []byte) error {
@@ -292,6 +293,11 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 			v, e := cur.ReadString()
 			sigStr = v
 			return e
+		case "data":
+			v, e := cur.ReadString()
+			redactedData = v
+			hasRedactedData = e == nil
+			return e
 		case "cache_control", "citations":
 			return cur.SkipValue()
 		default:
@@ -332,6 +338,13 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 				Signature: sigStr,
 			},
 		}, nil
+	case "redacted_thinking":
+		if !hasRedactedData {
+			return ContentBlock{}, NewInvalidRequestError("redacted_thinking requires data", "messages")
+		}
+		return ContentBlock{Type: ContentThinking, Replay: ThinkingReplay{
+			Source: ThinkingSourceAnthropic, Redacted: true, RedactedData: redactedData,
+		}}, nil
 	default:
 		return ContentBlock{}, NewInvalidRequestError("unsupported anthropic content block type "+bType, "messages")
 	}
@@ -652,6 +665,12 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 		}
 		dst = append(dst, `]}`...)
 	case ContentThinking:
+		if b.Replay.Redacted {
+			dst = append(dst, `{"type":"redacted_thinking","data":`...)
+			dst = jsonx.AppendEscapedJSONString(dst, b.Replay.RedactedData)
+			dst = append(dst, '}')
+			break
+		}
 		dst = append(dst, `{"type":"thinking","thinking":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, b.Thinking)
 		dst = append(dst, `,"signature":`...)
@@ -959,7 +978,7 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 			BlockType:  blk.Type,
 			ToolCallID: blk.ToolCallID,
 			ToolName:   blk.ToolName,
-			Replay:     ThinkingReplay{Source: ThinkingSourceAnthropic},
+			Replay:     blk.Replay,
 		})
 
 	case "content_block_delta":
@@ -1127,6 +1146,9 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 			dst = AppendSSENamedFrame(dst, "message_start", []byte(p))
 		}
 	case EventContentBlockStart:
+		if ev.BlockType == ContentThinking && ev.Replay.Source == ThinkingSourceOpenAIResponses {
+			return nil, NewUnsupportedCapabilityError("OpenAI Responses reasoning replay cannot be represented in anthropic_messages")
+		}
 		w.openBlocks[ev.BlockIndex] = true
 		var blkJSON string
 		switch ev.BlockType {
@@ -1135,7 +1157,11 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 				string(jsonx.AppendEscapedJSONString(nil, ev.ToolCallID)),
 				string(jsonx.AppendEscapedJSONString(nil, ev.ToolName)))
 		case ContentThinking:
-			blkJSON = `{"type":"thinking","thinking":"","signature":""}`
+			if ev.Replay.Redacted {
+				blkJSON = `{"type":"redacted_thinking","data":` + string(jsonx.AppendEscapedJSONString(nil, ev.Replay.RedactedData)) + `}`
+			} else {
+				blkJSON = `{"type":"thinking","thinking":"","signature":""}`
+			}
 		default:
 			blkJSON = `{"type":"text","text":""}`
 		}

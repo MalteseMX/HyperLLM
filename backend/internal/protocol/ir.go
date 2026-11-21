@@ -71,6 +71,8 @@ type ThinkingReplay struct {
 	Content          []string // OpenAI Responses raw reasoning content (nil = omitted)
 	EncryptedContent string   // OpenAI Responses encrypted replay token
 	Status           string   // "", "in_progress", "completed", "incomplete"
+	Redacted         bool     // Anthropic opaque redacted_thinking block
+	RedactedData     string   // Opaque Anthropic replay value, pass through unchanged
 }
 
 // ContentBlock uses a flat tagged struct to minimize heap boxing allocations on hot paths.

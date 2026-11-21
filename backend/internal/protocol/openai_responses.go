@@ -944,6 +944,11 @@ func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
+	for _, block := range resp.Message.Content {
+		if block.Type == ContentThinking && block.Replay.Source == ThinkingSourceAnthropic {
+			return nil, NewInvalidRequestError("Anthropic thinking replay cannot be represented in openai_responses", "messages")
+		}
+	}
 	items := ProjectResponsesOutputItems(resp.Message.Content, "")
 	status := "completed"
 	switch resp.FinishReason {
@@ -1518,6 +1523,9 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			dst = w.appendFrame(dst, "response.output_item.added", []byte(p))
 
 		case ContentThinking:
+			if ev.Replay.Source == ThinkingSourceAnthropic {
+				return nil, NewUnsupportedCapabilityError("Anthropic thinking replay cannot be represented in openai_responses")
+			}
 			dst = w.closeOpenMessageIfAny(dst)
 			oi := w.outIdx
 			w.outIdx++
