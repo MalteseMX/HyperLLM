@@ -476,6 +476,9 @@ func decodeAnthropicToolChoice(cur *jsonx.Cursor, req *Request) error {
 }
 
 func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
+	if hasOpenAIResponsesRequestOptions(req.OpenAIResponsesOptions) {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses request options cannot be represented in anthropic_messages")
+	}
 	msgs, err := req.MessagesWithInstructions()
 	if err != nil {
 		return nil, err

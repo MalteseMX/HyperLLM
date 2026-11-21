@@ -192,6 +192,21 @@ type AnthropicRequestOptions struct {
 	OutputConfig []byte
 }
 
+type OpenAIResponsesRequestOptions struct {
+	Include              []byte
+	Reasoning            []byte
+	Text                 []byte
+	ServiceTier          []byte
+	PromptCacheKey       []byte
+	PromptCacheOptions   []byte
+	ClientMetadata       []byte
+	StreamOptions        []byte
+	Metadata             []byte
+	SafetyIdentifier     []byte
+	PromptCacheRetention []byte
+	Truncation           []byte
+}
+
 type State struct {
 	PreviousResponseID string
 	Store              *bool
@@ -199,20 +214,21 @@ type State struct {
 }
 
 type Request struct {
-	Model             string
-	Messages          []Message
-	Instructions      *string // nil = omitted; non-nil preserves explicit empty string ""
-	Stream            bool
-	IncludeUsage      bool
-	MaxTokens         *int
-	Temperature       *float64
-	TopP              *float64
-	Stop              []string
-	Tools             []Tool
-	ToolChoice        ToolChoice
-	ParallelToolCalls *bool
-	AnthropicOptions  *AnthropicRequestOptions
-	State             State
+	Model                  string
+	Messages               []Message
+	Instructions           *string // nil = omitted; non-nil preserves explicit empty string ""
+	Stream                 bool
+	IncludeUsage           bool
+	MaxTokens              *int
+	Temperature            *float64
+	TopP                   *float64
+	Stop                   []string
+	Tools                  []Tool
+	ToolChoice             ToolChoice
+	ParallelToolCalls      *bool
+	AnthropicOptions       *AnthropicRequestOptions
+	OpenAIResponsesOptions *OpenAIResponsesRequestOptions
+	State                  State
 }
 
 // MessagesWithInstructions projects Request.Instructions to a leading RoleSystem

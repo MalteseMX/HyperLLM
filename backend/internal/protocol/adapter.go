@@ -393,8 +393,34 @@ func appendRawJSONObjectField(dst []byte, comma *bool, name string, raw []byte) 
 	return dst, nil
 }
 
+func appendRawJSONField(dst []byte, comma *bool, name string, raw []byte) ([]byte, error) {
+	if raw == nil {
+		return dst, nil
+	}
+	cur := jsonx.NewCursor(raw)
+	value, err := cur.ReadRawValue()
+	if err != nil {
+		return nil, NewInvalidRequestError(fmt.Sprintf("invalid JSON value: %v", err), name)
+	}
+	if err := cur.ExpectEOF(); err != nil {
+		return nil, NewInvalidRequestError(fmt.Sprintf("trailing data in JSON value: %v", err), name)
+	}
+	dst = commaPrefix(dst, comma)
+	dst = jsonx.AppendEscapedJSONString(dst, name)
+	dst = append(dst, ':')
+	dst = append(dst, value...)
+	return dst, nil
+}
+
 func hasAnthropicRequestOptions(options *AnthropicRequestOptions) bool {
 	return options != nil && (options.Thinking != nil || options.Metadata != nil || options.OutputConfig != nil)
+}
+
+func hasOpenAIResponsesRequestOptions(options *OpenAIResponsesRequestOptions) bool {
+	return options != nil && (options.Include != nil || options.Reasoning != nil || options.Text != nil ||
+		options.ServiceTier != nil || options.PromptCacheKey != nil || options.PromptCacheOptions != nil ||
+		options.ClientMetadata != nil || options.StreamOptions != nil || options.Metadata != nil ||
+		options.SafetyIdentifier != nil || options.PromptCacheRetention != nil || options.Truncation != nil)
 }
 
 func appendTextOnlyResult(dst []byte, b ContentBlock) []byte {

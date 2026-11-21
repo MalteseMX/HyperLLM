@@ -104,6 +104,11 @@ func decodeOpenAIResponsesRequest(body []byte) (*Request, error) {
 			v, e := cur.ReadBool()
 			req.ParallelToolCalls = &v
 			return e
+		case "include", "reasoning", "text", "service_tier", "prompt_cache_key", "prompt_cache_options", "client_metadata", "stream_options", "metadata", "safety_identifier", "prompt_cache_retention", "truncation":
+			if req.OpenAIResponsesOptions == nil {
+				req.OpenAIResponsesOptions = &OpenAIResponsesRequestOptions{}
+			}
+			return decodeOpenAIResponsesOption(&cur, req.OpenAIResponsesOptions, string(key))
 		case "previous_response_id":
 			if cur.TryConsumeNull() {
 				return nil
@@ -125,8 +130,6 @@ func decodeOpenAIResponsesRequest(body []byte) (*Request, error) {
 			v, e := cur.ReadBool()
 			req.State.Background = &v
 			return e
-		case "include", "reasoning":
-			return cur.SkipValue()
 		default:
 			return NewInvalidRequestError("unknown field "+string(key), string(key))
 		}
@@ -141,6 +144,71 @@ func decodeOpenAIResponsesRequest(body []byte) (*Request, error) {
 		return nil, NewInvalidRequestError("model and input are required", "input")
 	}
 	return req, nil
+}
+
+func decodeOpenAIResponsesOption(cur *jsonx.Cursor, options *OpenAIResponsesRequestOptions, field string) error {
+	if cur.TryConsumeNull() {
+		return nil
+	}
+	raw, err := cur.ReadRawValue()
+	if err != nil {
+		return err
+	}
+	first := raw[0]
+	switch field {
+	case "include":
+		if first != '[' {
+			return NewInvalidRequestError("expected array", field)
+		}
+		array := jsonx.NewCursor(raw)
+		if err := array.ReadArray(func(_ int) error {
+			if _, err := array.ReadString(); err != nil {
+				return NewInvalidRequestError("include entries must be strings", field)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	case "reasoning", "text", "prompt_cache_options", "client_metadata", "stream_options", "metadata":
+		if first != '{' {
+			return NewInvalidRequestError("expected object", field)
+		}
+	case "service_tier", "prompt_cache_key", "safety_identifier", "prompt_cache_retention", "truncation":
+		if first != '"' {
+			return NewInvalidRequestError("expected string", field)
+		}
+	}
+	setOpenAIResponsesOption(options, field, raw)
+	return nil
+}
+
+func setOpenAIResponsesOption(options *OpenAIResponsesRequestOptions, field string, raw []byte) {
+	switch field {
+	case "include":
+		options.Include = raw
+	case "reasoning":
+		options.Reasoning = raw
+	case "text":
+		options.Text = raw
+	case "service_tier":
+		options.ServiceTier = raw
+	case "prompt_cache_key":
+		options.PromptCacheKey = raw
+	case "prompt_cache_options":
+		options.PromptCacheOptions = raw
+	case "client_metadata":
+		options.ClientMetadata = raw
+	case "stream_options":
+		options.StreamOptions = raw
+	case "metadata":
+		options.Metadata = raw
+	case "safety_identifier":
+		options.SafetyIdentifier = raw
+	case "prompt_cache_retention":
+		options.PromptCacheRetention = raw
+	case "truncation":
+		options.Truncation = raw
+	}
 }
 
 func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
@@ -599,6 +667,33 @@ func encodeOpenAIResponsesRequest(req *Request, dst []byte) ([]byte, error) {
 	dst = appendOptionalIntField(dst, commaPtr, "max_output_tokens", req.MaxTokens)
 	dst = appendOptionalFloatField(dst, commaPtr, "temperature", req.Temperature)
 	dst = appendOptionalFloatField(dst, commaPtr, "top_p", req.TopP)
+	if req.OpenAIResponsesOptions != nil {
+		options := req.OpenAIResponsesOptions
+		fields := [...]struct {
+			name string
+			raw  []byte
+		}{
+			{"include", options.Include},
+			{"reasoning", options.Reasoning},
+			{"text", options.Text},
+			{"service_tier", options.ServiceTier},
+			{"prompt_cache_key", options.PromptCacheKey},
+			{"prompt_cache_options", options.PromptCacheOptions},
+			{"client_metadata", options.ClientMetadata},
+			{"stream_options", options.StreamOptions},
+			{"metadata", options.Metadata},
+			{"safety_identifier", options.SafetyIdentifier},
+			{"prompt_cache_retention", options.PromptCacheRetention},
+			{"truncation", options.Truncation},
+		}
+		var optionErr error
+		for _, field := range fields {
+			dst, optionErr = appendRawJSONField(dst, commaPtr, field.name, field.raw)
+			if optionErr != nil {
+				return nil, optionErr
+			}
+		}
+	}
 
 	if len(req.Tools) > 0 {
 		dst = commaPrefix(dst, commaPtr)

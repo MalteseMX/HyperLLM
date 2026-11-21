@@ -463,6 +463,9 @@ func decodeChatToolChoice(cur *jsonx.Cursor) (ToolChoice, error) {
 }
 
 func encodeOpenAIChatRequest(req *Request, dst []byte) ([]byte, error) {
+	if hasOpenAIResponsesRequestOptions(req.OpenAIResponsesOptions) {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses request options cannot be represented in openai_chat")
+	}
 	if hasAnthropicRequestOptions(req.AnthropicOptions) {
 		return nil, NewUnsupportedCapabilityError("Anthropic request options cannot be represented in openai_chat")
 	}
