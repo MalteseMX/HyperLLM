@@ -110,8 +110,10 @@ func FuzzResponsesReasoningFieldOrder(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		storeFalse := false
+		req.State.Store = &storeFalse
 		if !reflect.DeepEqual(req, roundTrip) {
-			t.Fatalf("reasoning round trip changed content for %s", body)
+			t.Fatalf("reasoning round trip changed content for %s\nrequest=%#v\nroundtrip=%#v", body, req, roundTrip)
 		}
 	})
 }

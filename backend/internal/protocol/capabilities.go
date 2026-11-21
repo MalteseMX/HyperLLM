@@ -84,10 +84,7 @@ func DefaultCapabilities(p Protocol) CapabilitySet {
 			CapFile|
 				CapThinking|
 				CapRefusal|
-				CapDeveloperRole|
-				CapStatePrevResponseID|
-				CapStateStore|
-				CapStateBackground,
+				CapDeveloperRole,
 		)
 	case ProtocolAnthropicMessages:
 		return commonBaseCaps | CapabilitySet(CapFile|CapThinking)
@@ -204,14 +201,8 @@ func ValidateRequestCapabilities(req *Request, caps CapabilitySet) error {
 	if req.ToolChoice.Mode == ToolChoiceRequired && !caps.Has(CapToolChoiceRequired) {
 		return NewUnsupportedCapabilityError("required tool_choice is not supported by target model")
 	}
-	if req.State.PreviousResponseID != "" && !caps.Has(CapStatePrevResponseID) {
-		return NewUnsupportedCapabilityError("previous_response_id is not supported by target model")
-	}
-	if req.State.Store != nil && !caps.Has(CapStateStore) {
-		return NewUnsupportedCapabilityError("state store flag is not supported by target model")
-	}
-	if req.State.Background != nil && !caps.Has(CapStateBackground) {
-		return NewUnsupportedCapabilityError("background mode is not supported by target model")
+	if err := validateStatelessRequest(req); err != nil {
+		return err
 	}
 
 	for _, t := range req.Tools {

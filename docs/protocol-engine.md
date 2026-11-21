@@ -217,8 +217,9 @@ const (
 
 - OpenAI Responses 顶层 `instructions` 读入 `Request.Instructions`，而 `input` 数组内的 `system` / `developer` 项保留各自角色与历史位置存入 `Request.Messages`。
 - 当目标协议为无状态的 `openai_chat` 或 `anthropic_messages` 时：
-  - 若 `Request.Instructions != nil` 且 `Request.State.PreviousResponseID != ""`，直接返回 `400 invalid_request`（无状态协议无法表达有状态续接下的单次覆盖指令语义）；
-  - 否则通过 `MessagesWithInstructions()` 在消息序列最前方投影插入一条 `RoleSystem` 消息（Chat 写出为首条 `system` message，Anthropic 提取为顶层 `system` 文本块前缀）；
+  - `previous_response_id`、`store: true` 和 `background: true` 均返回 unsupported capability；显式 false 可接受；
+  - 通过 `MessagesWithInstructions()` 在消息序列最前方投影插入一条 `RoleSystem` 消息（Chat 写出为首条 `system` message，Anthropic 提取为顶层 `system` 文本块前缀）；
+- 写出 OpenAI Responses 时总是显式设置 `store: false`，阻止 API 默认存储生成响应；
 - 当入站协议未提供 `max_tokens` 而目标协议为必填 `max_tokens` 的 `anthropic_messages` 时，自动填充默认值 `4096`。
 
 ### 4.4 Assistant 混合内容有序投影（Responses `output_index` 规则）
@@ -270,6 +271,7 @@ IR `Usage` 中的四个计费字段定义为**互不重叠（Non-Overlapping）*
 - 已修复 Anthropic `redacted_thinking` 的无状态回放丢失。opaque `data` 在请求、同步响应及 SSE 起始块中原样保留，缺少必需字段时拒绝解析。OpenAI Chat 与 Responses 无法表达 Anthropic 签名或密文回放，跨协议同步和流式写出均明确报错。回归与任意 UTF-8 opaque 值模糊测试见 `redacted_thinking_test.go`。依据 [Extended thinking redacted blocks](https://platform.claude.com/docs/en/build-with-claude/extended-thinking#redacted-thinking-blocks)。
 - 已修复 Anthropic 请求 `thinking`、`metadata` 和 `output_config` 被静默丢弃的问题。模块以 JSON 对象切片保留官方配置并在 Anthropic 目标回写，标量或数组输入返回 `invalid_request`。OpenAI Chat 与 Responses 对这些协议专属设置返回 unsupported capability。回归与字段值模糊测试见 `anthropic_options_test.go`。依据 [Messages API](https://platform.claude.com/docs/en/api/messages/create) 与 [Extended thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)。
 - 已修复 Anthropic 自定义工具 `strict` 在解码和编码中丢失的问题。字段顺序不再影响解析，明确的 `true` 与 `false` 均往返保留，并映射至 Chat 与 Responses 的对应函数工具字段。回归与字段顺序模糊测试见 `anthropic_tool_strict_test.go`。依据 [Messages tool definition](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)。
+- 已将请求范围限定为无状态。三协议解码与编码统一拒绝 `previous_response_id`、`store:true`、`background:true`，显式 false 可通过；Responses 写出始终发送 `store:false`，覆盖官方默认存储行为。默认 capability 集移除状态续接选项。回归与布尔/ID 模糊测试见 `stateless_scope_test.go`。依据 [Responses create parameters](https://developers.openai.com/api/reference/resources/responses/methods/create)。
 
 - 已修复 Responses reasoning item 的 `content` 在 `type` 之前时的解析。通过游标保留原始切片，在取得判别字段后解析，覆盖请求历史、同步响应和 `response.output_item.done`。显式空 `content: []` 保留数组，缺省或 `null` 保留缺省语义。回归与字段顺序模糊测试见 `responses_order_test.go`。字段结构依据 [Responses reasoning item](https://developers.openai.com/api/reference/resources/responses/objects/response/#output-reasoning-content)，对象无序语义依据 [RFC 8259 §4](https://www.rfc-editor.org/rfc/rfc8259#section-4)。
 - 已修复 SSE 提前 EOF 被接受或补成正常完成的问题。Chat 需要 `finish_reason` 和 `[DONE]`，Responses 需要 `response.completed`、`response.incomplete`、`response.failed` 或 `error`，Messages 需要 `message_stop` 或 `error`。Chat usage 帧到达后继续等待 `[DONE]`，终止后的 JSON 事件返回上游协议错误。覆盖三个 Reader 的截断位置与分片边界模糊测试见 `stream_terminal_test.go`。依据 [Chat stream options](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/#body-stream_options)、[Responses streaming](https://developers.openai.com/api/docs/guides/streaming-responses) 与 [Messages streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)。

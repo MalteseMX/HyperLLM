@@ -475,10 +475,6 @@ func encodeOpenAIChatRequest(req *Request, dst []byte) ([]byte, error) {
 			return nil, NewUnsupportedCapabilityError("hosted tools are not supported on openai_chat")
 		}
 	}
-	if req.State.PreviousResponseID != "" || req.State.Store != nil || req.State.Background != nil {
-		return nil, NewUnsupportedCapabilityError("stateful response options are not supported on openai_chat")
-	}
-
 	dst = append(dst, '{')
 	comma := false
 	commaPrefixPtr := &comma

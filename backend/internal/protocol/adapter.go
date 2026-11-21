@@ -20,19 +20,31 @@ type StreamWriter interface {
 }
 
 func DecodeRequest(p Protocol, body []byte) (*Request, error) {
+	var req *Request
+	var err error
 	switch p {
 	case ProtocolOpenAIChat:
-		return decodeOpenAIChatRequest(body)
+		req, err = decodeOpenAIChatRequest(body)
 	case ProtocolOpenAIResponses:
-		return decodeOpenAIResponsesRequest(body)
+		req, err = decodeOpenAIResponsesRequest(body)
 	case ProtocolAnthropicMessages:
-		return decodeAnthropicRequest(body)
+		req, err = decodeAnthropicRequest(body)
 	default:
 		return nil, NewInvalidRequestError(fmt.Sprintf("unsupported protocol %q", p), "protocol")
 	}
+	if err != nil {
+		return nil, err
+	}
+	if err := validateStatelessRequest(req); err != nil {
+		return nil, err
+	}
+	return req, nil
 }
 
 func EncodeRequest(p Protocol, req *Request, dst []byte) ([]byte, error) {
+	if err := validateStatelessRequest(req); err != nil {
+		return nil, err
+	}
 	switch p {
 	case ProtocolOpenAIChat:
 		return encodeOpenAIChatRequest(req, dst)
@@ -43,6 +55,22 @@ func EncodeRequest(p Protocol, req *Request, dst []byte) ([]byte, error) {
 	default:
 		return nil, NewInvalidRequestError(fmt.Sprintf("unsupported protocol %q", p), "protocol")
 	}
+}
+
+func validateStatelessRequest(req *Request) error {
+	if req == nil {
+		return NewInvalidRequestError("request is required", "")
+	}
+	if req.State.PreviousResponseID != "" {
+		return NewUnsupportedCapabilityError("previous_response_id is outside the stateless conversion scope")
+	}
+	if req.State.Store != nil && *req.State.Store {
+		return NewUnsupportedCapabilityError("store=true is outside the stateless conversion scope")
+	}
+	if req.State.Background != nil && *req.State.Background {
+		return NewUnsupportedCapabilityError("background=true is outside the stateless conversion scope")
+	}
+	return nil
 }
 
 func DecodeResponse(p Protocol, body []byte) (*Response, error) {

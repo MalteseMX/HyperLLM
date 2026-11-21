@@ -659,12 +659,8 @@ func encodeOpenAIResponsesRequest(req *Request, dst []byte) ([]byte, error) {
 		dst = append(dst, '}')
 	}
 	dst = appendOptionalBoolField(dst, commaPtr, "parallel_tool_calls", req.ParallelToolCalls)
-	if req.State.PreviousResponseID != "" {
-		dst = commaPrefix(dst, commaPtr)
-		dst = append(dst, `"previous_response_id":`...)
-		dst = jsonx.AppendEscapedJSONString(dst, req.State.PreviousResponseID)
-	}
-	dst = appendOptionalBoolField(dst, commaPtr, "store", req.State.Store)
+	dst = commaPrefix(dst, commaPtr)
+	dst = append(dst, `"store":false`...)
 	dst = appendOptionalBoolField(dst, commaPtr, "background", req.State.Background)
 
 	dst = append(dst, '}')
