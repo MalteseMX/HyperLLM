@@ -82,7 +82,7 @@ type ContentBlock struct {
 	Filename   string         // ContentFile
 	ToolCallID string         // ContentToolCall, ContentToolResult
 	ToolName   string         // ContentToolCall
-	Arguments  []byte         // ContentToolCall validated raw JSON object
+	Arguments  []byte         // ContentToolCall argument string bytes, object-validated for Anthropic input
 	SubBlocks  []ContentBlock // ContentToolResult (TEXT / IMAGE / FILE only)
 	IsError    bool           // ContentToolResult
 	Thinking   string         // ContentThinking human-readable text

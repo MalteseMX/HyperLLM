@@ -622,16 +622,16 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 		dst = appendAnthropicMediaSource(dst, b.Media)
 		dst = append(dst, '}')
 	case ContentToolCall:
+		arguments, err := parseJSONObjectBytes(b.Arguments)
+		if err != nil {
+			return nil, err
+		}
 		dst = append(dst, `{"type":"tool_use","id":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, b.ToolCallID)
 		dst = append(dst, `,"name":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, b.ToolName)
 		dst = append(dst, `,"input":`...)
-		if len(b.Arguments) > 0 {
-			dst = append(dst, b.Arguments...)
-		} else {
-			dst = append(dst, `{}`...)
-		}
+		dst = append(dst, arguments...)
 		dst = append(dst, '}')
 	case ContentToolResult:
 		dst = append(dst, `{"type":"tool_result","tool_use_id":`...)

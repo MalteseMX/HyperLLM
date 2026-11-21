@@ -334,11 +334,7 @@ func decodeChatMessageToolCall(cur *jsonx.Cursor) (ContentBlock, error) {
 					if e != nil {
 						return e
 					}
-					obj, parseErr := parseJSONObjectBytes([]byte(s))
-					if parseErr != nil {
-						return parseErr
-					}
-					argsRaw = obj
+					argsRaw = []byte(s)
 					return nil
 				default:
 					return NewInvalidRequestError("unknown field "+string(fk)+" in tool_call.function", "messages")
@@ -644,7 +640,7 @@ func encodeChatMessage(dst []byte, first *bool, m Message) ([]byte, error) {
 				dst = append(dst, `,"type":"function","function":{"name":`...)
 				dst = jsonx.AppendEscapedJSONString(dst, tc.ToolName)
 				dst = append(dst, `,"arguments":`...)
-				dst = appendValidatedArgsJSONString(dst, tc.Arguments)
+				dst = appendToolArgumentsJSONString(dst, tc.Arguments)
 				dst = append(dst, `}}`...)
 			}
 			dst = append(dst, ']')

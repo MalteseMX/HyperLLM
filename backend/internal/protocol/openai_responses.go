@@ -144,7 +144,8 @@ func decodeOpenAIResponsesRequest(body []byte) (*Request, error) {
 }
 
 func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
-	var itemType, roleStr, callID, fnName, argsStr, idStr, statusStr, encContent string
+	var itemType, roleStr, callID, fnName, idStr, statusStr, encContent string
+	var argsRaw []byte
 	var contentBlocks []ContentBlock
 	var outputBlocks []ContentBlock
 	var summaryTexts []string
@@ -179,7 +180,7 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 			return e
 		case "arguments":
 			v, e := cur.ReadString()
-			argsStr = v
+			argsRaw = []byte(v)
 			return e
 		case "encrypted_content":
 			if cur.TryConsumeNull() {
@@ -321,15 +322,11 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 		*msgs = append(*msgs, m)
 		return nil
 	case "function_call":
-		obj, objErr := parseJSONObjectBytes([]byte(argsStr))
-		if objErr != nil {
-			return objErr
-		}
 		m, mErr := NewMessage(RoleAssistant, []ContentBlock{{
 			Type:       ContentToolCall,
 			ToolCallID: callID,
 			ToolName:   fnName,
-			Arguments:  obj,
+			Arguments:  argsRaw,
 		}})
 		if mErr != nil {
 			return mErr
@@ -816,7 +813,7 @@ func appendResponsesOutputItemJSON(dst []byte, item ResponsesOutputItem) []byte 
 		dst = append(dst, `,"name":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, item.Block.ToolName)
 		dst = append(dst, `,"arguments":`...)
-		dst = appendValidatedArgsJSONString(dst, item.Block.Arguments)
+		dst = appendToolArgumentsJSONString(dst, item.Block.Arguments)
 		dst = append(dst, `,"status":"completed"}`...)
 		return dst
 	default:

@@ -308,15 +308,15 @@ func parseDataOrRemoteURL(u string) MediaSource {
 	return MediaSource{Kind: MediaURL, URL: u}
 }
 
-func appendValidatedArgsJSONString(dst []byte, args []byte) []byte {
-	if len(args) == 0 {
+func appendToolArgumentsJSONString(dst []byte, args []byte) []byte {
+	if args == nil {
 		return append(dst, `"{}"`...)
 	}
 	return jsonx.AppendEscapedJSONString(dst, string(args))
 }
 
 func parseJSONObjectBytes(raw []byte) ([]byte, error) {
-	if len(raw) == 0 {
+	if raw == nil {
 		return []byte(`{}`), nil
 	}
 	cur := jsonx.NewCursor(raw)
