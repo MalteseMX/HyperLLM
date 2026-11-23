@@ -491,6 +491,7 @@ const (
 	EventMessageStart
 	EventContentBlockStart
 	EventContentBlockDelta
+	EventCitationsDelta
 	EventContentBlockStop
 	EventToolInputDelta
 	EventThinkingSignatureDelta
@@ -512,6 +513,7 @@ type StreamEvent struct {
 	ToolArgsJSON string
 	Thinking     string
 	Signature    string
+	Citation     []byte
 	Replay       ThinkingReplay
 	FinishReason FinishReason
 	Usage        *Usage

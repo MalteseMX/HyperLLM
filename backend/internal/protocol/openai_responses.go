@@ -1686,6 +1686,9 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			dst = w.appendFrame(dst, evName, []byte(p))
 		}
 
+	case EventCitationsDelta:
+		return nil, NewUnsupportedCapabilityError("Anthropic streaming citations cannot be represented in openai_responses")
+
 	case EventToolInputDelta:
 		if item, ok := w.openTools[ev.BlockIndex]; ok {
 			item.args.WriteString(ev.ToolArgsJSON)

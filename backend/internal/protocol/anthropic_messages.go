@@ -1204,6 +1204,7 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 	case "content_block_delta":
 		var idx int
 		var deltaType, text, thinking, sig, partialJSON string
+		var citation []byte
 		if err := cur.ReadObject(func(key []byte) error {
 			switch string(key) {
 			case "index":
@@ -1233,6 +1234,13 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 						v, e := cur.ReadString()
 						partialJSON = v
 						return e
+					case "citation":
+						raw, e := cur.ReadRawValue()
+						if e != nil {
+							return e
+						}
+						citation, e = parseJSONObjectBytes(raw)
+						return e
 					default:
 						return cur.SkipValue()
 					}
@@ -1252,6 +1260,14 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 			return emit(StreamEvent{Kind: EventThinkingSignatureDelta, BlockIndex: idx, BlockType: ContentThinking, Signature: sig})
 		case "input_json_delta":
 			return emit(StreamEvent{Kind: EventToolInputDelta, BlockIndex: idx, ToolArgsJSON: partialJSON})
+		case "citations_delta":
+			if r.blockTypes[idx] != ContentText {
+				return NewProtocolViolationError("anthropic citations_delta references a non-text content block")
+			}
+			if citation == nil {
+				return NewProtocolViolationError("anthropic citations_delta is missing citation")
+			}
+			return emit(StreamEvent{Kind: EventCitationsDelta, BlockIndex: idx, BlockType: ContentText, Citation: citation})
 		}
 		return nil
 
@@ -1267,7 +1283,12 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		}); err != nil {
 			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_stop: %v", err))
 		}
-		return emit(StreamEvent{Kind: EventContentBlockStop, BlockIndex: idx, BlockType: r.blockTypes[idx]})
+		blockType, ok := r.blockTypes[idx]
+		if !ok {
+			return NewProtocolViolationError("anthropic content_block_stop references an unknown block")
+		}
+		delete(r.blockTypes, idx)
+		return emit(StreamEvent{Kind: EventContentBlockStop, BlockIndex: idx, BlockType: blockType})
 
 	case "message_delta":
 		var stopReason string
@@ -1411,6 +1432,19 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 				ev.BlockIndex, string(jsonx.AppendEscapedJSONString(nil, ev.TextDelta)))
 			dst = AppendSSENamedFrame(dst, "content_block_delta", []byte(p))
 		}
+
+	case EventCitationsDelta:
+		citation, err := parseJSONObjectBytes(ev.Citation)
+		if err != nil {
+			return nil, err
+		}
+		if !w.openBlocks[ev.BlockIndex] {
+			w.openBlocks[ev.BlockIndex] = true
+			dst = AppendSSENamedFrame(dst, "content_block_start",
+				fmt.Appendf(nil, `{"type":"content_block_start","index":%d,"content_block":{"type":"text","text":""}}`, ev.BlockIndex))
+		}
+		p := fmt.Appendf(nil, `{"type":"content_block_delta","index":%d,"delta":{"type":"citations_delta","citation":%s}}`, ev.BlockIndex, citation)
+		dst = AppendSSENamedFrame(dst, "content_block_delta", p)
 
 	case EventThinkingSignatureDelta:
 		p := fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"signature_delta","signature":%s}}`,

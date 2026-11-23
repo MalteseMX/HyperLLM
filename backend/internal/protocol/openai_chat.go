@@ -1227,6 +1227,8 @@ func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte,
 			payload = append(payload, `},"finish_reason":null}]}`...)
 			dst = AppendSSEDataFrame(dst, payload)
 		}
+	case EventCitationsDelta:
+		return nil, NewUnsupportedCapabilityError("Anthropic streaming citations cannot be represented in openai_chat")
 	case EventContentBlockStart:
 		if ev.BlockType == ContentThinking {
 			return nil, NewUnsupportedCapabilityError("thinking replay cannot be represented in openai_chat")
