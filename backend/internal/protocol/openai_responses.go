@@ -621,6 +621,11 @@ func decodeResponsesToolChoice(cur *jsonx.Cursor) (ToolChoice, error) {
 }
 
 func encodeOpenAIResponsesRequest(req *Request, dst []byte) ([]byte, error) {
+	for _, message := range req.Messages {
+		if hasAnthropicBlockOptions(message.Content) {
+			return nil, NewUnsupportedCapabilityError("Anthropic content-block cache control cannot be represented in openai_responses")
+		}
+	}
 	if hasAnthropicRequestOptions(req.AnthropicOptions) {
 		return nil, NewUnsupportedCapabilityError("Anthropic request options cannot be represented in openai_responses")
 	}
@@ -1041,6 +1046,9 @@ func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
+	if hasAnthropicBlockOptions(resp.Message.Content) {
+		return nil, NewUnsupportedCapabilityError("Anthropic content-block cache control cannot be represented in openai_responses")
+	}
 	for _, block := range resp.Message.Content {
 		if block.Type == ContentThinking && block.Replay.Source == ThinkingSourceAnthropic {
 			return nil, NewInvalidRequestError("Anthropic thinking replay cannot be represented in openai_responses", "messages")

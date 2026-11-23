@@ -463,6 +463,11 @@ func decodeChatToolChoice(cur *jsonx.Cursor) (ToolChoice, error) {
 }
 
 func encodeOpenAIChatRequest(req *Request, dst []byte) ([]byte, error) {
+	for _, message := range req.Messages {
+		if hasAnthropicBlockOptions(message.Content) {
+			return nil, NewUnsupportedCapabilityError("Anthropic content-block cache control cannot be represented in openai_chat")
+		}
+	}
 	if hasOpenAIResponsesRequestOptions(req.OpenAIResponsesOptions) {
 		return nil, NewUnsupportedCapabilityError("OpenAI Responses request options cannot be represented in openai_chat")
 	}
@@ -817,6 +822,9 @@ func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeOpenAIChatResponse(resp *Response, dst []byte) ([]byte, error) {
+	if hasAnthropicBlockOptions(resp.Message.Content) {
+		return nil, NewUnsupportedCapabilityError("Anthropic content-block cache control cannot be represented in openai_chat")
+	}
 	dst = append(dst, `{"id":`...)
 	dst = jsonx.AppendEscapedJSONString(dst, resp.ID)
 	dst = append(dst, `,"object":"chat.completion","model":`...)

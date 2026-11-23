@@ -427,6 +427,15 @@ func hasAnthropicToolOptions(options *AnthropicToolOptions) bool {
 	return options != nil && (options.CacheControl != nil || options.InputExamples != nil || options.EagerInputStreaming != nil)
 }
 
+func hasAnthropicBlockOptions(blocks []ContentBlock) bool {
+	for _, block := range blocks {
+		if block.AnthropicCacheControl != nil || hasAnthropicBlockOptions(block.SubBlocks) {
+			return true
+		}
+	}
+	return false
+}
+
 func appendTextOnlyResult(dst []byte, b ContentBlock) []byte {
 	if len(b.SubBlocks) == 0 {
 		return append(dst, `""`...)

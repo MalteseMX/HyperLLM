@@ -215,6 +215,7 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 	var text RawText
 	var inputRaw []byte
 	var media MediaSource
+	var cacheControl []byte
 	var isError bool
 	var hasRedactedData bool
 	var resultSubBlocks []ContentBlock
@@ -317,7 +318,11 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 			redactedData = v
 			hasRedactedData = e == nil
 			return e
-		case "cache_control", "citations":
+		case "cache_control":
+			var e error
+			cacheControl, e = readAnthropicRawOption(cur, "cache_control")
+			return e
+		case "citations":
 			return cur.SkipValue()
 		default:
 			return NewInvalidRequestError("unknown field "+string(key)+" in anthropic block", "messages")
@@ -329,29 +334,32 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 
 	switch bType {
 	case "text":
-		return ContentBlock{Type: ContentText, Text: text}, nil
+		return ContentBlock{Type: ContentText, Text: text, AnthropicCacheControl: cacheControl}, nil
 	case "image":
-		return ContentBlock{Type: ContentImage, Media: media}, nil
+		return ContentBlock{Type: ContentImage, Media: media, AnthropicCacheControl: cacheControl}, nil
 	case "document":
-		return ContentBlock{Type: ContentFile, Media: media}, nil
+		return ContentBlock{Type: ContentFile, Media: media, AnthropicCacheControl: cacheControl}, nil
 	case "tool_use":
 		return ContentBlock{
-			Type:       ContentToolCall,
-			ToolCallID: id,
-			ToolName:   name,
-			Arguments:  inputRaw,
+			Type:                  ContentToolCall,
+			ToolCallID:            id,
+			ToolName:              name,
+			Arguments:             inputRaw,
+			AnthropicCacheControl: cacheControl,
 		}, nil
 	case "tool_result":
 		return ContentBlock{
-			Type:       ContentToolResult,
-			ToolCallID: toolUseID,
-			SubBlocks:  resultSubBlocks,
-			IsError:    isError,
+			Type:                  ContentToolResult,
+			ToolCallID:            toolUseID,
+			SubBlocks:             resultSubBlocks,
+			IsError:               isError,
+			AnthropicCacheControl: cacheControl,
 		}, nil
 	case "thinking":
 		return ContentBlock{
-			Type:     ContentThinking,
-			Thinking: thinkingStr,
+			Type:                  ContentThinking,
+			Thinking:              thinkingStr,
+			AnthropicCacheControl: cacheControl,
 			Replay: ThinkingReplay{
 				Source:    ThinkingSourceAnthropic,
 				Signature: sigStr,
@@ -361,7 +369,7 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 		if !hasRedactedData {
 			return ContentBlock{}, NewInvalidRequestError("redacted_thinking requires data", "messages")
 		}
-		return ContentBlock{Type: ContentThinking, Replay: ThinkingReplay{
+		return ContentBlock{Type: ContentThinking, AnthropicCacheControl: cacheControl, Replay: ThinkingReplay{
 			Source: ThinkingSourceAnthropic, Redacted: true, RedactedData: redactedData,
 		}}, nil
 	default:
@@ -405,7 +413,7 @@ func decodeAnthropicTool(cur *jsonx.Cursor) (Tool, error) {
 			if out.AnthropicOptions == nil {
 				out.AnthropicOptions = &AnthropicToolOptions{}
 			}
-			raw, e := readAnthropicToolOption(&sub, string(key))
+			raw, e := readAnthropicRawOption(&sub, string(key))
 			if e != nil {
 				return e
 			}
@@ -448,7 +456,7 @@ func decodeAnthropicTool(cur *jsonx.Cursor) (Tool, error) {
 	return out, nil
 }
 
-func readAnthropicToolOption(cur *jsonx.Cursor, field string) ([]byte, error) {
+func readAnthropicRawOption(cur *jsonx.Cursor, field string) ([]byte, error) {
 	if cur.TryConsumeNull() {
 		return nil, nil
 	}
@@ -543,6 +551,8 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 	}
 
 	var sysBlocks []RawText
+	var systemContent []ContentBlock
+	var systemHasCacheControl bool
 	var conv []Message
 	for _, m := range msgs {
 		switch m.Role {
@@ -552,6 +562,12 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 			for _, b := range m.Content {
 				if b.Type == ContentText {
 					sysBlocks = append(sysBlocks, b.Text)
+					systemContent = append(systemContent, b)
+					if b.AnthropicCacheControl != nil {
+						systemHasCacheControl = true
+					}
+				} else if b.AnthropicCacheControl != nil {
+					return nil, NewUnsupportedCapabilityError("Anthropic system cache control requires text blocks")
 				}
 			}
 		default:
@@ -587,8 +603,23 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 
 	if len(sysBlocks) > 0 {
 		dst = commaPrefix(dst, commaPtr)
-		dst = append(dst, `"system":`...)
-		dst = jsonx.WriteConcatJSONString(dst, sysBlocks...)
+		if !systemHasCacheControl {
+			dst = append(dst, `"system":`...)
+			dst = jsonx.WriteConcatJSONString(dst, sysBlocks...)
+		} else {
+			dst = append(dst, `"system":[`...)
+			for i, block := range systemContent {
+				if i > 0 {
+					dst = append(dst, ',')
+				}
+				var blockErr error
+				dst, blockErr = encodeAnthropicBlock(dst, block)
+				if blockErr != nil {
+					return nil, blockErr
+				}
+			}
+			dst = append(dst, ']')
+		}
 	}
 
 	dst = commaPrefix(dst, commaPtr)
@@ -741,18 +772,31 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 }
 
 func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
+	var err error
 	switch b.Type {
 	case ContentText:
 		dst = append(dst, `{"type":"text","text":`...)
 		dst = b.Text.WriteJSONString(dst)
+		dst, err = appendAnthropicBlockOptions(dst, b)
+		if err != nil {
+			return nil, err
+		}
 		dst = append(dst, '}')
 	case ContentImage:
 		dst = append(dst, `{"type":"image","source":`...)
 		dst = appendAnthropicMediaSource(dst, b.Media)
+		dst, err = appendAnthropicBlockOptions(dst, b)
+		if err != nil {
+			return nil, err
+		}
 		dst = append(dst, '}')
 	case ContentFile:
 		dst = append(dst, `{"type":"document","source":`...)
 		dst = appendAnthropicMediaSource(dst, b.Media)
+		dst, err = appendAnthropicBlockOptions(dst, b)
+		if err != nil {
+			return nil, err
+		}
 		dst = append(dst, '}')
 	case ContentToolCall:
 		arguments, err := parseJSONObjectBytes(b.Arguments)
@@ -765,6 +809,10 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 		dst = jsonx.AppendEscapedJSONString(dst, b.ToolName)
 		dst = append(dst, `,"input":`...)
 		dst = append(dst, arguments...)
+		dst, err = appendAnthropicBlockOptions(dst, b)
+		if err != nil {
+			return nil, err
+		}
 		dst = append(dst, '}')
 	case ContentToolResult:
 		dst = append(dst, `{"type":"tool_result","tool_use_id":`...)
@@ -783,11 +831,20 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 				return nil, sErr
 			}
 		}
-		dst = append(dst, `]}`...)
+		dst = append(dst, ']')
+		dst, err = appendAnthropicBlockOptions(dst, b)
+		if err != nil {
+			return nil, err
+		}
+		dst = append(dst, '}')
 	case ContentThinking:
 		if b.Replay.Redacted {
 			dst = append(dst, `{"type":"redacted_thinking","data":`...)
 			dst = jsonx.AppendEscapedJSONString(dst, b.Replay.RedactedData)
+			dst, err = appendAnthropicBlockOptions(dst, b)
+			if err != nil {
+				return nil, err
+			}
 			dst = append(dst, '}')
 			break
 		}
@@ -795,11 +852,20 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 		dst = jsonx.AppendEscapedJSONString(dst, b.Thinking)
 		dst = append(dst, `,"signature":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, b.Replay.Signature)
+		dst, err = appendAnthropicBlockOptions(dst, b)
+		if err != nil {
+			return nil, err
+		}
 		dst = append(dst, '}')
 	case ContentRefusal:
 		return nil, NewUnsupportedCapabilityError("refusal blocks are not supported on anthropic_messages")
 	}
 	return dst, nil
+}
+
+func appendAnthropicBlockOptions(dst []byte, block ContentBlock) ([]byte, error) {
+	comma := true
+	return appendRawJSONObjectField(dst, &comma, "cache_control", block.AnthropicCacheControl)
 }
 
 func appendAnthropicMediaSource(dst []byte, m MediaSource) []byte {
