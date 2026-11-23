@@ -163,12 +163,19 @@ const (
 )
 
 type Tool struct {
-	Type        ToolType
-	Name        string
-	Description string
-	Parameters  []byte // Validated JSON object bytes for ToolFunction
-	Strict      *bool
-	RawConfig   []byte // Optional raw JSON payload for hosted built-in tools
+	Type             ToolType
+	Name             string
+	Description      string
+	Parameters       []byte // Validated JSON object bytes for ToolFunction
+	Strict           *bool
+	AnthropicOptions *AnthropicToolOptions
+	RawConfig        []byte // Optional raw JSON payload for hosted built-in tools
+}
+
+type AnthropicToolOptions struct {
+	CacheControl        []byte
+	InputExamples       []byte
+	EagerInputStreaming []byte
 }
 
 type ToolChoiceMode uint8

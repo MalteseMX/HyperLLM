@@ -423,6 +423,10 @@ func hasOpenAIResponsesRequestOptions(options *OpenAIResponsesRequestOptions) bo
 		options.SafetyIdentifier != nil || options.PromptCacheRetention != nil || options.Truncation != nil)
 }
 
+func hasAnthropicToolOptions(options *AnthropicToolOptions) bool {
+	return options != nil && (options.CacheControl != nil || options.InputExamples != nil || options.EagerInputStreaming != nil)
+}
+
 func appendTextOnlyResult(dst []byte, b ContentBlock) []byte {
 	if len(b.SubBlocks) == 0 {
 		return append(dst, `""`...)

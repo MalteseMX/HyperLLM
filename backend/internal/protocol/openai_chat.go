@@ -474,6 +474,9 @@ func encodeOpenAIChatRequest(req *Request, dst []byte) ([]byte, error) {
 		return nil, err
 	}
 	for _, t := range req.Tools {
+		if hasAnthropicToolOptions(t.AnthropicOptions) {
+			return nil, NewUnsupportedCapabilityError("Anthropic tool options cannot be represented in openai_chat")
+		}
 		if t.Type != ToolFunction {
 			return nil, NewUnsupportedCapabilityError("hosted tools are not supported on openai_chat")
 		}

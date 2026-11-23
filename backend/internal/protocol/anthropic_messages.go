@@ -401,6 +401,25 @@ func decodeAnthropicTool(cur *jsonx.Cursor) (Tool, error) {
 			v, e := sub.ReadBool()
 			out.Strict = &v
 			return e
+		case "cache_control", "input_examples", "eager_input_streaming":
+			if out.AnthropicOptions == nil {
+				out.AnthropicOptions = &AnthropicToolOptions{}
+			}
+			raw, e := readAnthropicToolOption(&sub, string(key))
+			if e != nil {
+				return e
+			}
+			switch string(key) {
+			case "cache_control":
+				out.AnthropicOptions.CacheControl = raw
+			case "input_examples":
+				out.AnthropicOptions.InputExamples = raw
+			case "eager_input_streaming":
+				out.AnthropicOptions.EagerInputStreaming = raw
+			}
+			return nil
+		case "defer_loading", "allowed_callers":
+			return NewUnsupportedCapabilityError("Anthropic tool search and hosted tool caller options are outside the conversion scope")
 		default:
 			if tType == "" || tType == "custom" {
 				return NewInvalidRequestError("unknown field "+string(key)+" in anthropic tool", "tools")
@@ -427,6 +446,45 @@ func decodeAnthropicTool(cur *jsonx.Cursor) (Tool, error) {
 		return Tool{}, NewInvalidRequestError("unsupported anthropic tool type "+tType, "tools")
 	}
 	return out, nil
+}
+
+func readAnthropicToolOption(cur *jsonx.Cursor, field string) ([]byte, error) {
+	if cur.TryConsumeNull() {
+		return nil, nil
+	}
+	raw, err := cur.ReadRawValue()
+	if err != nil {
+		return nil, err
+	}
+	first := raw[0]
+	switch field {
+	case "cache_control":
+		if first != '{' {
+			return nil, NewInvalidRequestError("expected object", field)
+		}
+	case "input_examples":
+		if first != '[' {
+			return nil, NewInvalidRequestError("expected array", field)
+		}
+		array := jsonx.NewCursor(raw)
+		if err := array.ReadArray(func(_ int) error {
+			if err := array.ReadObject(func(_ []byte) error { return array.SkipValue() }); err != nil {
+				return NewInvalidRequestError("input_examples entries must be objects", field)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	case "eager_input_streaming":
+		if first != 't' && first != 'f' {
+			return nil, NewInvalidRequestError("expected boolean", field)
+		}
+		boolean := jsonx.NewCursor(raw)
+		if _, err := boolean.ReadBool(); err != nil {
+			return nil, NewInvalidRequestError("expected boolean", field)
+		}
+	}
+	return raw, nil
 }
 
 func decodeAnthropicToolChoice(cur *jsonx.Cursor, req *Request) error {
@@ -622,6 +680,22 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 				if t.Strict != nil {
 					dst = append(dst, `,"strict":`...)
 					dst = strconv.AppendBool(dst, *t.Strict)
+				}
+				if t.AnthropicOptions != nil {
+					for _, option := range []struct {
+						name string
+						raw  []byte
+					}{
+						{name: "cache_control", raw: t.AnthropicOptions.CacheControl},
+						{name: "input_examples", raw: t.AnthropicOptions.InputExamples},
+						{name: "eager_input_streaming", raw: t.AnthropicOptions.EagerInputStreaming},
+					} {
+						var optionErr error
+						dst, optionErr = appendRawJSONField(dst, commaPtr, option.name, option.raw)
+						if optionErr != nil {
+							return nil, optionErr
+						}
+					}
 				}
 				dst = append(dst, '}')
 			case ToolWebSearch:

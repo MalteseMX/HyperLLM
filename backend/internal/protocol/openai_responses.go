@@ -699,6 +699,9 @@ func encodeOpenAIResponsesRequest(req *Request, dst []byte) ([]byte, error) {
 		dst = commaPrefix(dst, commaPtr)
 		dst = append(dst, `"tools":[`...)
 		for i, t := range req.Tools {
+			if hasAnthropicToolOptions(t.AnthropicOptions) {
+				return nil, NewUnsupportedCapabilityError("Anthropic tool options cannot be represented in openai_responses")
+			}
 			if i > 0 {
 				dst = append(dst, ',')
 			}
