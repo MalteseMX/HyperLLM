@@ -90,6 +90,7 @@ type ContentBlock struct {
 	Thinking              string         // ContentThinking human-readable text
 	Replay                ThinkingReplay // ContentThinking replay metadata
 	AnthropicCacheControl []byte         // Optional Anthropic content-block cache breakpoint
+	AnthropicCitations    []byte         // Optional Anthropic text-block citation array
 }
 
 type Message struct {

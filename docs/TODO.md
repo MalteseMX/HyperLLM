@@ -108,6 +108,7 @@
 - [x] Anthropic custom tool strict 字段双向映射及字段顺序模糊测试
 - [x] Anthropic custom tool cache_control、input_examples 与 eager_input_streaming 保留及跨协议拒绝
 - [x] Anthropic system/message/tool-result 内容块 cache_control 同协议保留及跨协议拒绝
+- [x] Anthropic 文本块 citations 请求与同步响应保留及跨协议拒绝
 - [x] 全协议无状态边界、Responses 强制 store=false 与状态选项模糊测试
 - [x] Codex Responses include、reasoning、text、缓存与服务选项同协议保留及跨协议拒绝
 - [ ] 无状态三协议官方契约复核、Codex/Claude Code 工具循环、SSE 完整性及全量模糊测试验收

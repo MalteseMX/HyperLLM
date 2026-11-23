@@ -436,6 +436,15 @@ func hasAnthropicBlockOptions(blocks []ContentBlock) bool {
 	return false
 }
 
+func hasAnthropicCitations(blocks []ContentBlock) bool {
+	for _, block := range blocks {
+		if block.AnthropicCitations != nil || hasAnthropicCitations(block.SubBlocks) {
+			return true
+		}
+	}
+	return false
+}
+
 func appendTextOnlyResult(dst []byte, b ContentBlock) []byte {
 	if len(b.SubBlocks) == 0 {
 		return append(dst, `""`...)

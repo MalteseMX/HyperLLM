@@ -622,6 +622,9 @@ func decodeResponsesToolChoice(cur *jsonx.Cursor) (ToolChoice, error) {
 
 func encodeOpenAIResponsesRequest(req *Request, dst []byte) ([]byte, error) {
 	for _, message := range req.Messages {
+		if hasAnthropicCitations(message.Content) {
+			return nil, NewUnsupportedCapabilityError("Anthropic text citations cannot be represented in openai_responses")
+		}
 		if hasAnthropicBlockOptions(message.Content) {
 			return nil, NewUnsupportedCapabilityError("Anthropic content-block cache control cannot be represented in openai_responses")
 		}
@@ -1046,6 +1049,9 @@ func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
+	if hasAnthropicCitations(resp.Message.Content) {
+		return nil, NewUnsupportedCapabilityError("Anthropic text citations cannot be represented in openai_responses")
+	}
 	if hasAnthropicBlockOptions(resp.Message.Content) {
 		return nil, NewUnsupportedCapabilityError("Anthropic content-block cache control cannot be represented in openai_responses")
 	}

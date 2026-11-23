@@ -216,6 +216,7 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 	var inputRaw []byte
 	var media MediaSource
 	var cacheControl []byte
+	var citations []byte
 	var isError bool
 	var hasRedactedData bool
 	var resultSubBlocks []ContentBlock
@@ -323,7 +324,17 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 			cacheControl, e = readAnthropicRawOption(cur, "cache_control")
 			return e
 		case "citations":
-			return cur.SkipValue()
+			raw, e := cur.ReadRawValue()
+			if e != nil {
+				return e
+			}
+			citationCursor := jsonx.NewCursor(raw)
+			first, ok := citationCursor.Peek()
+			if !ok || first != '[' {
+				return NewInvalidRequestError("citations must be an array", "citations")
+			}
+			citations = raw
+			return nil
 		default:
 			return NewInvalidRequestError("unknown field "+string(key)+" in anthropic block", "messages")
 		}
@@ -331,10 +342,13 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 	if err != nil {
 		return ContentBlock{}, err
 	}
+	if citations != nil && bType != "text" {
+		return ContentBlock{}, NewInvalidRequestError("citations are only supported on text blocks", "citations")
+	}
 
 	switch bType {
 	case "text":
-		return ContentBlock{Type: ContentText, Text: text, AnthropicCacheControl: cacheControl}, nil
+		return ContentBlock{Type: ContentText, Text: text, AnthropicCacheControl: cacheControl, AnthropicCitations: citations}, nil
 	case "image":
 		return ContentBlock{Type: ContentImage, Media: media, AnthropicCacheControl: cacheControl}, nil
 	case "document":
@@ -772,11 +786,18 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 }
 
 func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
+	if b.AnthropicCitations != nil && b.Type != ContentText {
+		return nil, NewInvalidRequestError("citations are only supported on text blocks", "citations")
+	}
 	var err error
 	switch b.Type {
 	case ContentText:
 		dst = append(dst, `{"type":"text","text":`...)
 		dst = b.Text.WriteJSONString(dst)
+		dst, err = appendAnthropicCitations(dst, b)
+		if err != nil {
+			return nil, err
+		}
 		dst, err = appendAnthropicBlockOptions(dst, b)
 		if err != nil {
 			return nil, err
@@ -866,6 +887,19 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 func appendAnthropicBlockOptions(dst []byte, block ContentBlock) ([]byte, error) {
 	comma := true
 	return appendRawJSONObjectField(dst, &comma, "cache_control", block.AnthropicCacheControl)
+}
+
+func appendAnthropicCitations(dst []byte, block ContentBlock) ([]byte, error) {
+	if block.AnthropicCitations == nil {
+		return dst, nil
+	}
+	cursor := jsonx.NewCursor(block.AnthropicCitations)
+	first, ok := cursor.Peek()
+	if !ok || first != '[' {
+		return nil, NewInvalidRequestError("citations must be an array", "citations")
+	}
+	comma := true
+	return appendRawJSONField(dst, &comma, "citations", block.AnthropicCitations)
 }
 
 func appendAnthropicMediaSource(dst []byte, m MediaSource) []byte {
