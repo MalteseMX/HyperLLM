@@ -187,52 +187,44 @@ func decodeOpenAIError(statusCode int, body []byte) ErrorEnvelope {
 	}
 	cur := jsonx.NewCursor(body)
 	if err := cur.ReadObject(func(key []byte) error {
-		if string(key) == "error" {
-			return cur.ReadObject(func(ek []byte) error {
-				switch string(ek) {
-				case "message":
-					v, e := cur.ReadString()
-					if e == nil {
-						env.Message = v
-					}
-					return e
-				case "type":
-					if cur.TryConsumeNull() {
-						return nil
-					}
-					v, e := cur.ReadString()
-					if e == nil {
-						env.Type = v
-					}
-					return e
-				case "param":
-					if cur.TryConsumeNull() {
-						return nil
-					}
-					v, e := cur.ReadString()
-					if e == nil {
-						env.Param = v
-					}
-					return e
-				case "code":
-					if cur.TryConsumeNull() {
-						return nil
-					}
-					v, e := cur.ReadString()
-					if e == nil {
-						env.Code = v
-					}
-					return e
-				default:
-					return cur.SkipValue()
-				}
-			})
+		switch string(key) {
+		case "error":
+			return decodeOpenAIErrorFields(&cur, &env)
+		case "message", "type", "param", "code":
+			return decodeOpenAIErrorField(&cur, &env, string(key))
 		}
 		return cur.SkipValue()
 	}); err != nil {
 		return env
 	}
 	return env
+}
+
+func decodeOpenAIErrorFields(cur *jsonx.Cursor, env *ErrorEnvelope) error {
+	return cur.ReadObject(func(key []byte) error {
+		return decodeOpenAIErrorField(cur, env, string(key))
+	})
+}
+
+func decodeOpenAIErrorField(cur *jsonx.Cursor, env *ErrorEnvelope, field string) error {
+	if field != "message" && cur.TryConsumeNull() {
+		return nil
+	}
+	value, err := cur.ReadString()
+	if err != nil {
+		return cur.SkipValue()
+	}
+	switch field {
+	case "message":
+		env.Message = value
+	case "type":
+		env.Type = value
+	case "param":
+		env.Param = value
+	case "code":
+		env.Code = value
+	}
+	return nil
 }
 
 func decodeAnthropicError(statusCode int, body []byte) ErrorEnvelope {

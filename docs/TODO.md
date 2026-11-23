@@ -118,6 +118,7 @@
 - [x] OpenAI Chat / Responses usage 必需总量字段及输入输出加和校验（同步与 SSE）
 - [x] Anthropic 顶层 cache_control 同协议保留及跨协议拒绝
 - [x] OpenAI Chat 未知、缺失或同步 null finish_reason 显式协议错误
+- [x] Chat SSE error 信封与 Responses response.failed.error 细节映射
 - [x] 全协议无状态边界、Responses 强制 store=false 与状态选项模糊测试
 - [x] Codex Responses include、reasoning、text、缓存与服务选项同协议保留及跨协议拒绝
 - [ ] 无状态三协议官方契约复核、Codex/Claude Code 工具循环、SSE 完整性及全量模糊测试验收

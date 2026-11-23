@@ -1793,12 +1793,39 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 		r.completed = true
 		return emit(StreamEvent{Kind: EventResponseCompleted, ResponseID: respID, FinishReason: fr})
 
-	case "response.failed", "error":
+	case "response.failed":
+		r.completed = true
+		ev := decodeResponsesFailedError(502, data)
+		return emit(StreamEvent{Kind: EventError, Error: &ev})
+
+	case "error":
 		r.completed = true
 		ev := decodeOpenAIError(502, data)
 		return emit(StreamEvent{Kind: EventError, Error: &ev})
 	}
 	return nil
+}
+
+func decodeResponsesFailedError(statusCode int, body []byte) ErrorEnvelope {
+	var errorBody []byte
+	cur := jsonx.NewCursor(body)
+	_ = cur.ReadObject(func(key []byte) error {
+		if string(key) != "response" {
+			return cur.SkipValue()
+		}
+		return cur.ReadObject(func(responseKey []byte) error {
+			if string(responseKey) != "error" {
+				return cur.SkipValue()
+			}
+			raw, err := cur.ReadRawValue()
+			errorBody = raw
+			return err
+		})
+	})
+	if errorBody == nil {
+		return decodeOpenAIError(statusCode, body)
+	}
+	return decodeOpenAIError(statusCode, errorBody)
 }
 
 type openAIResponsesStreamWriter struct {
