@@ -197,6 +197,7 @@ type ToolChoice struct {
 }
 
 type AnthropicRequestOptions struct {
+	CacheControl []byte
 	Thinking     []byte
 	Metadata     []byte
 	OutputConfig []byte
@@ -619,9 +620,9 @@ type StreamEvent struct {
 	AnthropicStopSequence *string
 	AnthropicStopDetails  []byte
 	// OpenToolCallBlock preserves a trailing Anthropic tool_use block without content_block_stop.
-	OpenToolCallBlock     bool
-	Usage                 *Usage
-	Error                 *ErrorEnvelope
+	OpenToolCallBlock bool
+	Usage             *Usage
+	Error             *ErrorEnvelope
 }
 
 // StreamEventValidator enforces per-stream protocol invariants:

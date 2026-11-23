@@ -132,6 +132,13 @@ func decodeAnthropicRequest(body []byte) (*Request, error) {
 			v, e := readRawJSONObject(&cur, "thinking")
 			req.AnthropicOptions.Thinking = v
 			return e
+		case "cache_control":
+			if req.AnthropicOptions == nil {
+				req.AnthropicOptions = &AnthropicRequestOptions{}
+			}
+			v, e := readRawJSONObject(&cur, "cache_control")
+			req.AnthropicOptions.CacheControl = v
+			return e
 		case "metadata":
 			if req.AnthropicOptions == nil {
 				req.AnthropicOptions = &AnthropicRequestOptions{}
@@ -690,6 +697,7 @@ func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
 			name string
 			raw  []byte
 		}{
+			{name: "cache_control", raw: req.AnthropicOptions.CacheControl},
 			{name: "thinking", raw: req.AnthropicOptions.Thinking},
 			{name: "metadata", raw: req.AnthropicOptions.Metadata},
 			{name: "output_config", raw: req.AnthropicOptions.OutputConfig},

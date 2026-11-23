@@ -413,7 +413,7 @@ func appendRawJSONField(dst []byte, comma *bool, name string, raw []byte) ([]byt
 }
 
 func hasAnthropicRequestOptions(options *AnthropicRequestOptions) bool {
-	return options != nil && (options.Thinking != nil || options.Metadata != nil || options.OutputConfig != nil)
+	return options != nil && (options.CacheControl != nil || options.Thinking != nil || options.Metadata != nil || options.OutputConfig != nil)
 }
 
 func hasOpenAIResponsesRequestOptions(options *OpenAIResponsesRequestOptions) bool {

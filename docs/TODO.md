@@ -116,6 +116,7 @@
 - [x] Anthropic SSE 消息阶段、block index 顺序及末尾开放工具块回放
 - [x] 三协议 cache_write 总量、协议专属保留期细分及 thinking 用量映射
 - [x] OpenAI Chat / Responses usage 必需总量字段及输入输出加和校验（同步与 SSE）
+- [x] Anthropic 顶层 cache_control 同协议保留及跨协议拒绝
 - [x] 全协议无状态边界、Responses 强制 store=false 与状态选项模糊测试
 - [x] Codex Responses include、reasoning、text、缓存与服务选项同协议保留及跨协议拒绝
 - [ ] 无状态三协议官方契约复核、Codex/Claude Code 工具循环、SSE 完整性及全量模糊测试验收
