@@ -1217,6 +1217,9 @@ func mapFinishReasonToAnthropic(fr FinishReason) string {
 type anthropicStreamReader struct {
 	sse                 *SseDecoder
 	blockStates         map[int]anthropicStreamBlockState
+	nextBlockIndex      int
+	messageStarted      bool
+	messageDeltaSeen    bool
 	pendingUsage        *Usage
 	pendingFinish       FinishReason
 	pendingStopReason   string
@@ -1276,12 +1279,17 @@ func (r *anthropicStreamReader) flushStop(emit func(StreamEvent) error) error {
 		}
 		r.pendingUsage = nil
 	}
+	openToolCallBlock := false
+	for _, block := range r.blockStates {
+		openToolCallBlock = block.contentType == ContentToolCall
+	}
 	return emit(StreamEvent{
 		Kind:                  EventResponseCompleted,
 		FinishReason:          r.pendingFinish,
 		AnthropicStopReason:   r.pendingStopReason,
 		AnthropicStopSequence: r.pendingStopSequence,
 		AnthropicStopDetails:  r.pendingStopDetails,
+		OpenToolCallBlock:     openToolCallBlock,
 	})
 }
 
@@ -1292,6 +1300,9 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 	cur := jsonx.NewCursor(data)
 	switch eventName {
 	case "message_start":
+		if r.messageStarted {
+			return NewProtocolViolationError("anthropic emitted more than one message_start")
+		}
 		var id, model string
 		var initUsage *Usage
 		if err := cur.ReadObject(func(key []byte) error {
@@ -1327,16 +1338,25 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		if initUsage != nil {
 			r.pendingUsage = initUsage
 		}
+		r.messageStarted = true
 		return emit(StreamEvent{Kind: EventMessageStart, ResponseID: id, Model: model})
 
 	case "content_block_start":
+		if !r.messageStarted || r.messageDeltaSeen {
+			return NewProtocolViolationError("anthropic content_block_start is outside the content phase")
+		}
+		if len(r.blockStates) != 0 {
+			return NewProtocolViolationError("anthropic started a content block before stopping the previous block")
+		}
 		var idx int
+		var indexSeen bool
 		var blk ContentBlock
 		if err := cur.ReadObject(func(key []byte) error {
 			switch string(key) {
 			case "index":
 				v, e := cur.ReadInt()
 				idx = v
+				indexSeen = e == nil
 				return e
 			case "content_block":
 				b, e := decodeAnthropicBlock(&cur)
@@ -1348,6 +1368,10 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		}); err != nil {
 			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_start: %v", err))
 		}
+		if !indexSeen || idx != r.nextBlockIndex {
+			return NewProtocolViolationError("anthropic content block index is missing or out of order")
+		}
+		r.nextBlockIndex++
 		r.blockStates[idx] = anthropicStreamBlockState{
 			contentType:        blk.Type,
 			isRedactedThinking: blk.Type == ContentThinking && blk.Replay.Redacted,
@@ -1362,7 +1386,11 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		})
 
 	case "content_block_delta":
+		if !r.messageStarted || r.messageDeltaSeen {
+			return NewProtocolViolationError("anthropic content_block_delta is outside the content phase")
+		}
 		var idx int
+		var indexSeen bool
 		var deltaType, text, thinking, sig, partialJSON string
 		var citation []byte
 		if err := cur.ReadObject(func(key []byte) error {
@@ -1370,6 +1398,7 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 			case "index":
 				v, e := cur.ReadInt()
 				idx = v
+				indexSeen = e == nil
 				return e
 			case "delta":
 				return cur.ReadObject(func(dk []byte) error {
@@ -1411,6 +1440,9 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		}); err != nil {
 			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_delta: %v", err))
 		}
+		if !indexSeen {
+			return NewProtocolViolationError("anthropic content_block_delta is missing its block index")
+		}
 		switch deltaType {
 		case "text_delta":
 			if err := r.requireActiveBlock(idx, ContentText); err != nil {
@@ -1440,20 +1472,29 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 				return NewProtocolViolationError("anthropic citations_delta is missing citation")
 			}
 			return emit(StreamEvent{Kind: EventCitationsDelta, BlockIndex: idx, BlockType: ContentText, Citation: citation})
+		default:
+			return NewProtocolViolationError("anthropic content_block_delta has an unknown delta type")
 		}
-		return nil
 
 	case "content_block_stop":
+		if !r.messageStarted || r.messageDeltaSeen {
+			return NewProtocolViolationError("anthropic content_block_stop is outside the content phase")
+		}
 		var idx int
+		var indexSeen bool
 		if err := cur.ReadObject(func(key []byte) error {
 			if string(key) == "index" {
 				v, e := cur.ReadInt()
 				idx = v
+				indexSeen = e == nil
 				return e
 			}
 			return cur.SkipValue()
 		}); err != nil {
 			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_stop: %v", err))
+		}
+		if !indexSeen {
+			return NewProtocolViolationError("anthropic content_block_stop is missing its block index")
 		}
 		block, ok := r.blockStates[idx]
 		if !ok {
@@ -1463,6 +1504,14 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		return emit(StreamEvent{Kind: EventContentBlockStop, BlockIndex: idx, BlockType: block.contentType})
 
 	case "message_delta":
+		if !r.messageStarted {
+			return NewProtocolViolationError("anthropic message_delta arrived before message_start")
+		}
+		for _, block := range r.blockStates {
+			if block.contentType != ContentToolCall {
+				return NewProtocolViolationError("anthropic message_delta arrived before the content block stopped")
+			}
+		}
 		var stopReason string
 		var stopSequence *string
 		var stopDetails []byte
@@ -1521,6 +1570,7 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		if (stopReason == "stop_sequence") != (stopSequence != nil) {
 			return NewProtocolViolationError("anthropic stop_sequence does not match stop_reason")
 		}
+		r.messageDeltaSeen = true
 		r.pendingFinish = mapAnthropicStopReason(stopReason)
 		r.pendingStopReason = stopReason
 		r.pendingStopSequence = stopSequence
@@ -1553,6 +1603,9 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		return nil
 
 	case "message_stop":
+		if !r.messageStarted || !r.messageDeltaSeen {
+			return NewProtocolViolationError("anthropic message_stop arrived before the final message_delta")
+		}
 		return r.flushStop(emit)
 
 	case "error":
@@ -1567,7 +1620,7 @@ type anthropicStreamWriter struct {
 	ctx        StreamWriteContext
 	respID     string
 	started    bool
-	openBlocks map[int]bool
+	openBlocks map[int]ContentType
 	lastUsage  *Usage
 	terminated bool
 }
@@ -1575,7 +1628,7 @@ type anthropicStreamWriter struct {
 func newAnthropicStreamWriter(ctx StreamWriteContext) *anthropicStreamWriter {
 	return &anthropicStreamWriter{
 		ctx:        ctx,
-		openBlocks: make(map[int]bool),
+		openBlocks: make(map[int]ContentType),
 	}
 }
 
@@ -1603,7 +1656,7 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 		if ev.BlockType == ContentThinking && ev.Replay.Source == ThinkingSourceOpenAIResponses {
 			return nil, NewUnsupportedCapabilityError("OpenAI Responses reasoning replay cannot be represented in anthropic_messages")
 		}
-		w.openBlocks[ev.BlockIndex] = true
+		w.openBlocks[ev.BlockIndex] = ev.BlockType
 		var blkJSON string
 		switch ev.BlockType {
 		case ContentToolCall:
@@ -1623,12 +1676,14 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 		dst = AppendSSENamedFrame(dst, "content_block_start", []byte(p))
 
 	case EventContentBlockDelta:
-		if !w.openBlocks[ev.BlockIndex] {
-			w.openBlocks[ev.BlockIndex] = true
+		if _, open := w.openBlocks[ev.BlockIndex]; !open {
+			blockType := ContentText
 			initBlk := `{"type":"text","text":""}`
 			if ev.BlockType == ContentThinking {
+				blockType = ContentThinking
 				initBlk = `{"type":"thinking","thinking":"","signature":""}`
 			}
+			w.openBlocks[ev.BlockIndex] = blockType
 			dst = AppendSSENamedFrame(dst, "content_block_start",
 				fmt.Appendf(nil, `{"type":"content_block_start","index":%d,"content_block":%s}`, ev.BlockIndex, initBlk))
 		}
@@ -1651,8 +1706,8 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 		if err != nil {
 			return nil, err
 		}
-		if !w.openBlocks[ev.BlockIndex] {
-			w.openBlocks[ev.BlockIndex] = true
+		if _, open := w.openBlocks[ev.BlockIndex]; !open {
+			w.openBlocks[ev.BlockIndex] = ContentText
 			dst = AppendSSENamedFrame(dst, "content_block_start",
 				fmt.Appendf(nil, `{"type":"content_block_start","index":%d,"content_block":{"type":"text","text":""}}`, ev.BlockIndex))
 		}
@@ -1673,7 +1728,7 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 		dst = AppendSSENamedFrame(dst, "content_block_delta", []byte(p))
 
 	case EventContentBlockStop:
-		if w.openBlocks[ev.BlockIndex] {
+		if _, open := w.openBlocks[ev.BlockIndex]; open {
 			delete(w.openBlocks, ev.BlockIndex)
 			p := fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, ev.BlockIndex)
 			dst = AppendSSENamedFrame(dst, "content_block_stop", []byte(p))
@@ -1692,7 +1747,10 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 		}
 		if !w.terminated {
 			w.terminated = true
-			for idx := range w.openBlocks {
+			for idx, blockType := range w.openBlocks {
+				if ev.OpenToolCallBlock && blockType == ContentToolCall {
+					continue
+				}
 				dst = AppendSSENamedFrame(dst, "content_block_stop", fmt.Appendf(nil, `{"type":"content_block_stop","index":%d}`, idx))
 			}
 			clear(w.openBlocks)

@@ -618,6 +618,8 @@ type StreamEvent struct {
 	AnthropicStopReason   string
 	AnthropicStopSequence *string
 	AnthropicStopDetails  []byte
+	// OpenToolCallBlock preserves a trailing Anthropic tool_use block without content_block_stop.
+	OpenToolCallBlock     bool
 	Usage                 *Usage
 	Error                 *ErrorEnvelope
 }

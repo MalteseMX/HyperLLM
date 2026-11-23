@@ -21,7 +21,8 @@ func anthropicStreamBlockFixture(blockType string) []byte {
 	default:
 		panic("unsupported test block type")
 	}
-	return AppendSSENamedFrame(nil, "content_block_start", []byte(fmt.Sprintf(
+	start := AppendSSENamedFrame(nil, "message_start", []byte(`{"type":"message_start","message":{"id":"msg_1","model":"m","usage":{"input_tokens":1,"output_tokens":0}}}`))
+	return AppendSSENamedFrame(start, "content_block_start", []byte(fmt.Sprintf(
 		`{"type":"content_block_start","index":0,"content_block":%s}`, block)))
 }
 
@@ -39,6 +40,8 @@ func anthropicStreamDeltaFixture(deltaType string) []byte {
 		field, value = "partial_json", `{"q":1}`
 	case "citations_delta":
 		field, value = "citation", map[string]string{"type": "char_location"}
+	case "unknown_delta":
+		field, value = "value", "unknown"
 	default:
 		panic("unsupported test delta type")
 	}
@@ -68,7 +71,7 @@ func anthropicDeltaMatchesBlock(blockType, deltaType string) bool {
 
 func TestAnthropicContentBlockDeltasMatchActiveBlockType(t *testing.T) {
 	blockTypes := []string{"text", "thinking", "redacted_thinking", "tool_use"}
-	deltaTypes := []string{"text_delta", "thinking_delta", "signature_delta", "input_json_delta", "citations_delta"}
+	deltaTypes := []string{"text_delta", "thinking_delta", "signature_delta", "input_json_delta", "citations_delta", "unknown_delta"}
 
 	for _, blockType := range blockTypes {
 		for _, deltaType := range deltaTypes {
@@ -105,7 +108,7 @@ func FuzzAnthropicContentBlockDeltaChunkBoundaries(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, blockSelector, deltaSelector, chunkSelector uint8) {
 		blockTypes := []string{"text", "thinking", "redacted_thinking", "tool_use"}
-		deltaTypes := []string{"text_delta", "thinking_delta", "signature_delta", "input_json_delta", "citations_delta"}
+		deltaTypes := []string{"text_delta", "thinking_delta", "signature_delta", "input_json_delta", "citations_delta", "unknown_delta"}
 		blockType := blockTypes[int(blockSelector)%len(blockTypes)]
 		deltaType := deltaTypes[int(deltaSelector)%len(deltaTypes)]
 		wire := append(anthropicStreamBlockFixture(blockType), anthropicStreamDeltaFixture(deltaType)...)
