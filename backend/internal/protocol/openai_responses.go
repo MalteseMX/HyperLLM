@@ -1399,12 +1399,12 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 			return NewProtocolViolationError(fmt.Sprintf("parse output_item.done: %v", err))
 		}
 		if len(rawItem) == 0 {
-			return nil
+			return NewProtocolViolationError("response.output_item.done is missing item")
 		}
 		var msgs []Message
 		sub := jsonx.NewCursor(rawItem)
 		if err := decodeResponsesInputItem(&sub, &msgs); err != nil {
-			return nil
+			return NewProtocolViolationError(fmt.Sprintf("parse response.output_item.done item: %v", err))
 		}
 		if len(msgs) == 1 && len(msgs[0].Content) == 1 {
 			blk := msgs[0].Content[0]

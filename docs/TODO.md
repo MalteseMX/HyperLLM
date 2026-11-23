@@ -102,6 +102,7 @@
 - [x] 三协议 SSE 显式终止、EOF 截断与终态后事件校验及分片模糊测试
 - [x] OpenAI 工具参数字符串无损保留与 Anthropic 对象边界校验及模糊测试
 - [x] Responses SSE 完成快照、最终 output、sequence_number 与模糊测试
+- [x] Responses output_item.done 缺失或非法 item 的协议错误及模糊测试
 - [x] Anthropic redacted_thinking opaque 数据回放及不可表达目标拒绝
 - [x] Anthropic thinking、metadata 与 output_config 无损保留及跨协议拒绝
 - [x] Anthropic custom tool strict 字段双向映射及字段顺序模糊测试
