@@ -717,6 +717,7 @@ func decodeOpenAIChatResponse(body []byte) (*Response, error) {
 		Message:      Message{Role: RoleAssistant},
 		FinishReason: FinishStop,
 	}
+	var finishReasonSeen bool
 	err := cur.ReadObject(func(key []byte) error {
 		switch string(key) {
 		case "id":
@@ -742,13 +743,19 @@ func decodeOpenAIChatResponse(body []byte) (*Response, error) {
 						return e
 					case "finish_reason":
 						if cur.TryConsumeNull() {
-							return nil
+							return NewProtocolViolationError("openai_chat finish_reason must not be null in a synchronous response")
 						}
 						fr, e := cur.ReadString()
-						if e == nil {
-							resp.FinishReason = mapChatFinishReason(fr)
+						if e != nil {
+							return e
 						}
-						return e
+						mapped, mapErr := parseChatFinishReason(fr)
+						if mapErr != nil {
+							return mapErr
+						}
+						resp.FinishReason = mapped
+						finishReasonSeen = true
+						return nil
 					default:
 						return cur.SkipValue()
 					}
@@ -769,6 +776,9 @@ func decodeOpenAIChatResponse(body []byte) (*Response, error) {
 	})
 	if err != nil {
 		return nil, NewProtocolViolationError(fmt.Sprintf("decode openai_chat response: %v", err))
+	}
+	if !finishReasonSeen {
+		return nil, NewProtocolViolationError("openai_chat synchronous response is missing finish_reason")
 	}
 	return resp, nil
 }
@@ -918,16 +928,20 @@ func appendOpenAIChatUsage(dst []byte, u Usage) []byte {
 	return dst
 }
 
-func mapChatFinishReason(fr string) FinishReason {
+func parseChatFinishReason(fr string) (FinishReason, error) {
 	switch fr {
 	case "length":
-		return FinishLength
+		return FinishLength, nil
 	case "tool_calls":
-		return FinishToolCalls
+		return FinishToolCalls, nil
 	case "content_filter":
-		return FinishContentFilter
+		return FinishContentFilter, nil
+	case "function_call":
+		return FinishToolCalls, nil
+	case "stop":
+		return FinishStop, nil
 	default:
-		return FinishStop
+		return FinishStop, NewProtocolViolationError("openai_chat has an unknown finish_reason")
 	}
 }
 
@@ -1025,6 +1039,7 @@ func (r *openAIChatStreamReader) handlePayload(data []byte, emit func(StreamEven
 	}
 	var toolDeltas []toolDelta
 	var finishStr string
+	var finishSeen bool
 	var usage *Usage
 	var errEnv *ErrorEnvelope
 
@@ -1067,6 +1082,7 @@ func (r *openAIChatStreamReader) handlePayload(data []byte, emit func(StreamEven
 						}
 						v, e := cur.ReadString()
 						finishStr = v
+						finishSeen = e == nil
 						return e
 					case "delta":
 						return cur.ReadObject(func(dk []byte) error {
@@ -1212,8 +1228,11 @@ func (r *openAIChatStreamReader) handlePayload(data []byte, emit func(StreamEven
 			}
 		}
 	}
-	if finishStr != "" {
-		fr := mapChatFinishReason(finishStr)
+	if finishSeen {
+		fr, err := parseChatFinishReason(finishStr)
+		if err != nil {
+			return err
+		}
 		r.pendingFinish = &fr
 	}
 	if usage != nil {
