@@ -1116,6 +1116,8 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 
 func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 	var inTok, outTok, cachedTok, cacheWriteTok, reasoningTok uint64
+	var totalTok uint64
+	var inTokSeen, outTokSeen, totalTokSeen bool
 	var cacheWriteSeen bool
 	var cacheWriteBreakdown *CacheWriteBreakdown
 	err := cur.ReadObject(func(uk []byte) error {
@@ -1123,10 +1125,17 @@ func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 		case "input_tokens":
 			v, e := readUsageTokenCount(cur, "usage.input_tokens")
 			inTok = v
+			inTokSeen = e == nil
 			return e
 		case "output_tokens":
 			v, e := readUsageTokenCount(cur, "usage.output_tokens")
 			outTok = v
+			outTokSeen = e == nil
+			return e
+		case "total_tokens":
+			v, e := readUsageTokenCount(cur, "usage.total_tokens")
+			totalTok = v
+			totalTokSeen = e == nil
 			return e
 		case "input_tokens_details":
 			if cur.TryConsumeNull() {
@@ -1171,6 +1180,12 @@ func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 	})
 	if err != nil {
 		return Usage{}, err
+	}
+	if !inTokSeen || !outTokSeen || !totalTokSeen {
+		return Usage{}, NewProtocolViolationError("OpenAI Responses usage requires input_tokens, output_tokens, and total_tokens")
+	}
+	if totalTok != inTok+outTok {
+		return Usage{}, NewProtocolViolationError("OpenAI Responses total_tokens does not equal input_tokens plus output_tokens")
 	}
 	if cacheWriteBreakdown != nil {
 		breakdownTotal, err := cacheWriteBreakdownTotal(cacheWriteBreakdown)

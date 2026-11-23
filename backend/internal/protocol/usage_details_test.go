@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -157,12 +158,12 @@ func TestProtocolUsageRejectsInconsistentCacheWriteDetails(t *testing.T) {
 		{
 			name:   "openai chat",
 			decode: decodeOpenAIChatUsage,
-			usage:  `{"prompt_tokens":5,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":2}}`,
+			usage:  `{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7,"prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":2}}`,
 		},
 		{
 			name:   "openai responses",
 			decode: decodeResponsesUsage,
-			usage:  `{"input_tokens":10,"output_tokens":2,"input_tokens_details":{"cache_write_tokens":3,"cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":1}}}`,
+			usage:  `{"input_tokens":10,"output_tokens":2,"total_tokens":12,"input_tokens_details":{"cache_write_tokens":3,"cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":1}}}`,
 		},
 		{
 			name:   "anthropic messages",
@@ -190,6 +191,74 @@ func TestOpenAIResponsesUsageIncludesRequiredZeroValueDetails(t *testing.T) {
 		if !strings.Contains(string(wire), field) {
 			t.Fatalf("Responses usage omitted required zero-value detail %s: %s", field, wire)
 		}
+	}
+}
+
+func TestOpenAIUsageRequiresConsistentTotalTokens(t *testing.T) {
+	tests := []struct {
+		name   string
+		decode func(*jsonx.Cursor) (Usage, error)
+		usage  string
+		valid  bool
+	}{
+		{name: "chat valid", decode: decodeOpenAIChatUsage, usage: `{"prompt_tokens":4,"completion_tokens":3,"total_tokens":7}`, valid: true},
+		{name: "chat missing total", decode: decodeOpenAIChatUsage, usage: `{"prompt_tokens":4,"completion_tokens":3}`},
+		{name: "chat missing prompt", decode: decodeOpenAIChatUsage, usage: `{"completion_tokens":3,"total_tokens":7}`},
+		{name: "chat inconsistent total", decode: decodeOpenAIChatUsage, usage: `{"prompt_tokens":4,"completion_tokens":3,"total_tokens":8}`},
+		{name: "responses valid", decode: decodeResponsesUsage, usage: `{"input_tokens":4,"output_tokens":3,"total_tokens":7}`, valid: true},
+		{name: "responses missing total", decode: decodeResponsesUsage, usage: `{"input_tokens":4,"output_tokens":3}`},
+		{name: "responses missing output", decode: decodeResponsesUsage, usage: `{"input_tokens":4,"total_tokens":7}`},
+		{name: "responses inconsistent total", decode: decodeResponsesUsage, usage: `{"input_tokens":4,"output_tokens":3,"total_tokens":8}`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cur := jsonx.NewCursor([]byte(test.usage))
+			_, err := test.decode(&cur)
+			if test.valid && err != nil {
+				t.Fatalf("valid usage was rejected: %v", err)
+			}
+			if !test.valid && !errors.Is(err, ErrProtocolViolation) {
+				t.Fatalf("expected invalid usage protocol error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestOpenAIUsageTotalsAreValidatedForSyncAndSSE(t *testing.T) {
+	tests := []struct {
+		name     string
+		protocol Protocol
+		body     []byte
+		stream   []byte
+	}{
+		{
+			name:     "chat",
+			protocol: ProtocolOpenAIChat,
+			body:     []byte(`{"id":"c","model":"m","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":3}}`),
+			stream:   AppendSSEDataFrame(nil, []byte(`{"id":"c","model":"m","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":3}}`)),
+		},
+		{
+			name:     "responses",
+			protocol: ProtocolOpenAIResponses,
+			body:     []byte(`{"id":"r","model":"m","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":3}}`),
+			stream:   AppendSSENamedFrame(nil, "response.completed", []byte(`{"type":"response.completed","response":{"id":"r","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":3}}}`)),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := DecodeResponse(test.protocol, test.body); !errors.Is(err, ErrProtocolViolation) {
+				t.Fatalf("sync decoder accepted inconsistent total_tokens, err=%v", err)
+			}
+			reader, err := NewStreamReader(test.protocol)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := reader.Feed(test.stream, func(StreamEvent) error { return nil }); !errors.Is(err, ErrProtocolViolation) {
+				t.Fatalf("stream decoder accepted inconsistent total_tokens, err=%v", err)
+			}
+		})
 	}
 }
 
@@ -232,6 +301,31 @@ func FuzzCacheWriteUsageDetailsRoundTrip(f *testing.F) {
 			decoded.Usage.CacheWriteBreakdown.ShortTTLTokens != uint64(shortTokens) ||
 			decoded.Usage.CacheWriteBreakdown.LongTTLTokens != uint64(longTokens) {
 			t.Fatalf("cache-write usage changed after round trip: got=%+v want=%+v", decoded.Usage, usage)
+		}
+	})
+}
+
+func FuzzOpenAIUsageTotalConsistency(f *testing.F) {
+	f.Add(uint8(0), uint16(4), uint16(3), uint16(7))
+	f.Add(uint8(1), uint16(1), uint16(2), uint16(9))
+	f.Add(uint8(1), uint16(0), uint16(0), uint16(0))
+	f.Fuzz(func(t *testing.T, protocolSelector uint8, inputTokens, outputTokens, totalTokens uint16) {
+		protocol := ProtocolOpenAIChat
+		usage := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}`, inputTokens, outputTokens, totalTokens)
+		if protocolSelector%2 == 1 {
+			protocol = ProtocolOpenAIResponses
+			usage = fmt.Sprintf(`{"input_tokens":%d,"output_tokens":%d,"total_tokens":%d}`, inputTokens, outputTokens, totalTokens)
+		}
+		cur := jsonx.NewCursor([]byte(usage))
+		var err error
+		if protocol == ProtocolOpenAIChat {
+			_, err = decodeOpenAIChatUsage(&cur)
+		} else {
+			_, err = decodeResponsesUsage(&cur)
+		}
+		wantValid := uint32(inputTokens)+uint32(outputTokens) == uint32(totalTokens)
+		if (err == nil) != wantValid {
+			t.Fatalf("total validation mismatch for %s usage %s: err=%v", protocol, usage, err)
 		}
 	})
 }

@@ -775,15 +775,24 @@ func decodeOpenAIChatResponse(body []byte) (*Response, error) {
 
 func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
 	var promptTokens, completionTokens, cachedTokens, cacheWriteTokens, reasoningTokens uint64
+	var totalTokens uint64
+	var promptTokensSeen, completionTokensSeen, totalTokensSeen bool
 	err := cur.ReadObject(func(uk []byte) error {
 		switch string(uk) {
 		case "prompt_tokens":
 			v, e := readUsageTokenCount(cur, "usage.prompt_tokens")
 			promptTokens = v
+			promptTokensSeen = e == nil
 			return e
 		case "completion_tokens":
 			v, e := readUsageTokenCount(cur, "usage.completion_tokens")
 			completionTokens = v
+			completionTokensSeen = e == nil
+			return e
+		case "total_tokens":
+			v, e := readUsageTokenCount(cur, "usage.total_tokens")
+			totalTokens = v
+			totalTokensSeen = e == nil
 			return e
 		case "prompt_tokens_details":
 			if cur.TryConsumeNull() {
@@ -821,6 +830,12 @@ func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
 	})
 	if err != nil {
 		return Usage{}, err
+	}
+	if !promptTokensSeen || !completionTokensSeen || !totalTokensSeen {
+		return Usage{}, NewProtocolViolationError("OpenAI chat usage requires prompt_tokens, completion_tokens, and total_tokens")
+	}
+	if totalTokens != promptTokens+completionTokens {
+		return Usage{}, NewProtocolViolationError("OpenAI chat total_tokens does not equal prompt_tokens plus completion_tokens")
 	}
 	if cachedTokens > promptTokens || cacheWriteTokens > promptTokens-cachedTokens {
 		return Usage{}, NewProtocolViolationError("OpenAI chat cache token details exceed prompt_tokens")
