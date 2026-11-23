@@ -71,7 +71,7 @@ func TestMessageInvariantsGroupSplitAndProjection(t *testing.T) {
 }
 
 func TestUsageNormalizationAndInstructionsConflict(t *testing.T) {
-	u := NormalizeOpenAIUsage(1000, 200, 350, 80)
+	u := NormalizeOpenAIUsage(1000, 200, 350, 0, 80)
 	if u.InputTokens != 650 || u.CacheReadTokens != 350 || u.OpenAIPromptTotal() != 1000 || u.ReasoningTokens != 80 {
 		t.Fatalf("unexpected usage normalization: %+v", u)
 	}

@@ -306,7 +306,7 @@ func TestMatrixUsageFourBucketsRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if back.Usage == nil || back.Usage.CacheReadTokens != 400 || back.Usage.OutputTokens != 150 {
+		if back.Usage == nil || back.Usage.CacheReadTokens != 400 || back.Usage.CacheWriteTokens != 50 || back.Usage.OutputTokens != 150 {
 			t.Fatalf("%s usage mismatch: %+v", p, back.Usage)
 		}
 		if p == ProtocolAnthropicMessages {
@@ -314,8 +314,8 @@ func TestMatrixUsageFourBucketsRoundTrip(t *testing.T) {
 				t.Fatalf("anthropic buckets lost: %+v", back.Usage)
 			}
 		} else {
-			// OpenAI wire merges uncached+cache_write into prompt_tokens/input_tokens when re-decoded.
-			if back.Usage.InputTokens != 650 || back.Usage.ReasoningTokens != 30 {
+			// OpenAI wire restores the separate cache_read and cache_write buckets.
+			if back.Usage.InputTokens != 600 || back.Usage.ReasoningTokens != 30 {
 				t.Fatalf("%s non-overlapping restoration wrong: %+v", p, back.Usage)
 			}
 		}

@@ -774,34 +774,34 @@ func decodeOpenAIChatResponse(body []byte) (*Response, error) {
 }
 
 func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
-	var promptTokens, completionTokens, cachedTokens, reasoningTokens uint64
+	var promptTokens, completionTokens, cachedTokens, cacheWriteTokens, reasoningTokens uint64
 	err := cur.ReadObject(func(uk []byte) error {
 		switch string(uk) {
 		case "prompt_tokens":
-			v, e := cur.ReadInt64()
-			if e == nil && v > 0 {
-				promptTokens = uint64(v)
-			}
+			v, e := readUsageTokenCount(cur, "usage.prompt_tokens")
+			promptTokens = v
 			return e
 		case "completion_tokens":
-			v, e := cur.ReadInt64()
-			if e == nil && v > 0 {
-				completionTokens = uint64(v)
-			}
+			v, e := readUsageTokenCount(cur, "usage.completion_tokens")
+			completionTokens = v
 			return e
 		case "prompt_tokens_details":
 			if cur.TryConsumeNull() {
 				return nil
 			}
 			return cur.ReadObject(func(dk []byte) error {
-				if string(dk) == "cached_tokens" {
-					v, e := cur.ReadInt64()
-					if e == nil && v > 0 {
-						cachedTokens = uint64(v)
-					}
+				switch string(dk) {
+				case "cached_tokens":
+					v, e := readUsageTokenCount(cur, "usage.prompt_tokens_details.cached_tokens")
+					cachedTokens = v
 					return e
+				case "cache_write_tokens":
+					v, e := readUsageTokenCount(cur, "usage.prompt_tokens_details.cache_write_tokens")
+					cacheWriteTokens = v
+					return e
+				default:
+					return cur.SkipValue()
 				}
-				return cur.SkipValue()
 			})
 		case "completion_tokens_details":
 			if cur.TryConsumeNull() {
@@ -809,10 +809,8 @@ func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
 			}
 			return cur.ReadObject(func(dk []byte) error {
 				if string(dk) == "reasoning_tokens" {
-					v, e := cur.ReadInt64()
-					if e == nil && v > 0 {
-						reasoningTokens = uint64(v)
-					}
+					v, e := readUsageTokenCount(cur, "usage.completion_tokens_details.reasoning_tokens")
+					reasoningTokens = v
 					return e
 				}
 				return cur.SkipValue()
@@ -824,10 +822,19 @@ func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	return NormalizeOpenAIUsage(promptTokens, completionTokens, cachedTokens, reasoningTokens), nil
+	if cachedTokens > promptTokens || cacheWriteTokens > promptTokens-cachedTokens {
+		return Usage{}, NewProtocolViolationError("OpenAI chat cache token details exceed prompt_tokens")
+	}
+	if reasoningTokens > completionTokens {
+		return Usage{}, NewProtocolViolationError("OpenAI chat reasoning_tokens exceed completion_tokens")
+	}
+	return NormalizeOpenAIUsage(promptTokens, completionTokens, cachedTokens, cacheWriteTokens, reasoningTokens), nil
 }
 
 func encodeOpenAIChatResponse(resp *Response, dst []byte) ([]byte, error) {
+	if err := validateCacheWriteBreakdown(ProtocolOpenAIChat, resp.Usage); err != nil {
+		return nil, err
+	}
 	if hasOpenAIResponsesAnnotations(resp.Message.Content) {
 		return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in openai_chat")
 	}
@@ -870,9 +877,21 @@ func appendOpenAIChatUsage(dst []byte, u Usage) []byte {
 	dst = strconv.AppendUint(dst, u.OutputTokens, 10)
 	dst = append(dst, `,"total_tokens":`...)
 	dst = strconv.AppendUint(dst, promptTotal+u.OutputTokens, 10)
-	if u.CacheReadTokens > 0 {
-		dst = append(dst, `,"prompt_tokens_details":{"cached_tokens":`...)
-		dst = strconv.AppendUint(dst, u.CacheReadTokens, 10)
+	if u.CacheReadTokens > 0 || u.CacheWriteTokens > 0 {
+		dst = append(dst, `,"prompt_tokens_details":{`...)
+		first := true
+		if u.CacheReadTokens > 0 {
+			dst = append(dst, `"cached_tokens":`...)
+			dst = strconv.AppendUint(dst, u.CacheReadTokens, 10)
+			first = false
+		}
+		if u.CacheWriteTokens > 0 {
+			if !first {
+				dst = append(dst, ',')
+			}
+			dst = append(dst, `"cache_write_tokens":`...)
+			dst = strconv.AppendUint(dst, u.CacheWriteTokens, 10)
+		}
 		dst = append(dst, '}')
 	}
 	if u.ReasoningTokens > 0 {
@@ -1208,6 +1227,9 @@ func newOpenAIChatStreamWriter(ctx StreamWriteContext) *openAIChatStreamWriter {
 }
 
 func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
+	if err := validateCacheWriteBreakdown(ProtocolOpenAIChat, ev.Usage); err != nil {
+		return nil, err
+	}
 	if ev.ResponseID != "" && w.respID == "" {
 		w.respID = ev.ResponseID
 	}

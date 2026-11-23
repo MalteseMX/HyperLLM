@@ -113,6 +113,7 @@
 - [x] Anthropic stop_reason、stop_sequence 与 stop_details 保留及语义拒绝
 - [x] Responses 输出 annotations 同步、assistant 历史与 SSE 保留及跨协议拒绝
 - [x] Anthropic SSE content block delta 与活动块类型校验及分片模糊测试
+- [x] 三协议 cache_write 总量、协议专属保留期细分及 thinking 用量映射
 - [x] 全协议无状态边界、Responses 强制 store=false 与状态选项模糊测试
 - [x] Codex Responses include、reasoning、text、缓存与服务选项同协议保留及跨协议拒绝
 - [ ] 无状态三协议官方契约复核、Codex/Claude Code 工具循环、SSE 完整性及全量模糊测试验收

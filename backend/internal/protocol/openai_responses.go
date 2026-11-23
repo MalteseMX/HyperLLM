@@ -1115,34 +1115,43 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 }
 
 func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
-	var inTok, outTok, cachedTok, reasoningTok uint64
+	var inTok, outTok, cachedTok, cacheWriteTok, reasoningTok uint64
+	var cacheWriteSeen bool
+	var cacheWriteBreakdown *CacheWriteBreakdown
 	err := cur.ReadObject(func(uk []byte) error {
 		switch string(uk) {
 		case "input_tokens":
-			v, e := cur.ReadInt64()
-			if e == nil && v > 0 {
-				inTok = uint64(v)
-			}
+			v, e := readUsageTokenCount(cur, "usage.input_tokens")
+			inTok = v
 			return e
 		case "output_tokens":
-			v, e := cur.ReadInt64()
-			if e == nil && v > 0 {
-				outTok = uint64(v)
-			}
+			v, e := readUsageTokenCount(cur, "usage.output_tokens")
+			outTok = v
 			return e
 		case "input_tokens_details":
 			if cur.TryConsumeNull() {
 				return nil
 			}
 			return cur.ReadObject(func(dk []byte) error {
-				if string(dk) == "cached_tokens" {
-					v, e := cur.ReadInt64()
-					if e == nil && v > 0 {
-						cachedTok = uint64(v)
-					}
+				switch string(dk) {
+				case "cached_tokens":
+					v, e := readUsageTokenCount(cur, "usage.input_tokens_details.cached_tokens")
+					cachedTok = v
 					return e
+				case "cache_write_tokens":
+					v, e := readUsageTokenCount(cur, "usage.input_tokens_details.cache_write_tokens")
+					cacheWriteTok = v
+					cacheWriteSeen = e == nil
+					return e
+				case "cache_write_tokens_details":
+					var e error
+					cacheWriteBreakdown, e = decodeCacheWriteBreakdown(
+						cur, ProtocolOpenAIResponses, "ttl_30m_tokens", "ttl_12h_tokens",
+					)
+					return e
+				default:
+					return cur.SkipValue()
 				}
-				return cur.SkipValue()
 			})
 		case "output_tokens_details":
 			if cur.TryConsumeNull() {
@@ -1150,10 +1159,8 @@ func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 			}
 			return cur.ReadObject(func(dk []byte) error {
 				if string(dk) == "reasoning_tokens" {
-					v, e := cur.ReadInt64()
-					if e == nil && v > 0 {
-						reasoningTok = uint64(v)
-					}
+					v, e := readUsageTokenCount(cur, "usage.output_tokens_details.reasoning_tokens")
+					reasoningTok = v
 					return e
 				}
 				return cur.SkipValue()
@@ -1165,10 +1172,31 @@ func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	return NormalizeOpenAIUsage(inTok, outTok, cachedTok, reasoningTok), nil
+	if cacheWriteBreakdown != nil {
+		breakdownTotal, err := cacheWriteBreakdownTotal(cacheWriteBreakdown)
+		if err != nil {
+			return Usage{}, err
+		}
+		if cacheWriteSeen && cacheWriteTok != breakdownTotal {
+			return Usage{}, NewProtocolViolationError("OpenAI Responses cache_write_tokens does not match its retention details")
+		}
+		cacheWriteTok = breakdownTotal
+	}
+	if cachedTok > inTok || cacheWriteTok > inTok-cachedTok {
+		return Usage{}, NewProtocolViolationError("OpenAI Responses cache token details exceed input_tokens")
+	}
+	if reasoningTok > outTok {
+		return Usage{}, NewProtocolViolationError("OpenAI Responses reasoning_tokens exceed output_tokens")
+	}
+	usage := NormalizeOpenAIUsage(inTok, outTok, cachedTok, cacheWriteTok, reasoningTok)
+	usage.CacheWriteBreakdown = cacheWriteBreakdown
+	return usage, nil
 }
 
 func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
+	if err := validateCacheWriteBreakdown(ProtocolOpenAIResponses, resp.Usage); err != nil {
+		return nil, err
+	}
 	if err := validateResponsesAnnotations(resp.Message.Content); err != nil {
 		return nil, err
 	}
@@ -1245,16 +1273,21 @@ func appendOpenAIResponsesUsage(dst []byte, u Usage) []byte {
 	dst = strconv.AppendUint(dst, u.OutputTokens, 10)
 	dst = append(dst, `,"total_tokens":`...)
 	dst = strconv.AppendUint(dst, inTotal+u.OutputTokens, 10)
-	if u.CacheReadTokens > 0 {
-		dst = append(dst, `,"input_tokens_details":{"cached_tokens":`...)
-		dst = strconv.AppendUint(dst, u.CacheReadTokens, 10)
+	dst = append(dst, `,"input_tokens_details":{"cached_tokens":`...)
+	dst = strconv.AppendUint(dst, u.CacheReadTokens, 10)
+	dst = append(dst, `,"cache_write_tokens":`...)
+	dst = strconv.AppendUint(dst, u.CacheWriteTokens, 10)
+	if details := u.CacheWriteBreakdown; details != nil && details.Protocol == ProtocolOpenAIResponses {
+		dst = append(dst, `,"cache_write_tokens_details":{"ttl_30m_tokens":`...)
+		dst = strconv.AppendUint(dst, details.ShortTTLTokens, 10)
+		dst = append(dst, `,"ttl_12h_tokens":`...)
+		dst = strconv.AppendUint(dst, details.LongTTLTokens, 10)
 		dst = append(dst, '}')
 	}
-	if u.ReasoningTokens > 0 {
-		dst = append(dst, `,"output_tokens_details":{"reasoning_tokens":`...)
-		dst = strconv.AppendUint(dst, u.ReasoningTokens, 10)
-		dst = append(dst, '}')
-	}
+	dst = append(dst, '}')
+	dst = append(dst, `,"output_tokens_details":{"reasoning_tokens":`...)
+	dst = strconv.AppendUint(dst, u.ReasoningTokens, 10)
+	dst = append(dst, '}')
 	dst = append(dst, '}')
 	return dst
 }
@@ -1805,6 +1838,9 @@ func newOpenAIResponsesStreamWriter(ctx StreamWriteContext) *openAIResponsesStre
 }
 
 func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
+	if err := validateCacheWriteBreakdown(ProtocolOpenAIResponses, ev.Usage); err != nil {
+		return nil, err
+	}
 	if ev.ResponseID != "" && w.respID == "" {
 		w.respID = ev.ResponseID
 	}

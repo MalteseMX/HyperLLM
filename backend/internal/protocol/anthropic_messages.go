@@ -1035,40 +1035,71 @@ func validateAnthropicStopDetails(raw []byte) error {
 
 func decodeAnthropicUsage(cur *jsonx.Cursor) (Usage, error) {
 	var u Usage
+	var cacheWriteSeen bool
 	err := cur.ReadObject(func(key []byte) error {
 		switch string(key) {
 		case "input_tokens":
-			v, e := cur.ReadInt64()
-			if e == nil && v > 0 {
-				u.InputTokens = uint64(v)
-			}
+			v, e := readUsageTokenCount(cur, "usage.input_tokens")
+			u.InputTokens = v
 			return e
 		case "output_tokens":
-			v, e := cur.ReadInt64()
-			if e == nil && v > 0 {
-				u.OutputTokens = uint64(v)
-			}
+			v, e := readUsageTokenCount(cur, "usage.output_tokens")
+			u.OutputTokens = v
 			return e
 		case "cache_read_input_tokens":
-			v, e := cur.ReadInt64()
-			if e == nil && v > 0 {
-				u.CacheReadTokens = uint64(v)
-			}
+			v, e := readUsageTokenCount(cur, "usage.cache_read_input_tokens")
+			u.CacheReadTokens = v
 			return e
 		case "cache_creation_input_tokens":
-			v, e := cur.ReadInt64()
-			if e == nil && v > 0 {
-				u.CacheWriteTokens = uint64(v)
-			}
+			v, e := readUsageTokenCount(cur, "usage.cache_creation_input_tokens")
+			u.CacheWriteTokens = v
+			cacheWriteSeen = e == nil
 			return e
+		case "cache_creation":
+			var e error
+			u.CacheWriteBreakdown, e = decodeCacheWriteBreakdown(
+				cur, ProtocolAnthropicMessages, "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens",
+			)
+			return e
+		case "output_tokens_details":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			return cur.ReadObject(func(detailKey []byte) error {
+				if string(detailKey) == "thinking_tokens" {
+					v, e := readUsageTokenCount(cur, "usage.output_tokens_details.thinking_tokens")
+					u.ReasoningTokens = v
+					return e
+				}
+				return cur.SkipValue()
+			})
 		default:
 			return cur.SkipValue()
 		}
 	})
-	return u, err
+	if err != nil {
+		return Usage{}, err
+	}
+	if u.CacheWriteBreakdown != nil {
+		breakdownTotal, err := cacheWriteBreakdownTotal(u.CacheWriteBreakdown)
+		if err != nil {
+			return Usage{}, err
+		}
+		if cacheWriteSeen && u.CacheWriteTokens != breakdownTotal {
+			return Usage{}, NewProtocolViolationError("Anthropic cache_creation_input_tokens does not match cache_creation details")
+		}
+		u.CacheWriteTokens = breakdownTotal
+	}
+	if u.ReasoningTokens > u.OutputTokens {
+		return Usage{}, NewProtocolViolationError("Anthropic thinking_tokens exceed output_tokens")
+	}
+	return u, nil
 }
 
 func encodeAnthropicResponse(resp *Response, dst []byte) ([]byte, error) {
+	if err := validateCacheWriteBreakdown(ProtocolAnthropicMessages, resp.Usage); err != nil {
+		return nil, err
+	}
 	if hasOpenAIResponsesAnnotations(resp.Message.Content) {
 		return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in anthropic_messages")
 	}
@@ -1135,6 +1166,18 @@ func appendAnthropicUsage(dst []byte, u Usage) []byte {
 	dst = strconv.AppendUint(dst, u.CacheReadTokens, 10)
 	dst = append(dst, `,"output_tokens":`...)
 	dst = strconv.AppendUint(dst, u.OutputTokens, 10)
+	if details := u.CacheWriteBreakdown; details != nil && details.Protocol == ProtocolAnthropicMessages {
+		dst = append(dst, `,"cache_creation":{"ephemeral_5m_input_tokens":`...)
+		dst = strconv.AppendUint(dst, details.ShortTTLTokens, 10)
+		dst = append(dst, `,"ephemeral_1h_input_tokens":`...)
+		dst = strconv.AppendUint(dst, details.LongTTLTokens, 10)
+		dst = append(dst, '}')
+	}
+	if u.ReasoningTokens > 0 {
+		dst = append(dst, `,"output_tokens_details":{"thinking_tokens":`...)
+		dst = strconv.AppendUint(dst, u.ReasoningTokens, 10)
+		dst = append(dst, '}')
+	}
 	dst = append(dst, '}')
 	return dst
 }
@@ -1498,6 +1541,13 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 				if deltaUsage.OutputTokens > 0 {
 					r.pendingUsage.OutputTokens = deltaUsage.OutputTokens
 				}
+				if deltaUsage.ReasoningTokens > 0 {
+					r.pendingUsage.ReasoningTokens = deltaUsage.ReasoningTokens
+				}
+				if deltaUsage.CacheWriteBreakdown != nil {
+					breakdown := *deltaUsage.CacheWriteBreakdown
+					r.pendingUsage.CacheWriteBreakdown = &breakdown
+				}
 			}
 		}
 		return nil
@@ -1530,6 +1580,9 @@ func newAnthropicStreamWriter(ctx StreamWriteContext) *anthropicStreamWriter {
 }
 
 func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
+	if err := validateCacheWriteBreakdown(ProtocolAnthropicMessages, ev.Usage); err != nil {
+		return nil, err
+	}
 	if ev.ResponseID != "" && w.respID == "" {
 		w.respID = ev.ResponseID
 	}
