@@ -1173,7 +1173,7 @@ func mapFinishReasonToAnthropic(fr FinishReason) string {
 
 type anthropicStreamReader struct {
 	sse                 *SseDecoder
-	blockTypes          map[int]ContentType
+	blockStates         map[int]anthropicStreamBlockState
 	pendingUsage        *Usage
 	pendingFinish       FinishReason
 	pendingStopReason   string
@@ -1182,12 +1182,28 @@ type anthropicStreamReader struct {
 	emittedDone         bool
 }
 
+type anthropicStreamBlockState struct {
+	contentType        ContentType
+	isRedactedThinking bool
+}
+
 func newAnthropicStreamReader() *anthropicStreamReader {
 	return &anthropicStreamReader{
 		sse:           NewSseDecoder(),
-		blockTypes:    make(map[int]ContentType),
+		blockStates:   make(map[int]anthropicStreamBlockState),
 		pendingFinish: FinishStop,
 	}
+}
+
+func (r *anthropicStreamReader) requireActiveBlock(index int, contentType ContentType) error {
+	block, ok := r.blockStates[index]
+	if !ok {
+		return NewProtocolViolationError("anthropic content delta references an unknown block")
+	}
+	if block.contentType != contentType || block.isRedactedThinking {
+		return NewProtocolViolationError("anthropic content delta does not match its block type")
+	}
+	return nil
 }
 
 func (r *anthropicStreamReader) Feed(chunk []byte, emit func(StreamEvent) error) error {
@@ -1289,7 +1305,10 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		}); err != nil {
 			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_start: %v", err))
 		}
-		r.blockTypes[idx] = blk.Type
+		r.blockStates[idx] = anthropicStreamBlockState{
+			contentType:        blk.Type,
+			isRedactedThinking: blk.Type == ContentThinking && blk.Replay.Redacted,
+		}
 		return emit(StreamEvent{
 			Kind:       EventContentBlockStart,
 			BlockIndex: idx,
@@ -1351,16 +1370,28 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		}
 		switch deltaType {
 		case "text_delta":
+			if err := r.requireActiveBlock(idx, ContentText); err != nil {
+				return err
+			}
 			return emit(StreamEvent{Kind: EventContentBlockDelta, BlockIndex: idx, BlockType: ContentText, TextDelta: text})
 		case "thinking_delta":
+			if err := r.requireActiveBlock(idx, ContentThinking); err != nil {
+				return err
+			}
 			return emit(StreamEvent{Kind: EventContentBlockDelta, BlockIndex: idx, BlockType: ContentThinking, Thinking: thinking})
 		case "signature_delta":
+			if err := r.requireActiveBlock(idx, ContentThinking); err != nil {
+				return err
+			}
 			return emit(StreamEvent{Kind: EventThinkingSignatureDelta, BlockIndex: idx, BlockType: ContentThinking, Signature: sig})
 		case "input_json_delta":
+			if err := r.requireActiveBlock(idx, ContentToolCall); err != nil {
+				return err
+			}
 			return emit(StreamEvent{Kind: EventToolInputDelta, BlockIndex: idx, ToolArgsJSON: partialJSON})
 		case "citations_delta":
-			if r.blockTypes[idx] != ContentText {
-				return NewProtocolViolationError("anthropic citations_delta references a non-text content block")
+			if err := r.requireActiveBlock(idx, ContentText); err != nil {
+				return err
 			}
 			if citation == nil {
 				return NewProtocolViolationError("anthropic citations_delta is missing citation")
@@ -1381,12 +1412,12 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		}); err != nil {
 			return NewProtocolViolationError(fmt.Sprintf("parse anthropic content_block_stop: %v", err))
 		}
-		blockType, ok := r.blockTypes[idx]
+		block, ok := r.blockStates[idx]
 		if !ok {
 			return NewProtocolViolationError("anthropic content_block_stop references an unknown block")
 		}
-		delete(r.blockTypes, idx)
-		return emit(StreamEvent{Kind: EventContentBlockStop, BlockIndex: idx, BlockType: blockType})
+		delete(r.blockStates, idx)
+		return emit(StreamEvent{Kind: EventContentBlockStop, BlockIndex: idx, BlockType: block.contentType})
 
 	case "message_delta":
 		var stopReason string
