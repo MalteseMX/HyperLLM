@@ -77,20 +77,21 @@ type ThinkingReplay struct {
 
 // ContentBlock uses a flat tagged struct to minimize heap boxing allocations on hot paths.
 type ContentBlock struct {
-	Type                  ContentType
-	Text                  RawText        // ContentText, ContentRefusal
-	Media                 MediaSource    // ContentImage, ContentFile
-	Detail                string         // ContentImage ("auto"/"low"/"high")
-	Filename              string         // ContentFile
-	ToolCallID            string         // ContentToolCall, ContentToolResult
-	ToolName              string         // ContentToolCall
-	Arguments             []byte         // ContentToolCall argument string bytes, object-validated for Anthropic input
-	SubBlocks             []ContentBlock // ContentToolResult (TEXT / IMAGE / FILE only)
-	IsError               bool           // ContentToolResult
-	Thinking              string         // ContentThinking human-readable text
-	Replay                ThinkingReplay // ContentThinking replay metadata
-	AnthropicCacheControl []byte         // Optional Anthropic content-block cache breakpoint
-	AnthropicCitations    []byte         // Optional Anthropic text-block citation array
+	Type                       ContentType
+	Text                       RawText        // ContentText, ContentRefusal
+	Media                      MediaSource    // ContentImage, ContentFile
+	Detail                     string         // ContentImage ("auto"/"low"/"high")
+	Filename                   string         // ContentFile
+	ToolCallID                 string         // ContentToolCall, ContentToolResult
+	ToolName                   string         // ContentToolCall
+	Arguments                  []byte         // ContentToolCall argument string bytes, object-validated for Anthropic input
+	SubBlocks                  []ContentBlock // ContentToolResult (TEXT / IMAGE / FILE only)
+	IsError                    bool           // ContentToolResult
+	Thinking                   string         // ContentThinking human-readable text
+	Replay                     ThinkingReplay // ContentThinking replay metadata
+	AnthropicCacheControl      []byte         // Optional Anthropic content-block cache breakpoint
+	AnthropicCitations         []byte         // Optional Anthropic text-block citation array
+	OpenAIResponsesAnnotations []byte         // Optional OpenAI Responses output-text annotation array
 }
 
 type Message struct {
@@ -495,6 +496,7 @@ const (
 	EventContentBlockStart
 	EventContentBlockDelta
 	EventCitationsDelta
+	EventResponsesAnnotation
 	EventContentBlockStop
 	EventToolInputDelta
 	EventThinkingSignatureDelta
@@ -517,6 +519,8 @@ type StreamEvent struct {
 	Thinking              string
 	Signature             string
 	Citation              []byte
+	Annotation            []byte
+	AnnotationIndex       int
 	Replay                ThinkingReplay
 	FinishReason          FinishReason
 	AnthropicStopReason   string

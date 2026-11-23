@@ -464,6 +464,9 @@ func decodeChatToolChoice(cur *jsonx.Cursor) (ToolChoice, error) {
 
 func encodeOpenAIChatRequest(req *Request, dst []byte) ([]byte, error) {
 	for _, message := range req.Messages {
+		if hasOpenAIResponsesAnnotations(message.Content) {
+			return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in openai_chat")
+		}
 		if hasAnthropicCitations(message.Content) {
 			return nil, NewUnsupportedCapabilityError("Anthropic text citations cannot be represented in openai_chat")
 		}
@@ -825,6 +828,9 @@ func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeOpenAIChatResponse(resp *Response, dst []byte) ([]byte, error) {
+	if hasOpenAIResponsesAnnotations(resp.Message.Content) {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in openai_chat")
+	}
 	if err := validateAnthropicStopMetadataForOpenAI(resp.AnthropicStopReason, resp.AnthropicStopSequence, resp.AnthropicStopDetails); err != nil {
 		return nil, err
 	}
@@ -1232,6 +1238,8 @@ func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte,
 		}
 	case EventCitationsDelta:
 		return nil, NewUnsupportedCapabilityError("Anthropic streaming citations cannot be represented in openai_chat")
+	case EventResponsesAnnotation:
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in openai_chat")
 	case EventContentBlockStart:
 		if ev.BlockType == ContentThinking {
 			return nil, NewUnsupportedCapabilityError("thinking replay cannot be represented in openai_chat")

@@ -556,6 +556,11 @@ func decodeAnthropicToolChoice(cur *jsonx.Cursor, req *Request) error {
 }
 
 func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
+	for _, message := range req.Messages {
+		if hasOpenAIResponsesAnnotations(message.Content) {
+			return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in anthropic_messages")
+		}
+	}
 	if hasOpenAIResponsesRequestOptions(req.OpenAIResponsesOptions) {
 		return nil, NewUnsupportedCapabilityError("OpenAI Responses request options cannot be represented in anthropic_messages")
 	}
@@ -1064,6 +1069,9 @@ func decodeAnthropicUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeAnthropicResponse(resp *Response, dst []byte) ([]byte, error) {
+	if hasOpenAIResponsesAnnotations(resp.Message.Content) {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in anthropic_messages")
+	}
 	dst = append(dst, `{"id":`...)
 	dst = jsonx.AppendEscapedJSONString(dst, resp.ID)
 	dst = append(dst, `,"type":"message","role":"assistant","model":`...)
@@ -1566,6 +1574,9 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 		}
 		p := fmt.Appendf(nil, `{"type":"content_block_delta","index":%d,"delta":{"type":"citations_delta","citation":%s}}`, ev.BlockIndex, citation)
 		dst = AppendSSENamedFrame(dst, "content_block_delta", p)
+
+	case EventResponsesAnnotation:
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in anthropic_messages")
 
 	case EventThinkingSignatureDelta:
 		p := fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"signature_delta","signature":%s}}`,

@@ -445,6 +445,21 @@ func hasAnthropicCitations(blocks []ContentBlock) bool {
 	return false
 }
 
+func hasOpenAIResponsesAnnotations(blocks []ContentBlock) bool {
+	for _, block := range blocks {
+		if block.OpenAIResponsesAnnotations != nil {
+			annotations, err := responsesAnnotationValues(block.OpenAIResponsesAnnotations)
+			if err != nil || len(annotations) > 0 {
+				return true
+			}
+		}
+		if hasOpenAIResponsesAnnotations(block.SubBlocks) {
+			return true
+		}
+	}
+	return false
+}
+
 func validateAnthropicStopMetadataForOpenAI(reason string, sequence *string, details []byte) error {
 	switch reason {
 	case "", "end_turn", "stop_sequence", "max_tokens", "tool_use", "refusal":

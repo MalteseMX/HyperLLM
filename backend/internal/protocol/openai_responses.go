@@ -442,6 +442,7 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 func decodeResponsesContentPart(cur *jsonx.Cursor) (ContentBlock, error) {
 	var partType, imgURL, detail, fileData, fileURL, filename string
 	var text RawText
+	var annotations []byte
 
 	err := cur.ReadObject(func(key []byte) error {
 		switch string(key) {
@@ -478,7 +479,18 @@ func decodeResponsesContentPart(cur *jsonx.Cursor) (ContentBlock, error) {
 			filename = v
 			return e
 		case "annotations":
-			return cur.SkipValue()
+			if cur.TryConsumeNull() {
+				return NewInvalidRequestError("annotations must be an array", "annotations")
+			}
+			raw, e := cur.ReadRawValue()
+			if e != nil {
+				return e
+			}
+			if err := validateResponsesAnnotationArray(raw); err != nil {
+				return err
+			}
+			annotations = raw
+			return nil
 		default:
 			return NewInvalidRequestError("unknown field "+string(key)+" in responses content part", "input")
 		}
@@ -488,13 +500,27 @@ func decodeResponsesContentPart(cur *jsonx.Cursor) (ContentBlock, error) {
 	}
 
 	switch partType {
-	case "input_text", "output_text", "text":
+	case "input_text", "text":
+		if annotations != nil {
+			return ContentBlock{}, NewInvalidRequestError("annotations are only supported on output_text", "annotations")
+		}
 		return ContentBlock{Type: ContentText, Text: text}, nil
+	case "output_text":
+		return ContentBlock{Type: ContentText, Text: text, OpenAIResponsesAnnotations: annotations}, nil
 	case "refusal":
+		if annotations != nil {
+			return ContentBlock{}, NewInvalidRequestError("annotations are only supported on output_text", "annotations")
+		}
 		return ContentBlock{Type: ContentRefusal, Text: text}, nil
 	case "input_image":
+		if annotations != nil {
+			return ContentBlock{}, NewInvalidRequestError("annotations are only supported on output_text", "annotations")
+		}
 		return ContentBlock{Type: ContentImage, Media: parseDataOrRemoteURL(imgURL), Detail: detail}, nil
 	case "input_file":
+		if annotations != nil {
+			return ContentBlock{}, NewInvalidRequestError("annotations are only supported on output_text", "annotations")
+		}
 		var media MediaSource
 		if fileData != "" {
 			media = parseDataOrRemoteURL(fileData)
@@ -508,6 +534,86 @@ func decodeResponsesContentPart(cur *jsonx.Cursor) (ContentBlock, error) {
 	default:
 		return ContentBlock{}, NewInvalidRequestError("unsupported responses content part type "+partType, "input")
 	}
+}
+
+func validateResponsesAnnotationArray(raw []byte) error {
+	_, err := responsesAnnotationValues(raw)
+	return err
+}
+
+func validateResponsesAnnotationValue(raw []byte) ([]byte, error) {
+	if len(raw) == 0 {
+		return nil, NewInvalidRequestError("annotation value is required", "annotation")
+	}
+	cursor := jsonx.NewCursor(raw)
+	first, ok := cursor.Peek()
+	if !ok || (first != '{' && first != 'n') {
+		return nil, NewInvalidRequestError("annotation must be an object or null", "annotation")
+	}
+	value, err := cursor.ReadRawValue()
+	if err != nil {
+		return nil, err
+	}
+	if err := cursor.ExpectEOF(); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func responsesAnnotationValues(raw []byte) ([][]byte, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	cursor := jsonx.NewCursor(raw)
+	first, ok := cursor.Peek()
+	if !ok || first != '[' {
+		return nil, NewInvalidRequestError("annotations must be an array", "annotations")
+	}
+	var annotations [][]byte
+	err := cursor.ReadArray(func(_ int) error {
+		value, err := cursor.ReadRawValue()
+		if err != nil {
+			return err
+		}
+		if _, err := validateResponsesAnnotationValue(value); err != nil {
+			return NewInvalidRequestError("annotation entries must be objects or null", "annotations")
+		}
+		annotations = append(annotations, value)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return annotations, nil
+}
+
+func appendResponsesAnnotation(existing, annotation []byte) ([]byte, error) {
+	values, err := responsesAnnotationValues(existing)
+	if err != nil {
+		return nil, err
+	}
+	annotation, err = validateResponsesAnnotationValue(annotation)
+	if err != nil {
+		return nil, err
+	}
+	values = append(values, annotation)
+	result := []byte{'['}
+	for index, value := range values {
+		if index > 0 {
+			result = append(result, ',')
+		}
+		result = append(result, value...)
+	}
+	result = append(result, ']')
+	return result, nil
+}
+
+func responsesAnnotationCount(raw []byte) int {
+	values, err := responsesAnnotationValues(raw)
+	if err != nil {
+		return 0
+	}
+	return len(values)
 }
 
 func decodeResponsesTool(cur *jsonx.Cursor) (Tool, error) {
@@ -622,6 +728,14 @@ func decodeResponsesToolChoice(cur *jsonx.Cursor) (ToolChoice, error) {
 
 func encodeOpenAIResponsesRequest(req *Request, dst []byte) ([]byte, error) {
 	for _, message := range req.Messages {
+		if err := validateResponsesAnnotations(message.Content); err != nil {
+			return nil, err
+		}
+		if hasOpenAIResponsesAnnotations(message.Content) {
+			if message.Role != RoleAssistant {
+				return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations are only preserved for assistant output text")
+			}
+		}
 		if hasAnthropicCitations(message.Content) {
 			return nil, NewUnsupportedCapabilityError("Anthropic text citations cannot be represented in openai_responses")
 		}
@@ -905,7 +1019,13 @@ func appendResponsesOutputItemJSON(dst []byte, item ResponsesOutputItem) []byte 
 			} else {
 				dst = append(dst, `{"type":"output_text","text":`...)
 				dst = p.Text.WriteJSONString(dst)
-				dst = append(dst, `,"annotations":[]}`...)
+				dst = append(dst, `,"annotations":`...)
+				if p.OpenAIResponsesAnnotations == nil {
+					dst = append(dst, "[]"...)
+				} else {
+					dst = append(dst, p.OpenAIResponsesAnnotations...)
+				}
+				dst = append(dst, '}')
 			}
 		}
 		dst = append(dst, `]}`...)
@@ -1049,6 +1169,9 @@ func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
+	if err := validateResponsesAnnotations(resp.Message.Content); err != nil {
+		return nil, err
+	}
 	if err := validateAnthropicStopMetadataForOpenAI(resp.AnthropicStopReason, resp.AnthropicStopSequence, resp.AnthropicStopDetails); err != nil {
 		return nil, err
 	}
@@ -1094,6 +1217,26 @@ func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
 	return dst, nil
 }
 
+func validateResponsesAnnotations(blocks []ContentBlock) error {
+	for _, block := range blocks {
+		if len(block.SubBlocks) > 0 && hasOpenAIResponsesAnnotations(block.SubBlocks) {
+			return NewUnsupportedCapabilityError("nested text annotations cannot be represented in OpenAI Responses tool output")
+		}
+		if block.OpenAIResponsesAnnotations != nil {
+			if block.Type != ContentText {
+				return NewInvalidRequestError("OpenAI Responses annotations are only valid on output text", "annotations")
+			}
+			if err := validateResponsesAnnotationArray(block.OpenAIResponsesAnnotations); err != nil {
+				return err
+			}
+		}
+		if err := validateResponsesAnnotations(block.SubBlocks); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func appendOpenAIResponsesUsage(dst []byte, u Usage) []byte {
 	inTotal := u.OpenAIPromptTotal()
 	dst = append(dst, `{"input_tokens":`...)
@@ -1119,19 +1262,23 @@ func appendOpenAIResponsesUsage(dst []byte, u Usage) []byte {
 // --- Streaming Reader & Writer for openai_responses ---
 
 type openAIResponsesStreamReader struct {
-	sse       *SseDecoder
-	blockSeq  int
-	itemToIdx map[string]int
-	partToIdx map[string]int
-	hasTools  bool
-	completed bool
+	sse              *SseDecoder
+	blockSeq         int
+	itemToIdx        map[string]int
+	partToIdx        map[string]int
+	partTypes        map[string]ContentType
+	annotationCounts map[string]int
+	hasTools         bool
+	completed        bool
 }
 
 func newOpenAIResponsesStreamReader() *openAIResponsesStreamReader {
 	return &openAIResponsesStreamReader{
-		sse:       NewSseDecoder(),
-		itemToIdx: make(map[string]int),
-		partToIdx: make(map[string]int),
+		sse:              NewSseDecoder(),
+		itemToIdx:        make(map[string]int),
+		partToIdx:        make(map[string]int),
+		partTypes:        make(map[string]ContentType),
+		annotationCounts: make(map[string]int),
 	}
 }
 
@@ -1261,6 +1408,7 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 	case "response.content_part.added":
 		var itemID, partType string
 		var contentIdx int
+		var annotations []byte
 		if err := cur.ReadObject(func(key []byte) error {
 			switch string(key) {
 			case "item_id":
@@ -1273,12 +1421,27 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 				return e
 			case "part":
 				return cur.ReadObject(func(pk []byte) error {
-					if string(pk) == "type" {
+					switch string(pk) {
+					case "type":
 						v, e := cur.ReadString()
 						partType = v
 						return e
+					case "annotations":
+						if cur.TryConsumeNull() {
+							return NewProtocolViolationError("response.content_part.added annotations must be an array")
+						}
+						raw, e := cur.ReadRawValue()
+						if e != nil {
+							return e
+						}
+						if e := validateResponsesAnnotationArray(raw); e != nil {
+							return e
+						}
+						annotations = raw
+						return nil
+					default:
+						return cur.SkipValue()
 					}
-					return cur.SkipValue()
 				})
 			default:
 				return cur.SkipValue()
@@ -1293,7 +1456,91 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 		bIdx := r.blockSeq
 		r.blockSeq++
 		r.partToIdx[fmt.Sprintf("%s:%d", itemID, contentIdx)] = bIdx
-		return emit(StreamEvent{Kind: EventContentBlockStart, BlockIndex: bIdx, BlockType: bType})
+		partKey := fmt.Sprintf("%s:%d", itemID, contentIdx)
+		if partType != "output_text" && partType != "refusal" {
+			return NewProtocolViolationError("response.content_part.added has an unsupported part type")
+		}
+		if partType == "refusal" && len(annotations) > 0 {
+			return NewProtocolViolationError("response.content_part.added attached annotations to a refusal part")
+		}
+		r.partTypes[partKey] = bType
+		if err := emit(StreamEvent{Kind: EventContentBlockStart, BlockIndex: bIdx, BlockType: bType}); err != nil {
+			return err
+		}
+		annotationValues, err := responsesAnnotationValues(annotations)
+		if err != nil {
+			return err
+		}
+		r.annotationCounts[partKey] = len(annotationValues)
+		for index, annotation := range annotationValues {
+			if err := emit(StreamEvent{Kind: EventResponsesAnnotation, BlockIndex: bIdx, Annotation: annotation, AnnotationIndex: index}); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "response.output_text.annotation.added":
+		var itemID string
+		var outputIdx, contentIdx, annotationIdx int
+		var annotation []byte
+		annotationSeen := false
+		outputIndexSeen := false
+		contentIndexSeen := false
+		annotationIndexSeen := false
+		itemIDSeen := false
+		if err := cur.ReadObject(func(key []byte) error {
+			switch string(key) {
+			case "item_id":
+				v, e := cur.ReadString()
+				itemID = v
+				itemIDSeen = e == nil
+				return e
+			case "output_index":
+				v, e := cur.ReadInt()
+				outputIdx = v
+				outputIndexSeen = e == nil
+				return e
+			case "content_index":
+				v, e := cur.ReadInt()
+				contentIdx = v
+				contentIndexSeen = e == nil
+				return e
+			case "annotation_index":
+				v, e := cur.ReadInt()
+				annotationIdx = v
+				annotationIndexSeen = e == nil
+				return e
+			case "annotation":
+				v, e := cur.ReadRawValue()
+				annotation = v
+				annotationSeen = e == nil
+				return e
+			default:
+				return cur.SkipValue()
+			}
+		}); err != nil {
+			return NewProtocolViolationError(fmt.Sprintf("parse output_text.annotation.added: %v", err))
+		}
+		if !itemIDSeen || itemID == "" || !outputIndexSeen || outputIdx < 0 || !contentIndexSeen || contentIdx < 0 || !annotationIndexSeen || annotationIdx < 0 || !annotationSeen {
+			return NewProtocolViolationError("response.output_text.annotation.added is missing a required field")
+		}
+		annotation, err := validateResponsesAnnotationValue(annotation)
+		if err != nil {
+			return NewProtocolViolationError(fmt.Sprintf("parse output_text.annotation.added annotation: %v", err))
+		}
+		partKey := fmt.Sprintf("%s:%d", itemID, contentIdx)
+		bIdx, ok := r.partToIdx[partKey]
+		if !ok {
+			return NewProtocolViolationError("response.output_text.annotation.added references an unknown content part")
+		}
+		if r.partTypes[partKey] != ContentText {
+			return NewProtocolViolationError("response.output_text.annotation.added references a non-text content part")
+		}
+		if annotationIdx != r.annotationCounts[partKey] {
+			return NewProtocolViolationError("response output text annotation indexes are not contiguous")
+		}
+		r.annotationCounts[partKey]++
+		return emit(StreamEvent{Kind: EventResponsesAnnotation, BlockIndex: bIdx, Annotation: annotation, AnnotationIndex: annotationIdx})
 
 	case "response.output_text.delta", "response.refusal.delta":
 		var itemID, delta string
@@ -1692,6 +1939,28 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 	case EventCitationsDelta:
 		return nil, NewUnsupportedCapabilityError("Anthropic streaming citations cannot be represented in openai_responses")
 
+	case EventResponsesAnnotation:
+		part, ok := w.openParts[ev.BlockIndex]
+		if !ok || part.partType != "output_text" {
+			return nil, NewProtocolViolationError("Responses annotation references an unknown output text part")
+		}
+		annotation, err := validateResponsesAnnotationValue(ev.Annotation)
+		if err != nil {
+			return nil, err
+		}
+		annotations := &w.items[part.msgOutIdx].Parts[part.contentIdx].OpenAIResponsesAnnotations
+		index := responsesAnnotationCount(*annotations)
+		if ev.AnnotationIndex != index {
+			return nil, NewProtocolViolationError("Responses annotation indexes are not contiguous")
+		}
+		*annotations, err = appendResponsesAnnotation(*annotations, annotation)
+		if err != nil {
+			return nil, err
+		}
+		p := fmt.Appendf(nil, `{"type":"response.output_text.annotation.added","item_id":%s,"output_index":%d,"content_index":%d,"annotation_index":%d,"annotation":%s}`,
+			jsonx.AppendEscapedJSONString(nil, part.msgID), part.msgOutIdx, part.contentIdx, index, annotation)
+		dst = w.appendFrame(dst, "response.output_text.annotation.added", p)
+
 	case EventToolInputDelta:
 		if item, ok := w.openTools[ev.BlockIndex]; ok {
 			item.args.WriteString(ev.ToolArgsJSON)
@@ -1726,7 +1995,11 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			dst = w.appendFrame(dst, eventName, []byte(p))
 			partJSON := fmt.Sprintf(`{"type":%q,%q:%s}`, part.partType, field, jsonx.AppendEscapedJSONString(nil, text))
 			if part.partType == "output_text" {
-				partJSON = fmt.Sprintf(`{"type":"output_text","text":%s,"annotations":[]}`, jsonx.AppendEscapedJSONString(nil, text))
+				annotations := w.items[part.msgOutIdx].Parts[part.contentIdx].OpenAIResponsesAnnotations
+				if annotations == nil {
+					annotations = []byte("[]")
+				}
+				partJSON = fmt.Sprintf(`{"type":"output_text","text":%s,"annotations":%s}`, jsonx.AppendEscapedJSONString(nil, text), annotations)
 			}
 			p = fmt.Sprintf(`{"type":"response.content_part.done","item_id":%q,"output_index":%d,"content_index":%d,"part":%s}`,
 				part.msgID, part.msgOutIdx, part.contentIdx, partJSON)
