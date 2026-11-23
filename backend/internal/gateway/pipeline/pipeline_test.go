@@ -358,3 +358,46 @@ func TestPipelineClientDisconnectPartialBillingAndEmptyDisconnectRelease(t *test
 	}
 	_ = crypto.HashToken(apiKey)
 }
+
+func TestPipelineUpstreamSSEErrorReleasesHoldAndRecordsFailure(t *testing.T) {
+	pl, bill, prod, apiKey := setupPipelineTest(
+		t,
+		false,
+		nil,
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("data: {\"error\":{\"message\":\"model generation failed\",\"type\":\"server_error\",\"code\":\"inference_failed\"}}\n\n"))
+		},
+		func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "unused", http.StatusInternalServerError) },
+	)
+	model := pl.snap.Current().ModelsByName["gpt-5"]
+	model.PriorityBuckets = model.PriorityBuckets[:1]
+	routeID := model.PriorityBuckets[0].Routes[0].RouteID
+
+	for attempt := 0; attempt < 3; attempt++ {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		rec := httptest.NewRecorder()
+		pl.ServeHTTP(protocol.ProtocolOpenAIChat, rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "model generation failed") ||
+			strings.Count(rec.Body.String(), `"type":"server_error"`) != 1 {
+			t.Fatalf("upstream error SSE was not forwarded once: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+
+	if bill.reserved != 3 || bill.released != 3 || len(bill.settled) != 0 {
+		t.Fatalf("upstream SSE errors must release every hold without settlement: reserved=%d released=%d settled=%d", bill.reserved, bill.released, len(bill.settled))
+	}
+	if len(prod.events) != 3 {
+		t.Fatalf("expected one usage log per failed stream, got %d", len(prod.events))
+	}
+	for _, event := range prod.events {
+		if event.Outcome != string(domain.OutcomeError) || event.StatusCode != http.StatusOK || event.ErrorType == nil {
+			t.Fatalf("upstream SSE error was logged as successful or omitted its error type: %+v", event)
+		}
+	}
+	if state := pl.selector.Health.StateString(routeID); state != "open" {
+		t.Fatalf("three upstream SSE failures did not open the route circuit: state=%s", state)
+	}
+}

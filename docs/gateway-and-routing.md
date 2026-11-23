@@ -201,7 +201,7 @@ stateDiagram-v2
 
 | 中断场景 | `outcome` | 计费处理策略 |
 |---|---|---|
-| **上游网络断连、协议错误或流式空闲超时** | `error` / `timeout` | 向客户端写出目标协议标准 SSE Error 事件；调用 `BillingService.ReleaseHold` 全额退回预扣款 |
+| **上游网络断连、协议错误、SSE Error 终态或流式空闲超时** | `error` / `timeout` | 向客户端写出目标协议标准 SSE Error 事件；调用 `BillingService.ReleaseHold` 全额退回预扣款 |
 | **下游客户端主动断连（`r.Context().Err() == context.Canceled`），且尚未输出任何内容** | `canceled` | 调用 `BillingService.ReleaseHold` 全额退回预扣款 |
 | **下游客户端主动断连，且已收到上游部分输出内容** | `canceled` | 防止断连白嫖：以入站预估输入 Token + 已接收输出字符按 `BillingEstimator` 计算兜底实际用量（`usage_source = "estimated_partial"`），调用 `hold_settle.lua` 并发送 `BillingSettlementEvent` 扣费 |
 

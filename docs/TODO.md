@@ -130,6 +130,7 @@
 - [x] `gateway/snapshot`：`atomic.Pointer` 无锁快照、Redis Pub/Sub 200ms 去抖 + 30s 定时兜底、空库冷启动与失败保留旧快照
 - [x] `gateway/router`：5 策略路由器（`priority_weighted`、`least_inflight`、`least_latency`、`cost_first`、`sticky_cache`）、CAS 并发限流、三态被动熔断器
 - [x] `gateway/upstream`：高并发 `http.Transport`、首包前跨协议故障转移、流式逐帧空闲超时、下游写出 Deadline
+- [x] 上游 SSE Error 终态按错误结束流、释放预扣额度并记录熔断失败
 - [x] `gateway/pipeline`：8 阶段单协程流水线、`MaxBytesReader`、`ExtractAPIKey`、`singleflight` 鉴权、两阶段 `RiskDetector`、收到 200 头即投递归档并释放 `req`/`rawBody`、客户端断连按部分输出结算
 - [x] `transport/gatewayhttp`：`/v1/chat/completions`、`/v1/responses`、`/v1/messages` 与 `/healthz`、`/readyz`、`/metrics`（零 Gin 依赖）
 - [x] `cmd/gateway` 完整装配与优雅停机

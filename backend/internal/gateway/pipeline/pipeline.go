@@ -715,6 +715,9 @@ func (p *Pipeline) handleStreaming(
 	var firstTokenRecorded bool
 	var ttft time.Duration
 	var writeErr error
+	var upstreamErrorEvent *protocol.ErrorEnvelope
+	upstreamErrorEventSeen := false
+	upstreamTerminalError := errors.New("upstream emitted terminal SSE error")
 
 	emit := func(ev protocol.StreamEvent) error {
 		if valErr := validator.Accept(ev); valErr != nil {
@@ -723,7 +726,18 @@ func (p *Pipeline) handleStreaming(
 		assembler.Observe(ev)
 		var wErr error
 		outBuf, wErr = writer.WriteEvent(ev, outBuf)
-		return wErr
+		if wErr != nil {
+			return wErr
+		}
+		if ev.Kind == protocol.EventError {
+			upstreamErrorEventSeen = true
+			if ev.Error != nil {
+				env := *ev.Error
+				upstreamErrorEvent = &env
+			}
+			return upstreamTerminalError
+		}
+		return nil
 	}
 
 	flushOut := func() error {
@@ -750,6 +764,11 @@ func (p *Pipeline) handleStreaming(
 	readErr := upstream.ReadWithIdleTimeout(upCancel, upResp.Body, p.upstream.IdleReadTimeout, readBuf, func(chunk []byte) error {
 		outBuf = outBuf[:0]
 		if feedErr := reader.Feed(chunk, emit); feedErr != nil {
+			if errors.Is(feedErr, upstreamTerminalError) {
+				if flushErr := flushOut(); flushErr != nil {
+					return flushErr
+				}
+			}
 			return feedErr
 		}
 		return flushOut()
@@ -796,6 +815,20 @@ func (p *Pipeline) handleStreaming(
 			}
 		} else {
 			cErr := upstream.ClassifyTransportError(r.Context(), upCtx, readErr)
+			errMsg := readErr.Error()
+			if upstreamErrorEventSeen {
+				statusCode := http.StatusBadGateway
+				errMsg = "upstream response failed"
+				if upstreamErrorEvent != nil {
+					if upstreamErrorEvent.StatusCode >= 400 && upstreamErrorEvent.StatusCode <= 599 {
+						statusCode = upstreamErrorEvent.StatusCode
+					}
+					if upstreamErrorEvent.Message != "" {
+						errMsg = upstreamErrorEvent.Message
+					}
+				}
+				cErr = upstream.ClassifyHTTPStatus(statusCode, nil)
+			}
 			if cErr.Kind == upstream.KindTimeout {
 				outcome = domain.OutcomeTimeout
 				t := "stream_idle_timeout"
@@ -803,28 +836,36 @@ func (p *Pipeline) handleStreaming(
 			} else {
 				outcome = domain.OutcomeError
 				t := "stream_upstream_error"
+				if upstreamErrorEvent != nil {
+					if upstreamErrorEvent.Code != "" {
+						t = upstreamErrorEvent.Code
+					} else if upstreamErrorEvent.Type != "" {
+						t = upstreamErrorEvent.Type
+					}
+				}
 				errType = &t
 			}
-			errMsg := readErr.Error()
 			errTextPtr = &errMsg
 			if cErr.CountsTowardHealth() {
 				p.selector.Health.RecordFailure(st.route.RouteID)
 			}
 			p.billingRelease(st.authKey.WorkspaceID, st.reqMeta.RequestID)
 
-			// Emit protocol-compliant SSE terminal error event to downstream client.
-			errBuf, _ := writer.WriteEvent(protocol.StreamEvent{
-				Kind: protocol.EventError,
-				Error: &protocol.ErrorEnvelope{
-					StatusCode: http.StatusBadGateway,
-					Code:       *errType,
-					Message:    errMsg,
-				},
-			}, outBuf[:0])
-			if len(errBuf) > 0 {
-				_ = rc.SetWriteDeadline(time.Now().Add(downstreamWriteTimeout))
-				_, _ = w.Write(errBuf)
-				_ = rc.Flush()
+			if !upstreamErrorEventSeen {
+				// Emit protocol-compliant SSE terminal error event to downstream client.
+				errBuf, _ := writer.WriteEvent(protocol.StreamEvent{
+					Kind: protocol.EventError,
+					Error: &protocol.ErrorEnvelope{
+						StatusCode: http.StatusBadGateway,
+						Code:       *errType,
+						Message:    errMsg,
+					},
+				}, outBuf[:0])
+				if len(errBuf) > 0 {
+					_ = rc.SetWriteDeadline(time.Now().Add(downstreamWriteTimeout))
+					_, _ = w.Write(errBuf)
+					_ = rc.Flush()
+				}
 			}
 		}
 	} else {
