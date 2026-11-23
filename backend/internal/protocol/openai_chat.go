@@ -825,6 +825,9 @@ func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeOpenAIChatResponse(resp *Response, dst []byte) ([]byte, error) {
+	if err := validateAnthropicStopMetadataForOpenAI(resp.AnthropicStopReason, resp.AnthropicStopSequence, resp.AnthropicStopDetails); err != nil {
+		return nil, err
+	}
 	if hasAnthropicCitations(resp.Message.Content) {
 		return nil, NewUnsupportedCapabilityError("Anthropic text citations cannot be represented in openai_chat")
 	}
@@ -1272,6 +1275,9 @@ func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte,
 			w.lastUsage = &u
 		}
 	case EventResponseCompleted:
+		if err := validateAnthropicStopMetadataForOpenAI(ev.AnthropicStopReason, ev.AnthropicStopSequence, ev.AnthropicStopDetails); err != nil {
+			return nil, err
+		}
 		if ev.Usage != nil {
 			u := *ev.Usage
 			w.lastUsage = &u

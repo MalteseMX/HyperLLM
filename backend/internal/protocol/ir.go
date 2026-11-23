@@ -462,11 +462,14 @@ const (
 )
 
 type Response struct {
-	ID           string
-	Model        string
-	Message      Message
-	FinishReason FinishReason
-	Usage        *Usage
+	ID                    string
+	Model                 string
+	Message               Message
+	FinishReason          FinishReason
+	Usage                 *Usage
+	AnthropicStopReason   string
+	AnthropicStopSequence *string
+	AnthropicStopDetails  []byte
 }
 
 type ErrorEnvelope struct {
@@ -502,22 +505,25 @@ const (
 )
 
 type StreamEvent struct {
-	Kind         StreamEventKind
-	ResponseID   string
-	Model        string
-	BlockIndex   int
-	BlockType    ContentType
-	TextDelta    string
-	ToolCallID   string
-	ToolName     string
-	ToolArgsJSON string
-	Thinking     string
-	Signature    string
-	Citation     []byte
-	Replay       ThinkingReplay
-	FinishReason FinishReason
-	Usage        *Usage
-	Error        *ErrorEnvelope
+	Kind                  StreamEventKind
+	ResponseID            string
+	Model                 string
+	BlockIndex            int
+	BlockType             ContentType
+	TextDelta             string
+	ToolCallID            string
+	ToolName              string
+	ToolArgsJSON          string
+	Thinking              string
+	Signature             string
+	Citation              []byte
+	Replay                ThinkingReplay
+	FinishReason          FinishReason
+	AnthropicStopReason   string
+	AnthropicStopSequence *string
+	AnthropicStopDetails  []byte
+	Usage                 *Usage
+	Error                 *ErrorEnvelope
 }
 
 // StreamEventValidator enforces per-stream protocol invariants:

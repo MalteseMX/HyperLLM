@@ -445,6 +445,29 @@ func hasAnthropicCitations(blocks []ContentBlock) bool {
 	return false
 }
 
+func validateAnthropicStopMetadataForOpenAI(reason string, sequence *string, details []byte) error {
+	switch reason {
+	case "", "end_turn", "stop_sequence", "max_tokens", "tool_use", "refusal":
+	default:
+		return NewUnsupportedCapabilityError("Anthropic stop reason " + reason + " cannot be represented in an OpenAI response")
+	}
+	if sequence != nil || hasNonNullJSONValue(details) {
+		return NewUnsupportedCapabilityError("Anthropic stop sequence metadata cannot be represented in an OpenAI response")
+	}
+	return nil
+}
+
+func hasNonNullJSONValue(raw []byte) bool {
+	if raw == nil {
+		return false
+	}
+	cursor := jsonx.NewCursor(raw)
+	if !cursor.TryConsumeNull() {
+		return true
+	}
+	return cursor.ExpectEOF() != nil
+}
+
 func appendTextOnlyResult(dst []byte, b ContentBlock) []byte {
 	if len(b.SubBlocks) == 0 {
 		return append(dst, `""`...)

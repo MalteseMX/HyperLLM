@@ -927,6 +927,7 @@ func decodeAnthropicResponse(body []byte) (*Response, error) {
 		Message:      Message{Role: RoleAssistant},
 		FinishReason: FinishStop,
 	}
+	var stopReason string
 	err := cur.ReadObject(func(key []byte) error {
 		switch string(key) {
 		case "id":
@@ -950,9 +951,20 @@ func decodeAnthropicResponse(body []byte) (*Response, error) {
 				return nil
 			}
 			sr, e := cur.ReadString()
-			if e == nil {
-				resp.FinishReason = mapAnthropicStopReason(sr)
+			stopReason = sr
+			return e
+		case "stop_sequence":
+			if cur.TryConsumeNull() {
+				return nil
 			}
+			sequence, e := cur.ReadString()
+			if e == nil {
+				resp.AnthropicStopSequence = &sequence
+			}
+			return e
+		case "stop_details":
+			details, e := readAnthropicStopDetails(&cur)
+			resp.AnthropicStopDetails = details
 			return e
 		case "usage":
 			if cur.TryConsumeNull() {
@@ -970,7 +982,50 @@ func decodeAnthropicResponse(body []byte) (*Response, error) {
 	if err != nil {
 		return nil, NewProtocolViolationError(fmt.Sprintf("decode anthropic response: %v", err))
 	}
+	resp.AnthropicStopReason = stopReason
+	if stopReason == "" {
+		return nil, NewProtocolViolationError("anthropic response is missing stop_reason")
+	}
+	resp.FinishReason = mapAnthropicStopReason(stopReason)
+	if (stopReason == "stop_sequence") != (resp.AnthropicStopSequence != nil) {
+		return nil, NewProtocolViolationError("anthropic stop_sequence does not match stop_reason")
+	}
 	return resp, nil
+}
+
+func readAnthropicStopDetails(cur *jsonx.Cursor) ([]byte, error) {
+	raw, err := cur.ReadRawValue()
+	if err != nil {
+		return nil, err
+	}
+	value := jsonx.NewCursor(raw)
+	if value.TryConsumeNull() {
+		if err := value.ExpectEOF(); err != nil {
+			return nil, err
+		}
+		return raw, nil
+	}
+	if _, err := parseJSONObjectBytes(raw); err != nil {
+		return nil, NewInvalidRequestError("stop_details must be an object or null", "stop_details")
+	}
+	return raw, nil
+}
+
+func validateAnthropicStopDetails(raw []byte) error {
+	if raw == nil {
+		return nil
+	}
+	cur := jsonx.NewCursor(raw)
+	if cur.TryConsumeNull() {
+		if err := cur.ExpectEOF(); err != nil {
+			return NewInvalidRequestError("invalid stop_details JSON", "stop_details")
+		}
+		return nil
+	}
+	if _, err := parseJSONObjectBytes(raw); err != nil {
+		return NewInvalidRequestError("stop_details must be an object or null", "stop_details")
+	}
+	return nil
 }
 
 func decodeAnthropicUsage(cur *jsonx.Cursor) (Usage, error) {
@@ -1031,8 +1086,30 @@ func encodeAnthropicResponse(resp *Response, dst []byte) ([]byte, error) {
 		}
 	}
 	dst = append(dst, `],"stop_reason":`...)
-	dst = jsonx.AppendEscapedJSONString(dst, mapFinishReasonToAnthropic(resp.FinishReason))
-	dst = append(dst, `,"stop_sequence":null`...)
+	stopReason := resp.AnthropicStopReason
+	if stopReason == "" {
+		stopReason = mapFinishReasonToAnthropic(resp.FinishReason)
+	}
+	dst = jsonx.AppendEscapedJSONString(dst, stopReason)
+	dst = append(dst, `,"stop_sequence":`...)
+	if resp.AnthropicStopSequence == nil {
+		dst = append(dst, "null"...)
+	} else {
+		dst = jsonx.AppendEscapedJSONString(dst, *resp.AnthropicStopSequence)
+	}
+	if resp.AnthropicStopDetails == nil {
+		dst = append(dst, `,"stop_details":null`...)
+	} else {
+		if err := validateAnthropicStopDetails(resp.AnthropicStopDetails); err != nil {
+			return nil, err
+		}
+		comma := true
+		var detailsErr error
+		dst, detailsErr = appendRawJSONField(dst, &comma, "stop_details", resp.AnthropicStopDetails)
+		if detailsErr != nil {
+			return nil, detailsErr
+		}
+	}
 	if resp.Usage != nil {
 		dst = append(dst, `,"usage":`...)
 		dst = appendAnthropicUsage(dst, *resp.Usage)
@@ -1058,12 +1135,16 @@ func mapAnthropicStopReason(sr string) FinishReason {
 	switch sr {
 	case "max_tokens":
 		return FinishLength
+	case "model_context_window_exceeded", "server_timeout":
+		return FinishLength
 	case "tool_use":
 		return FinishToolCalls
 	case "refusal":
 		return FinishContentFilter
-	default:
+	case "end_turn", "stop_sequence":
 		return FinishStop
+	default:
+		return FinishError
 	}
 }
 
@@ -1083,11 +1164,14 @@ func mapFinishReasonToAnthropic(fr FinishReason) string {
 // --- Streaming Reader & Writer for anthropic_messages ---
 
 type anthropicStreamReader struct {
-	sse           *SseDecoder
-	blockTypes    map[int]ContentType
-	pendingUsage  *Usage
-	pendingFinish FinishReason
-	emittedDone   bool
+	sse                 *SseDecoder
+	blockTypes          map[int]ContentType
+	pendingUsage        *Usage
+	pendingFinish       FinishReason
+	pendingStopReason   string
+	pendingStopSequence *string
+	pendingStopDetails  []byte
+	emittedDone         bool
 }
 
 func newAnthropicStreamReader() *anthropicStreamReader {
@@ -1125,7 +1209,13 @@ func (r *anthropicStreamReader) flushStop(emit func(StreamEvent) error) error {
 		}
 		r.pendingUsage = nil
 	}
-	return emit(StreamEvent{Kind: EventResponseCompleted, FinishReason: r.pendingFinish})
+	return emit(StreamEvent{
+		Kind:                  EventResponseCompleted,
+		FinishReason:          r.pendingFinish,
+		AnthropicStopReason:   r.pendingStopReason,
+		AnthropicStopSequence: r.pendingStopSequence,
+		AnthropicStopDetails:  r.pendingStopDetails,
+	})
 }
 
 func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit func(StreamEvent) error) error {
@@ -1292,18 +1382,42 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 
 	case "message_delta":
 		var stopReason string
+		var stopSequence *string
+		var stopDetails []byte
 		var deltaUsage *Usage
 		if err := cur.ReadObject(func(key []byte) error {
 			switch string(key) {
 			case "delta":
 				return cur.ReadObject(func(dk []byte) error {
-					if string(dk) == "stop_reason" && !cur.TryConsumeNull() {
+					switch string(dk) {
+					case "stop_reason":
+						if cur.TryConsumeNull() {
+							return nil
+						}
 						v, e := cur.ReadString()
 						stopReason = v
 						return e
+					case "stop_sequence":
+						if cur.TryConsumeNull() {
+							return nil
+						}
+						v, e := cur.ReadString()
+						if e == nil {
+							stopSequence = &v
+						}
+						return e
+					case "stop_details":
+						details, e := readAnthropicStopDetails(&cur)
+						stopDetails = details
+						return e
+					default:
+						return cur.SkipValue()
 					}
-					return cur.SkipValue()
 				})
+			case "stop_details":
+				details, e := readAnthropicStopDetails(&cur)
+				stopDetails = details
+				return e
 			case "usage":
 				if cur.TryConsumeNull() {
 					return nil
@@ -1319,9 +1433,16 @@ func (r *anthropicStreamReader) handleEvent(eventName string, data []byte, emit 
 		}); err != nil {
 			return NewProtocolViolationError(fmt.Sprintf("parse anthropic message_delta: %v", err))
 		}
-		if stopReason != "" {
-			r.pendingFinish = mapAnthropicStopReason(stopReason)
+		if stopReason == "" {
+			return NewProtocolViolationError("anthropic message_delta is missing stop_reason")
 		}
+		if (stopReason == "stop_sequence") != (stopSequence != nil) {
+			return NewProtocolViolationError("anthropic stop_sequence does not match stop_reason")
+		}
+		r.pendingFinish = mapAnthropicStopReason(stopReason)
+		r.pendingStopReason = stopReason
+		r.pendingStopSequence = stopSequence
+		r.pendingStopDetails = stopDetails
 		if deltaUsage != nil {
 			if r.pendingUsage == nil {
 				r.pendingUsage = deltaUsage
@@ -1486,9 +1607,23 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 			} else {
 				usageField = `{"input_tokens":0,"output_tokens":0}`
 			}
-			p := fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%s,"stop_sequence":null},"usage":%s}`,
-				string(jsonx.AppendEscapedJSONString(nil, mapFinishReasonToAnthropic(ev.FinishReason))),
-				usageField)
+			stopReason := ev.AnthropicStopReason
+			if stopReason == "" {
+				stopReason = mapFinishReasonToAnthropic(ev.FinishReason)
+			}
+			stopSequence := "null"
+			if ev.AnthropicStopSequence != nil {
+				stopSequence = string(jsonx.AppendEscapedJSONString(nil, *ev.AnthropicStopSequence))
+			}
+			if err := validateAnthropicStopDetails(ev.AnthropicStopDetails); err != nil {
+				return nil, err
+			}
+			p := fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%s,"stop_sequence":%s`,
+				string(jsonx.AppendEscapedJSONString(nil, stopReason)), stopSequence)
+			if ev.AnthropicStopDetails != nil {
+				p += `,"stop_details":` + string(ev.AnthropicStopDetails)
+			}
+			p += `},"usage":` + usageField + `}`
 			dst = AppendSSENamedFrame(dst, "message_delta", []byte(p))
 			dst = AppendSSENamedFrame(dst, "message_stop", []byte(`{"type":"message_stop"}`))
 		}
