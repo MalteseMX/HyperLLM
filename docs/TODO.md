@@ -129,7 +129,7 @@
 - [x] 保留 OpenAI Responses `incomplete_details.reason`；Responses 同协议回放，`max_output_tokens`、`content_filter` 映射到可表达终止原因，`steered` 等原因跨协议明确拒绝
 - [x] 修复 `FinishError` 的下游同步编码；Chat 和 Anthropic 当前 writer 默认映射会将其写成正常结束原因，需输出标准错误或明确返回协议错误
 - [x] 防止 SSE `EventResponseCompleted(FinishError)` 被成功 writer 编码成正常完成；保留带原生语义的 Anthropic stop reason
-- [ ] 保留 OpenAI Responses `response.error.misalignment` 结构；Responses 同协议回放，Chat / Anthropic 目标按可表达能力明确处理
+- [x] 保留 OpenAI Responses `response.error.misalignment` 结构；Responses / Chat 同协议与跨 OpenAI 目标回放，Anthropic 目标明确返回能力错误
 - [ ] 补齐 Anthropic error shape：保留 `error.details.error_code`、顶层 `request_id` 和可扩展的 `error.type`；验证同协议回放及跨协议投影
 - [ ] 增加 Codex 客户端工具循环回归：Responses function call、并行调用、客户端工具结果、后续请求历史与 reasoning 回放
 - [ ] 增加 Claude Code 客户端工具循环回归：Messages tool_use、客户端 tool_result、后续 assistant 回合及 thinking 签名回放

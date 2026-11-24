@@ -1796,7 +1796,10 @@ func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, 
 		if !w.terminated {
 			w.terminated = true
 			if ev.Error != nil {
-				_, errJSON := EncodeError(ProtocolAnthropicMessages, *ev.Error, nil)
+				_, errJSON, encodeErr := EncodeError(ProtocolAnthropicMessages, *ev.Error, nil)
+				if encodeErr != nil {
+					return nil, encodeErr
+				}
 				dst = AppendSSENamedFrame(dst, "error", errJSON)
 			}
 		}

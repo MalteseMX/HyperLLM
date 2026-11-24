@@ -79,7 +79,10 @@ func TestOpenAIStreamReadersPreserveErrorDetails(t *testing.T) {
 			if got == nil || got.Message != "generation failed" || got.Type != "server_error" || got.Param != "input" || got.Code != "inference_failed" {
 				t.Fatalf("stream error details were lost: %+v", got)
 			}
-			_, encoded := EncodeError(test.protocol, *got, nil)
+			_, encoded, err := EncodeError(test.protocol, *got, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			decoded := DecodeError(test.protocol, 502, encoded)
 			if decoded.Message != got.Message || decoded.Type != got.Type || decoded.Param != got.Param || decoded.Code != got.Code {
 				t.Fatalf("encoded error details changed: got=%+v want=%+v", decoded, got)

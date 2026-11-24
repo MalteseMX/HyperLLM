@@ -119,7 +119,7 @@ func DecodeError(p Protocol, statusCode int, body []byte) ErrorEnvelope {
 	}
 }
 
-func EncodeError(p Protocol, env ErrorEnvelope, dst []byte) (int, []byte) {
+func EncodeError(p Protocol, env ErrorEnvelope, dst []byte) (int, []byte, error) {
 	status := env.StatusCode
 	if status < 400 || status > 599 {
 		status = 500
@@ -131,13 +131,16 @@ func EncodeError(p Protocol, env ErrorEnvelope, dst []byte) (int, []byte) {
 
 	switch p {
 	case ProtocolAnthropicMessages:
+		if env.Misalignment != nil {
+			return 0, nil, NewUnsupportedCapabilityError("OpenAI misalignment error details cannot be represented in anthropic_messages")
+		}
 		errType := anthropicErrorTypeForStatus(status, env.Type)
 		dst = append(dst, `{"type":"error","error":{"type":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, errType)
 		dst = append(dst, `,"message":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, msg)
 		dst = append(dst, `}}`...)
-		return status, dst
+		return status, dst, nil
 	default:
 		errType := env.Type
 		if errType == "" {
@@ -159,8 +162,12 @@ func EncodeError(p Protocol, env ErrorEnvelope, dst []byte) (int, []byte) {
 		} else {
 			dst = jsonx.AppendEscapedJSONString(dst, env.Code)
 		}
+		if env.Misalignment != nil {
+			dst = append(dst, `,"misalignment":`...)
+			dst = append(dst, env.Misalignment...)
+		}
 		dst = append(dst, `}}`...)
-		return status, dst
+		return status, dst, nil
 	}
 }
 
@@ -218,7 +225,7 @@ func decodeOpenAIError(statusCode int, body []byte) ErrorEnvelope {
 		switch string(key) {
 		case "error":
 			return decodeOpenAIErrorFields(&cur, &env)
-		case "message", "type", "param", "code":
+		case "message", "type", "param", "code", "misalignment":
 			return decodeOpenAIErrorField(&cur, &env, string(key))
 		}
 		return cur.SkipValue()
@@ -235,6 +242,16 @@ func decodeOpenAIErrorFields(cur *jsonx.Cursor, env *ErrorEnvelope) error {
 }
 
 func decodeOpenAIErrorField(cur *jsonx.Cursor, env *ErrorEnvelope, field string) error {
+	if field == "misalignment" {
+		if cur.TryConsumeNull() {
+			return nil
+		}
+		raw, err := cur.ReadRawValue()
+		if err == nil {
+			env.Misalignment = raw
+		}
+		return err
+	}
 	if field != "message" && cur.TryConsumeNull() {
 		return nil
 	}

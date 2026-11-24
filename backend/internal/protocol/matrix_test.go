@@ -444,7 +444,10 @@ func TestMatrixErrorEnvelopes(t *testing.T) {
 		}
 		env := DecodeError(src, status, raw)
 		for _, dst := range allProtocols {
-			outSt, outBody := EncodeError(dst, env, nil)
+			outSt, outBody, err := EncodeError(dst, env, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if outSt != status || !bytes.Contains(outBody, []byte(env.Message)) {
 				t.Fatalf("%s->%s error conversion failed: (%d) %s", src, dst, outSt, string(outBody))
 			}

@@ -1291,7 +1291,16 @@ func computeStickySeed(wsID uuid.UUID, req *protocol.Request) uint64 {
 }
 
 func (p *Pipeline) writeProtocolError(w http.ResponseWriter, inbound protocol.Protocol, env protocol.ErrorEnvelope) {
-	status, payload := protocol.EncodeError(inbound, env, nil)
+	status, payload, encodeErr := protocol.EncodeError(inbound, env, nil)
+	if encodeErr != nil {
+		fallback := protocol.ErrorEnvelope{
+			StatusCode: env.StatusCode,
+			Type:       "invalid_request_error",
+			Code:       "unsupported_capability",
+			Message:    encodeErr.Error(),
+		}
+		status, payload, _ = protocol.EncodeError(inbound, fallback, nil)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write(payload)

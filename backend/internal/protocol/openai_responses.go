@@ -1291,6 +1291,15 @@ func decodeOpenAIResponseError(statusCode int, body []byte) (ErrorEnvelope, erro
 				env.Param = value
 			}
 			return nil
+		case "misalignment":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			raw, readErr := cur.ReadRawValue()
+			if readErr == nil {
+				env.Misalignment = raw
+			}
+			return readErr
 		default:
 			return cur.SkipValue()
 		}
@@ -2398,7 +2407,10 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 		if !w.terminated {
 			w.terminated = true
 			if ev.Error != nil {
-				_, errJSON := EncodeError(ProtocolOpenAIResponses, *ev.Error, nil)
+				_, errJSON, encodeErr := EncodeError(ProtocolOpenAIResponses, *ev.Error, nil)
+				if encodeErr != nil {
+					return nil, encodeErr
+				}
 				dst = w.appendFrame(dst, "error", errJSON)
 			}
 			dst = append(dst, FrameOpenAIDone...)

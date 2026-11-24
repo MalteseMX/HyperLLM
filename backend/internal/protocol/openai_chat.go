@@ -1366,7 +1366,10 @@ func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte,
 		if !w.terminated {
 			w.terminated = true
 			if ev.Error != nil {
-				_, errJSON := EncodeError(ProtocolOpenAIChat, *ev.Error, nil)
+				_, errJSON, encodeErr := EncodeError(ProtocolOpenAIChat, *ev.Error, nil)
+				if encodeErr != nil {
+					return nil, encodeErr
+				}
 				dst = AppendSSEDataFrame(dst, errJSON)
 			}
 			dst = append(dst, FrameOpenAIDone...)
