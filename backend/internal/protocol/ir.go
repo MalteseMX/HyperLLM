@@ -556,15 +556,16 @@ const (
 )
 
 type Response struct {
-	ID                    string
-	Model                 string
-	Message               Message
-	FinishReason          FinishReason
-	Error                 *ErrorEnvelope
-	Usage                 *Usage
-	AnthropicStopReason   string
-	AnthropicStopSequence *string
-	AnthropicStopDetails  []byte
+	ID                               string
+	Model                            string
+	Message                          Message
+	FinishReason                     FinishReason
+	Error                            *ErrorEnvelope
+	Usage                            *Usage
+	AnthropicStopReason              string
+	AnthropicStopSequence            *string
+	AnthropicStopDetails             []byte
+	OpenAIResponsesIncompleteDetails []byte
 }
 
 type ErrorEnvelope struct {
@@ -601,25 +602,26 @@ const (
 )
 
 type StreamEvent struct {
-	Kind                  StreamEventKind
-	ResponseID            string
-	Model                 string
-	BlockIndex            int
-	BlockType             ContentType
-	TextDelta             string
-	ToolCallID            string
-	ToolName              string
-	ToolArgsJSON          string
-	Thinking              string
-	Signature             string
-	Citation              []byte
-	Annotation            []byte
-	AnnotationIndex       int
-	Replay                ThinkingReplay
-	FinishReason          FinishReason
-	AnthropicStopReason   string
-	AnthropicStopSequence *string
-	AnthropicStopDetails  []byte
+	Kind                             StreamEventKind
+	ResponseID                       string
+	Model                            string
+	BlockIndex                       int
+	BlockType                        ContentType
+	TextDelta                        string
+	ToolCallID                       string
+	ToolName                         string
+	ToolArgsJSON                     string
+	Thinking                         string
+	Signature                        string
+	Citation                         []byte
+	Annotation                       []byte
+	AnnotationIndex                  int
+	Replay                           ThinkingReplay
+	FinishReason                     FinishReason
+	AnthropicStopReason              string
+	AnthropicStopSequence            *string
+	AnthropicStopDetails             []byte
+	OpenAIResponsesIncompleteDetails []byte
 	// OpenToolCallBlock preserves a trailing Anthropic tool_use block without content_block_stop.
 	OpenToolCallBlock bool
 	Usage             *Usage

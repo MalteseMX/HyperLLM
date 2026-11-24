@@ -1261,7 +1261,7 @@ func newOpenAIChatStreamWriter(ctx StreamWriteContext) *openAIChatStreamWriter {
 }
 
 func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
-	if err := validateStreamCompletion(ev); err != nil {
+	if err := validateStreamCompletion(ProtocolOpenAIChat, ev); err != nil {
 		return nil, err
 	}
 	if err := validateCacheWriteBreakdown(ProtocolOpenAIChat, ev.Usage); err != nil {

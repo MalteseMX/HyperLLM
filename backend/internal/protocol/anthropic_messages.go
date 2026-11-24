@@ -1641,7 +1641,7 @@ func newAnthropicStreamWriter(ctx StreamWriteContext) *anthropicStreamWriter {
 }
 
 func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
-	if err := validateStreamCompletion(ev); err != nil {
+	if err := validateStreamCompletion(ProtocolAnthropicMessages, ev); err != nil {
 		return nil, err
 	}
 	if err := validateCacheWriteBreakdown(ProtocolAnthropicMessages, ev.Usage); err != nil {

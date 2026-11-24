@@ -126,7 +126,7 @@
 - [ ] 复核 SSE 契约：三协议事件顺序、内容块与工具索引、思考回放、usage、错误事件和终止语义逐项对照官方事件定义
 - [x] OpenAI Responses 同步 `status: failed` 进入网关失败路径，并从 `response.error` 构造结构化错误；不按成功响应结算
 - [x] 校验 OpenAI Responses 同步 `status` 的缺省、`null`、终态、非终态、取消和未知值处理，并覆盖回归测试
-- [ ] 保留 OpenAI Responses `incomplete_details.reason`；Responses 同协议回放，其他协议按已验证语义映射或明确拒绝
+- [x] 保留 OpenAI Responses `incomplete_details.reason`；Responses 同协议回放，`max_output_tokens`、`content_filter` 映射到可表达终止原因，`steered` 等原因跨协议明确拒绝
 - [x] 修复 `FinishError` 的下游同步编码；Chat 和 Anthropic 当前 writer 默认映射会将其写成正常结束原因，需输出标准错误或明确返回协议错误
 - [x] 防止 SSE `EventResponseCompleted(FinishError)` 被成功 writer 编码成正常完成；保留带原生语义的 Anthropic stop reason
 - [ ] 保留 OpenAI Responses `response.error.misalignment` 结构；Responses 同协议回放，Chat / Anthropic 目标按可表达能力明确处理

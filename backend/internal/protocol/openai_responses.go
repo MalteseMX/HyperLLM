@@ -1058,6 +1058,7 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 	var hasToolCall bool
 	var errorBody []byte
 	var errorSeen bool
+	var incompleteDetails []byte
 
 	err := cur.ReadObject(func(key []byte) error {
 		switch string(key) {
@@ -1111,12 +1112,24 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 			raw, e := cur.ReadRawValue()
 			errorBody = raw
 			return e
+		case "incomplete_details":
+			raw, e := cur.ReadRawValue()
+			incompleteDetails = raw
+			return e
 		default:
 			return cur.SkipValue()
 		}
 	})
 	if err != nil {
 		return nil, NewProtocolViolationError(fmt.Sprintf("decode openai_responses response: %v", err))
+	}
+	details, err := parseOpenAIResponsesIncompleteDetails(incompleteDetails)
+	if err != nil {
+		return nil, NewProtocolViolationError(fmt.Sprintf("decode openai_responses incomplete_details: %v", err))
+	}
+	resp.OpenAIResponsesIncompleteDetails = incompleteDetails
+	if details.object && status != "" && status != "incomplete" {
+		return nil, NewProtocolViolationError("openai_responses incomplete_details requires incomplete status")
 	}
 	if statusSeen && !statusNull {
 		switch status {
@@ -1149,14 +1162,91 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 		return resp, nil
 	}
 	switch {
-	case status == "incomplete":
-		resp.FinishReason = FinishLength
+	case status == "incomplete" || details.object:
+		if details.hasReason && details.reason == "content_filter" {
+			resp.FinishReason = FinishContentFilter
+		} else {
+			resp.FinishReason = FinishLength
+		}
 	case hasToolCall:
 		resp.FinishReason = FinishToolCalls
 	default:
 		resp.FinishReason = FinishStop
 	}
 	return resp, nil
+}
+
+type openAIResponsesIncompleteDetails struct {
+	object    bool
+	hasReason bool
+	reason    string
+}
+
+func parseOpenAIResponsesIncompleteDetails(raw []byte) (openAIResponsesIncompleteDetails, error) {
+	var details openAIResponsesIncompleteDetails
+	if raw == nil {
+		return details, nil
+	}
+	cur := jsonx.NewCursor(raw)
+	if cur.TryConsumeNull() {
+		return details, cur.ExpectEOF()
+	}
+	first, ok := cur.Peek()
+	if !ok || first != '{' {
+		return details, fmt.Errorf("incomplete_details must be an object or null")
+	}
+	details.object = true
+	reasonFieldSeen := false
+	err := cur.ReadObject(func(key []byte) error {
+		if string(key) != "reason" {
+			return cur.SkipValue()
+		}
+		if reasonFieldSeen {
+			return fmt.Errorf("incomplete_details.reason was provided more than once")
+		}
+		reasonFieldSeen = true
+		if cur.TryConsumeNull() {
+			return nil
+		}
+		reason, readErr := cur.ReadString()
+		if readErr == nil {
+			details.hasReason = true
+			details.reason = reason
+		}
+		return readErr
+	})
+	if err == nil {
+		err = cur.ExpectEOF()
+	}
+	return details, err
+}
+
+func validateResponsesIncompleteDetails(target Protocol, finish FinishReason, raw []byte) error {
+	details, err := parseOpenAIResponsesIncompleteDetails(raw)
+	if err != nil {
+		return NewProtocolViolationError(fmt.Sprintf("invalid OpenAI Responses incomplete_details: %v", err))
+	}
+	if !details.object {
+		return nil
+	}
+
+	wantFinish := FinishLength
+	if details.hasReason && details.reason == "content_filter" {
+		wantFinish = FinishContentFilter
+	}
+	if finish != wantFinish {
+		return NewProtocolViolationError("OpenAI Responses incomplete_details.reason does not match the response finish reason")
+	}
+	if target == ProtocolOpenAIResponses || !details.hasReason {
+		return nil
+	}
+	if details.reason == "max_output_tokens" {
+		return nil
+	}
+	if (target == ProtocolOpenAIChat || target == ProtocolAnthropicMessages) && details.reason == "content_filter" {
+		return nil
+	}
+	return NewUnsupportedCapabilityError("OpenAI Responses incomplete reason " + details.reason + " cannot be represented in the target protocol")
 }
 
 func decodeOpenAIResponseError(statusCode int, body []byte) (ErrorEnvelope, error) {
@@ -1334,9 +1424,13 @@ func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
 	}
 	items := ProjectResponsesOutputItems(resp.Message.Content, "")
 	status := "completed"
+	incompleteDetails := resp.OpenAIResponsesIncompleteDetails
 	switch resp.FinishReason {
-	case FinishLength:
+	case FinishLength, FinishContentFilter:
 		status = "incomplete"
+		if resp.FinishReason == FinishContentFilter && len(incompleteDetails) == 0 {
+			incompleteDetails = []byte(`{"reason":"content_filter"}`)
+		}
 	case FinishError:
 		status = "failed"
 	}
@@ -1347,6 +1441,10 @@ func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
 	dst = jsonx.AppendEscapedJSONString(dst, resp.Model)
 	dst = append(dst, `,"status":`...)
 	dst = jsonx.AppendEscapedJSONString(dst, status)
+	if incompleteDetails != nil {
+		dst = append(dst, `,"incomplete_details":`...)
+		dst = append(dst, incompleteDetails...)
+	}
 	dst = append(dst, `,"output":[`...)
 	for i, item := range items {
 		if i > 0 {
@@ -1856,6 +1954,7 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 	case "response.completed", "response.incomplete":
 		var respID string
 		var usage *Usage
+		var incompleteDetails []byte
 		if err := cur.ReadObject(func(key []byte) error {
 			if string(key) == "response" {
 				return cur.ReadObject(func(rk []byte) error {
@@ -1872,6 +1971,10 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 						if e == nil {
 							usage = &u
 						}
+						return e
+					case "incomplete_details":
+						raw, e := cur.ReadRawValue()
+						incompleteDetails = raw
 						return e
 					default:
 						return cur.SkipValue()
@@ -1890,11 +1993,22 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 		fr := FinishStop
 		if eventName == "response.incomplete" {
 			fr = FinishLength
+			details, err := parseOpenAIResponsesIncompleteDetails(incompleteDetails)
+			if err != nil {
+				return NewProtocolViolationError(fmt.Sprintf("parse response.incomplete incomplete_details: %v", err))
+			}
+			if details.hasReason && details.reason == "content_filter" {
+				fr = FinishContentFilter
+			}
+		} else if details, err := parseOpenAIResponsesIncompleteDetails(incompleteDetails); err != nil {
+			return NewProtocolViolationError(fmt.Sprintf("parse response.completed incomplete_details: %v", err))
+		} else if details.object {
+			return NewProtocolViolationError("response.completed cannot contain incomplete_details")
 		} else if r.hasTools {
 			fr = FinishToolCalls
 		}
 		r.completed = true
-		return emit(StreamEvent{Kind: EventResponseCompleted, ResponseID: respID, FinishReason: fr})
+		return emit(StreamEvent{Kind: EventResponseCompleted, ResponseID: respID, FinishReason: fr, OpenAIResponsesIncompleteDetails: incompleteDetails})
 
 	case "response.failed":
 		r.completed = true
@@ -1983,7 +2097,7 @@ func newOpenAIResponsesStreamWriter(ctx StreamWriteContext) *openAIResponsesStre
 }
 
 func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
-	if err := validateStreamCompletion(ev); err != nil {
+	if err := validateStreamCompletion(ProtocolOpenAIResponses, ev); err != nil {
 		return nil, err
 	}
 	if err := validateCacheWriteBreakdown(ProtocolOpenAIResponses, ev.Usage); err != nil {
@@ -2244,9 +2358,13 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 			dst = w.closeOpenMessageIfAny(dst)
 			evName := "response.completed"
 			status := "completed"
-			if ev.FinishReason == FinishLength {
+			incompleteDetails := ev.OpenAIResponsesIncompleteDetails
+			if ev.FinishReason == FinishLength || ev.FinishReason == FinishContentFilter {
 				evName = "response.incomplete"
 				status = "incomplete"
+				if ev.FinishReason == FinishContentFilter && len(incompleteDetails) == 0 {
+					incompleteDetails = []byte(`{"reason":"content_filter"}`)
+				}
 			}
 			var usageField string
 			if w.lastUsage != nil {
@@ -2260,11 +2378,16 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 				output = appendResponsesOutputItemJSON(output, item)
 			}
 			output = append(output, ']')
-			p := fmt.Sprintf(`{"type":%q,"response":{"id":%s,"object":"response","model":%s,"status":%q,"output":%s%s}}`,
+			incompleteField := ""
+			if incompleteDetails != nil {
+				incompleteField = `,"incomplete_details":` + string(incompleteDetails)
+			}
+			p := fmt.Sprintf(`{"type":%q,"response":{"id":%s,"object":"response","model":%s,"status":%q%s,"output":%s%s}}`,
 				evName,
 				string(jsonx.AppendEscapedJSONString(nil, id)),
 				string(jsonx.AppendEscapedJSONString(nil, w.ctx.Model)),
 				status,
+				incompleteField,
 				output,
 				usageField)
 			dst = w.appendFrame(dst, evName, []byte(p))

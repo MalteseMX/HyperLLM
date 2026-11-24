@@ -93,6 +93,11 @@ func EncodeResponse(p Protocol, resp *Response, dst []byte) ([]byte, error) {
 	if resp != nil && resp.FinishReason == FinishError && !hasNativeAnthropicErrorStopReason(resp.FinishReason, resp.AnthropicStopReason) {
 		return nil, NewProtocolViolationError("finish_reason error requires an error envelope")
 	}
+	if resp != nil {
+		if err := validateResponsesIncompleteDetails(p, resp.FinishReason, resp.OpenAIResponsesIncompleteDetails); err != nil {
+			return nil, err
+		}
+	}
 	switch p {
 	case ProtocolOpenAIChat:
 		return encodeOpenAIChatResponse(resp, dst)
@@ -185,11 +190,17 @@ func NewStreamWriter(p Protocol, ctx StreamWriteContext) (StreamWriter, error) {
 	}
 }
 
-func validateStreamCompletion(ev StreamEvent) error {
-	if ev.Kind != EventResponseCompleted || ev.FinishReason != FinishError || hasNativeAnthropicErrorStopReason(ev.FinishReason, ev.AnthropicStopReason) {
+func validateStreamCompletion(target Protocol, ev StreamEvent) error {
+	if ev.OpenAIResponsesIncompleteDetails != nil && ev.Kind != EventResponseCompleted {
+		return NewProtocolViolationError("Responses incomplete_details is only valid on a response completion event")
+	}
+	if ev.Kind != EventResponseCompleted {
 		return nil
 	}
-	return NewProtocolViolationError("stream completion with finish_reason error requires an error event")
+	if ev.FinishReason == FinishError && !hasNativeAnthropicErrorStopReason(ev.FinishReason, ev.AnthropicStopReason) {
+		return NewProtocolViolationError("stream completion with finish_reason error requires an error event")
+	}
+	return validateResponsesIncompleteDetails(target, ev.FinishReason, ev.OpenAIResponsesIncompleteDetails)
 }
 
 func hasNativeAnthropicErrorStopReason(finish FinishReason, reason string) bool {
