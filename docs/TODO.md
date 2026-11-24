@@ -128,7 +128,7 @@
 - [x] 校验 OpenAI Responses 同步 `status` 的缺省、`null`、终态、非终态、取消和未知值处理，并覆盖回归测试
 - [ ] 保留 OpenAI Responses `incomplete_details.reason`；Responses 同协议回放，其他协议按已验证语义映射或明确拒绝
 - [x] 修复 `FinishError` 的下游同步编码；Chat 和 Anthropic 当前 writer 默认映射会将其写成正常结束原因，需输出标准错误或明确返回协议错误
-- [ ] 防止 SSE `EventResponseCompleted(FinishError)` 被 Chat / Anthropic writer 编码成正常完成；保留带原生语义的 Anthropic stop reason
+- [x] 防止 SSE `EventResponseCompleted(FinishError)` 被成功 writer 编码成正常完成；保留带原生语义的 Anthropic stop reason
 - [ ] 保留 OpenAI Responses `response.error.misalignment` 结构；Responses 同协议回放，Chat / Anthropic 目标按可表达能力明确处理
 - [ ] 补齐 Anthropic error shape：保留 `error.details.error_code`、顶层 `request_id` 和可扩展的 `error.type`；验证同协议回放及跨协议投影
 - [ ] 增加 Codex 客户端工具循环回归：Responses function call、并行调用、客户端工具结果、后续请求历史与 reasoning 回放

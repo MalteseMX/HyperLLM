@@ -106,6 +106,19 @@ func TestFinishErrorCannotBeEncodedAsSuccessfulResponse(t *testing.T) {
 	}
 }
 
+func TestFinishErrorRejectsInconsistentAnthropicStopReason(t *testing.T) {
+	response := &Response{
+		Message:             Message{Role: RoleAssistant},
+		FinishReason:        FinishError,
+		AnthropicStopReason: "end_turn",
+	}
+	for _, target := range []Protocol{ProtocolOpenAIChat, ProtocolOpenAIResponses, ProtocolAnthropicMessages} {
+		if _, err := EncodeResponse(target, response, nil); !errors.Is(err, ErrProtocolViolation) {
+			t.Errorf("%s accepted inconsistent finish reason and native stop reason: %v", target, err)
+		}
+	}
+}
+
 func TestOpenAIResponsesRejectsNonterminalCancelledAndUnknownStatuses(t *testing.T) {
 	for _, status := range []string{"", "queued", "in_progress", "cancelled", "future_status"} {
 		body := []byte(`{"status":"` + status + `","output":[]}`)

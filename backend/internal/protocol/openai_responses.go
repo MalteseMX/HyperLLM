@@ -1983,6 +1983,9 @@ func newOpenAIResponsesStreamWriter(ctx StreamWriteContext) *openAIResponsesStre
 }
 
 func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
+	if err := validateStreamCompletion(ev); err != nil {
+		return nil, err
+	}
 	if err := validateCacheWriteBreakdown(ProtocolOpenAIResponses, ev.Usage); err != nil {
 		return nil, err
 	}

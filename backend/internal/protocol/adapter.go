@@ -90,7 +90,7 @@ func EncodeResponse(p Protocol, resp *Response, dst []byte) ([]byte, error) {
 	if resp != nil && resp.Error != nil {
 		return nil, NewProtocolViolationError("cannot encode a failed upstream response as a successful response")
 	}
-	if resp != nil && resp.FinishReason == FinishError && resp.AnthropicStopReason == "" {
+	if resp != nil && resp.FinishReason == FinishError && !hasNativeAnthropicErrorStopReason(resp.FinishReason, resp.AnthropicStopReason) {
 		return nil, NewProtocolViolationError("finish_reason error requires an error envelope")
 	}
 	switch p {
@@ -183,6 +183,17 @@ func NewStreamWriter(p Protocol, ctx StreamWriteContext) (StreamWriter, error) {
 	default:
 		return nil, NewInvalidRequestError(fmt.Sprintf("unsupported downstream protocol %q", p), "protocol")
 	}
+}
+
+func validateStreamCompletion(ev StreamEvent) error {
+	if ev.Kind != EventResponseCompleted || ev.FinishReason != FinishError || hasNativeAnthropicErrorStopReason(ev.FinishReason, ev.AnthropicStopReason) {
+		return nil
+	}
+	return NewProtocolViolationError("stream completion with finish_reason error requires an error event")
+}
+
+func hasNativeAnthropicErrorStopReason(finish FinishReason, reason string) bool {
+	return finish == FinishError && reason != "" && mapAnthropicStopReason(reason) == FinishError
 }
 
 func decodeOpenAIError(statusCode int, body []byte) ErrorEnvelope {
