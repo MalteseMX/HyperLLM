@@ -133,7 +133,7 @@
 - [x] 补齐 Anthropic error shape：保留 `error.details.error_code`、顶层 `request_id` 和可扩展的 `error.type`；同协议完整回放，OpenAI 目标对无等价 details/request_id 明确返回能力错误
 - [x] 增加 Codex 客户端工具循环回归：Responses function call、并行调用、客户端工具结果、后续请求历史与 reasoning 回放；保留 assistant message `phase`，跨 Chat/Messages 明确拒绝
 - [x] 增加 Claude Code 客户端工具循环回归：Messages tool_use、客户端 tool_result、后续 assistant 回合及 thinking 签名回放；严格校验官方要求的 tool_use id/name/input、tool_result tool_use_id 和 thinking signature
-- [ ] 补齐三种错误协议到三种目标协议的 3×3 错误投影测试；断言可表达字段保留，不可表达字段有明确策略
+- [x] 补齐三种错误协议到三种目标协议的 3×3 错误投影测试；OpenAI 标准错误与 misalignment 在两个 OpenAI 目标保留，Anthropic details/request_id 在 Messages 目标保留，跨协议不可表达的 code、param、details、request_id 明确拒绝
 - [ ] 重新运行同步与 SSE 3×3 矩阵及网关错误结算测试，覆盖上述新增终态和错误细节
 - [ ] 逐一运行 `backend/internal/protocol` 下所有 `Fuzz*` target，保存失败输入并记录各 target 结果
 - [ ] 运行 `go test ./...`、`go vet ./...`、`golangci-lint run` 和 `go test -race ./...`；环境不支持 race 时记录具体原因

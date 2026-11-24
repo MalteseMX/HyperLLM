@@ -1296,8 +1296,13 @@ func (p *Pipeline) writeProtocolError(w http.ResponseWriter, inbound protocol.Pr
 		fallback := protocol.ErrorEnvelope{
 			StatusCode: env.StatusCode,
 			Type:       "invalid_request_error",
-			Code:       "unsupported_capability",
 			Message:    encodeErr.Error(),
+		}
+		if inbound == protocol.ProtocolAnthropicMessages {
+			fallback.Type = "invalid_request_error"
+			fallback.AnthropicDetails = []byte(`{"error_code":"unsupported_capability"}`)
+		} else {
+			fallback.Code = "unsupported_capability"
 		}
 		status, payload, _ = protocol.EncodeError(inbound, fallback, nil)
 	}

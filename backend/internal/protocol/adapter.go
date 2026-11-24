@@ -134,6 +134,9 @@ func EncodeError(p Protocol, env ErrorEnvelope, dst []byte) (int, []byte, error)
 		if env.Misalignment != nil {
 			return 0, nil, NewUnsupportedCapabilityError("OpenAI misalignment error details cannot be represented in anthropic_messages")
 		}
+		if env.AnthropicDetails == nil && (env.Param != "" || (env.Code != "" && env.Code != env.Type)) {
+			return 0, nil, NewUnsupportedCapabilityError("OpenAI error code or param cannot be represented in anthropic_messages")
+		}
 		errType := anthropicErrorTypeForStatus(status, env.Type)
 		dst = append(dst, `{"type":"error","error":{"type":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, errType)

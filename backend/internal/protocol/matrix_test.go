@@ -445,6 +445,12 @@ func TestMatrixErrorEnvelopes(t *testing.T) {
 		env := DecodeError(src, status, raw)
 		for _, dst := range allProtocols {
 			outSt, outBody, err := EncodeError(dst, env, nil)
+			if src != ProtocolAnthropicMessages && dst == ProtocolAnthropicMessages {
+				if !errors.Is(err, ErrUnsupportedCapability) {
+					t.Fatalf("%s->%s silently accepted OpenAI code: %v", src, dst, err)
+				}
+				continue
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
