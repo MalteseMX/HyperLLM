@@ -90,6 +90,9 @@ func EncodeResponse(p Protocol, resp *Response, dst []byte) ([]byte, error) {
 	if resp != nil && resp.Error != nil {
 		return nil, NewProtocolViolationError("cannot encode a failed upstream response as a successful response")
 	}
+	if resp != nil && resp.FinishReason == FinishError && resp.AnthropicStopReason == "" {
+		return nil, NewProtocolViolationError("finish_reason error requires an error envelope")
+	}
 	switch p {
 	case ProtocolOpenAIChat:
 		return encodeOpenAIChatResponse(resp, dst)
