@@ -226,6 +226,7 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 	var citations []byte
 	var isError bool
 	var hasRedactedData bool
+	var idSeen, nameSeen, inputSeen, toolUseIDSeen, thinkingSeen, signatureSeen bool
 	var resultSubBlocks []ContentBlock
 
 	err := cur.ReadObject(func(key []byte) error {
@@ -273,10 +274,12 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 		case "id":
 			v, e := cur.ReadString()
 			id = v
+			idSeen = e == nil
 			return e
 		case "name":
 			v, e := cur.ReadString()
 			name = v
+			nameSeen = e == nil
 			return e
 		case "input":
 			raw, e := cur.ReadRawValue()
@@ -285,10 +288,12 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 			}
 			obj, objErr := parseJSONObjectBytes(raw)
 			inputRaw = obj
+			inputSeen = objErr == nil
 			return objErr
 		case "tool_use_id":
 			v, e := cur.ReadString()
 			toolUseID = v
+			toolUseIDSeen = e == nil
 			return e
 		case "is_error":
 			v, e := cur.ReadBool()
@@ -316,10 +321,12 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 		case "thinking":
 			v, e := cur.ReadString()
 			thinkingStr = v
+			thinkingSeen = e == nil
 			return e
 		case "signature":
 			v, e := cur.ReadString()
 			sigStr = v
+			signatureSeen = e == nil
 			return e
 		case "data":
 			v, e := cur.ReadString()
@@ -361,6 +368,9 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 	case "document":
 		return ContentBlock{Type: ContentFile, Media: media, AnthropicCacheControl: cacheControl}, nil
 	case "tool_use":
+		if !idSeen || id == "" || !nameSeen || name == "" || !inputSeen {
+			return ContentBlock{}, NewInvalidRequestError("tool_use requires non-empty id, name, and input", "messages")
+		}
 		return ContentBlock{
 			Type:                  ContentToolCall,
 			ToolCallID:            id,
@@ -369,6 +379,9 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 			AnthropicCacheControl: cacheControl,
 		}, nil
 	case "tool_result":
+		if !toolUseIDSeen || toolUseID == "" {
+			return ContentBlock{}, NewInvalidRequestError("tool_result requires non-empty tool_use_id", "messages")
+		}
 		return ContentBlock{
 			Type:                  ContentToolResult,
 			ToolCallID:            toolUseID,
@@ -377,6 +390,9 @@ func decodeAnthropicBlock(cur *jsonx.Cursor) (ContentBlock, error) {
 			AnthropicCacheControl: cacheControl,
 		}, nil
 	case "thinking":
+		if !thinkingSeen || !signatureSeen || sigStr == "" {
+			return ContentBlock{}, NewInvalidRequestError("thinking requires thinking text and a non-empty signature", "messages")
+		}
 		return ContentBlock{
 			Type:                  ContentThinking,
 			Thinking:              thinkingStr,
@@ -836,6 +852,9 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 		}
 		dst = append(dst, '}')
 	case ContentToolCall:
+		if b.ToolCallID == "" || b.ToolName == "" {
+			return nil, NewInvalidRequestError("tool_use requires non-empty id and name", "messages")
+		}
 		arguments, err := parseJSONObjectBytes(b.Arguments)
 		if err != nil {
 			return nil, err
@@ -852,6 +871,9 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 		}
 		dst = append(dst, '}')
 	case ContentToolResult:
+		if b.ToolCallID == "" {
+			return nil, NewInvalidRequestError("tool_result requires non-empty tool_use_id", "messages")
+		}
 		dst = append(dst, `{"type":"tool_result","tool_use_id":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, b.ToolCallID)
 		if b.IsError {
@@ -884,6 +906,9 @@ func encodeAnthropicBlock(dst []byte, b ContentBlock) ([]byte, error) {
 			}
 			dst = append(dst, '}')
 			break
+		}
+		if b.Replay.Signature == "" {
+			return nil, NewInvalidRequestError("thinking requires a non-empty signature", "messages")
 		}
 		dst = append(dst, `{"type":"thinking","thinking":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, b.Thinking)
