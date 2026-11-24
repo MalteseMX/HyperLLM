@@ -139,9 +139,23 @@ func EncodeError(p Protocol, env ErrorEnvelope, dst []byte) (int, []byte, error)
 		dst = jsonx.AppendEscapedJSONString(dst, errType)
 		dst = append(dst, `,"message":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, msg)
-		dst = append(dst, `}}`...)
+		if env.AnthropicDetails != nil {
+			dst = append(dst, `,"details":`...)
+			dst = append(dst, env.AnthropicDetails...)
+		}
+		if env.RequestID != "" {
+			dst = append(dst, '}')
+			dst = append(dst, `,"request_id":`...)
+			dst = jsonx.AppendEscapedJSONString(dst, env.RequestID)
+			dst = append(dst, '}')
+		} else {
+			dst = append(dst, `}}`...)
+		}
 		return status, dst, nil
 	default:
+		if env.AnthropicDetails != nil || env.RequestID != "" {
+			return 0, nil, NewUnsupportedCapabilityError("Anthropic error details cannot be represented in an OpenAI error envelope")
+		}
 		errType := env.Type
 		if errType == "" {
 			errType = openAIErrorTypeForStatus(status)
@@ -280,7 +294,17 @@ func decodeAnthropicError(statusCode int, body []byte) ErrorEnvelope {
 	}
 	cur := jsonx.NewCursor(body)
 	_ = cur.ReadObject(func(key []byte) error {
-		if string(key) == "error" {
+		switch string(key) {
+		case "request_id":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			v, e := cur.ReadString()
+			if e == nil {
+				env.RequestID = v
+			}
+			return e
+		case "error":
 			return cur.ReadObject(func(ek []byte) error {
 				switch string(ek) {
 				case "type":
@@ -296,14 +320,47 @@ func decodeAnthropicError(statusCode int, body []byte) ErrorEnvelope {
 						env.Message = v
 					}
 					return e
+				case "details":
+					if cur.TryConsumeNull() {
+						return nil
+					}
+					raw, e := cur.ReadRawValue()
+					if e == nil {
+						env.AnthropicDetails = raw
+						if code := anthropicErrorCodeFromDetails(raw); code != "" {
+							env.Code = code
+						}
+					}
+					return e
 				default:
 					return cur.SkipValue()
 				}
 			})
+		default:
+			return cur.SkipValue()
 		}
-		return cur.SkipValue()
 	})
 	return env
+}
+
+func anthropicErrorCodeFromDetails(raw []byte) string {
+	cur := jsonx.NewCursor(raw)
+	first, ok := cur.Peek()
+	if !ok || first != '{' {
+		return ""
+	}
+	var code string
+	_ = cur.ReadObject(func(key []byte) error {
+		if string(key) != "error_code" {
+			return cur.SkipValue()
+		}
+		value, err := cur.ReadString()
+		if err == nil {
+			code = value
+		}
+		return err
+	})
+	return code
 }
 
 func openAIErrorTypeForStatus(status int) string {
@@ -322,11 +379,8 @@ func openAIErrorTypeForStatus(status int) string {
 }
 
 func anthropicErrorTypeForStatus(status int, existing string) string {
-	if existing != "" && !strings.Contains(existing, "server") {
-		switch existing {
-		case "invalid_request_error", "authentication_error", "permission_error", "not_found_error", "rate_limit_error", "api_error", "overloaded_error":
-			return existing
-		}
+	if existing != "" {
+		return existing
 	}
 	switch status {
 	case 400, 422:

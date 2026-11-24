@@ -569,12 +569,14 @@ type Response struct {
 }
 
 type ErrorEnvelope struct {
-	StatusCode   int
-	Type         string
-	Code         string
-	Message      string
-	Param        string
-	Misalignment []byte // OpenAI error object extension, preserved as validated JSON.
+	StatusCode       int
+	Type             string
+	Code             string
+	Message          string
+	Param            string
+	Misalignment     []byte // OpenAI error object extension, preserved as validated JSON.
+	AnthropicDetails []byte // Anthropic error.details, preserved as validated JSON.
+	RequestID        string // Anthropic top-level request_id when supplied in the body.
 }
 
 // StreamWriteContext holds lightweight metadata needed during long-lived SSE emission

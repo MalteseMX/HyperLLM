@@ -130,7 +130,7 @@
 - [x] 修复 `FinishError` 的下游同步编码；Chat 和 Anthropic 当前 writer 默认映射会将其写成正常结束原因，需输出标准错误或明确返回协议错误
 - [x] 防止 SSE `EventResponseCompleted(FinishError)` 被成功 writer 编码成正常完成；保留带原生语义的 Anthropic stop reason
 - [x] 保留 OpenAI Responses `response.error.misalignment` 结构；Responses / Chat 同协议与跨 OpenAI 目标回放，Anthropic 目标明确返回能力错误
-- [ ] 补齐 Anthropic error shape：保留 `error.details.error_code`、顶层 `request_id` 和可扩展的 `error.type`；验证同协议回放及跨协议投影
+- [x] 补齐 Anthropic error shape：保留 `error.details.error_code`、顶层 `request_id` 和可扩展的 `error.type`；同协议完整回放，OpenAI 目标对无等价 details/request_id 明确返回能力错误
 - [ ] 增加 Codex 客户端工具循环回归：Responses function call、并行调用、客户端工具结果、后续请求历史与 reasoning 回放
 - [ ] 增加 Claude Code 客户端工具循环回归：Messages tool_use、客户端 tool_result、后续 assistant 回合及 thinking 签名回放
 - [ ] 补齐三种错误协议到三种目标协议的 3×3 错误投影测试；断言可表达字段保留，不可表达字段有明确策略
