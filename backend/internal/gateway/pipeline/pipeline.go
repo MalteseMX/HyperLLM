@@ -579,10 +579,10 @@ func (p *Pipeline) handleSync(
 	ttft := time.Since(st.attemptStarted)
 	p.selector.Latency.ObserveTTFT(st.route.RouteID, ttft)
 	p.metrics.ObserveTTFT(st.reqMeta.Model, st.route.UpstreamProtocol, ttft)
-	p.selector.Health.RecordSuccess(st.route.RouteID)
 
 	irResp, decErr := protocol.DecodeResponse(st.route.UpstreamProtocol, bodyBuf.Bytes())
 	if decErr != nil {
+		p.selector.Health.RecordFailure(st.route.RouteID)
 		if p.billing != nil {
 			p.billing.Release(context.Background(), st.authKey.WorkspaceID, st.reqMeta.RequestID)
 		}
@@ -597,6 +597,26 @@ func (p *Pipeline) handleSync(
 		p.emitUsageEvent(st.authKey, st.reqMeta, st.route, st.modelView, false, domain.OutcomeError, http.StatusBadGateway, &errCode, 0, dur, domain.TokenUsage{}, "", 0, st.preFlagged, retentionTier(st.authKey.ZDREnabled, st.preFlagged), st.reqPtrCh, nil)
 		return
 	}
+	if irResp.Error != nil {
+		env := *irResp.Error
+		if env.StatusCode < 400 || env.StatusCode > 599 {
+			env.StatusCode = http.StatusBadGateway
+		}
+		errCode := env.Code
+		if errCode == "" {
+			errCode = "upstream_response_failed"
+		}
+		p.selector.Health.RecordFailure(st.route.RouteID)
+		if p.billing != nil {
+			p.billing.Release(context.Background(), st.authKey.WorkspaceID, st.reqMeta.RequestID)
+		}
+		p.writeProtocolError(w, st.reqMeta.InboundProtocol, env)
+		dur := time.Since(st.startedAt)
+		p.metrics.ObserveCompletion(st.reqMeta.InboundProtocol, st.reqMeta.Model, false, domain.OutcomeError, env.StatusCode, dur, domain.TokenUsage{})
+		p.emitUsageEvent(st.authKey, st.reqMeta, st.route, st.modelView, false, domain.OutcomeError, env.StatusCode, &errCode, 0, dur, domain.TokenUsage{}, "", 0, st.preFlagged, retentionTier(st.authKey.ZDREnabled, st.preFlagged), st.reqPtrCh, nil)
+		return
+	}
+	p.selector.Health.RecordSuccess(st.route.RouteID)
 	irResp.Model = st.reqMeta.Model
 
 	downBytes, encErr := protocol.EncodeResponse(st.reqMeta.InboundProtocol, irResp, nil)

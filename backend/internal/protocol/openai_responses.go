@@ -1054,6 +1054,8 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 	}
 	var status string
 	var hasToolCall bool
+	var errorBody []byte
+	var errorSeen bool
 
 	err := cur.ReadObject(func(key []byte) error {
 		switch string(key) {
@@ -1094,6 +1096,14 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 				resp.Usage = &u
 			}
 			return e
+		case "error":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			errorSeen = true
+			raw, e := cur.ReadRawValue()
+			errorBody = raw
+			return e
 		default:
 			return cur.SkipValue()
 		}
@@ -1101,17 +1111,94 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 	if err != nil {
 		return nil, NewProtocolViolationError(fmt.Sprintf("decode openai_responses response: %v", err))
 	}
+	if status == "failed" || errorSeen {
+		if status != "" && status != "failed" {
+			return nil, NewProtocolViolationError("openai_responses error is only valid for a failed response")
+		}
+		env := ErrorEnvelope{
+			StatusCode: 502,
+			Type:       "server_error",
+			Code:       "response_failed",
+			Message:    "OpenAI Responses generation failed",
+		}
+		if errorBody != nil {
+			parsed, parseErr := decodeOpenAIResponseError(502, errorBody)
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			env = parsed
+		}
+		resp.Error = &env
+		resp.FinishReason = FinishError
+		return resp, nil
+	}
 	switch {
 	case status == "incomplete":
 		resp.FinishReason = FinishLength
-	case status == "failed":
-		resp.FinishReason = FinishError
 	case hasToolCall:
 		resp.FinishReason = FinishToolCalls
 	default:
 		resp.FinishReason = FinishStop
 	}
 	return resp, nil
+}
+
+func decodeOpenAIResponseError(statusCode int, body []byte) (ErrorEnvelope, error) {
+	env := ErrorEnvelope{
+		StatusCode: statusCode,
+		Type:       openAIErrorTypeForStatus(statusCode),
+	}
+	cur := jsonx.NewCursor(body)
+	first, ok := cur.Peek()
+	if !ok || first != '{' {
+		return ErrorEnvelope{}, NewProtocolViolationError("openai_responses response.error must be an object")
+	}
+	var messageSeen bool
+	var codeSeen bool
+	err := cur.ReadObject(func(key []byte) error {
+		switch string(key) {
+		case "message":
+			value, readErr := cur.ReadString()
+			if readErr == nil {
+				env.Message = value
+				messageSeen = true
+			}
+			return readErr
+		case "code":
+			value, readErr := cur.ReadString()
+			if readErr == nil {
+				env.Code = value
+				codeSeen = true
+			}
+			return readErr
+		case "type", "param":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			value, readErr := cur.ReadString()
+			if readErr != nil {
+				return readErr
+			}
+			if string(key) == "type" {
+				env.Type = value
+			} else {
+				env.Param = value
+			}
+			return nil
+		default:
+			return cur.SkipValue()
+		}
+	})
+	if err == nil {
+		err = cur.ExpectEOF()
+	}
+	if err != nil {
+		return ErrorEnvelope{}, NewProtocolViolationError(fmt.Sprintf("decode openai_responses response.error: %v", err))
+	}
+	if !messageSeen || !codeSeen {
+		return ErrorEnvelope{}, NewProtocolViolationError("openai_responses response.error requires message and code")
+	}
+	return env, nil
 }
 
 func decodeResponsesUsage(cur *jsonx.Cursor) (Usage, error) {

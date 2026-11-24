@@ -401,3 +401,48 @@ func TestPipelineUpstreamSSEErrorReleasesHoldAndRecordsFailure(t *testing.T) {
 		t.Fatalf("three upstream SSE failures did not open the route circuit: state=%s", state)
 	}
 }
+
+func TestPipelineOpenAIResponsesFailedReleasesHoldAndRecordsFailure(t *testing.T) {
+	pl, bill, prod, apiKey := setupPipelineTest(
+		t,
+		false,
+		nil,
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"resp_failed","model":"gpt-5","status":"failed","output":[],"error":{"code":"server_error","message":"model generation failed","type":"server_error"}}`))
+		},
+		func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "unused", http.StatusInternalServerError) },
+	)
+	model := pl.snap.Current().ModelsByName["gpt-5"]
+	model.PriorityBuckets = model.PriorityBuckets[:1]
+	route := model.PriorityBuckets[0].Routes[0]
+	route.UpstreamProtocol = protocol.ProtocolOpenAIResponses
+	route.EffectiveCaps = protocol.DefaultCapabilities(protocol.ProtocolOpenAIResponses)
+
+	for attempt := 0; attempt < 3; attempt++ {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		rec := httptest.NewRecorder()
+		pl.ServeHTTP(protocol.ProtocolOpenAIChat, rec, req)
+		if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "model generation failed") ||
+			!strings.Contains(rec.Body.String(), `"code":"server_error"`) {
+			t.Fatalf("failed Responses body was returned as success: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+
+	if bill.reserved != 3 || bill.released != 3 || len(bill.settled) != 0 {
+		t.Fatalf("failed Responses must release every hold without settlement: reserved=%d released=%d settled=%d", bill.reserved, bill.released, len(bill.settled))
+	}
+	if len(prod.events) != 3 {
+		t.Fatalf("expected one usage log per failed response, got %d", len(prod.events))
+	}
+	for _, event := range prod.events {
+		if event.Outcome != string(domain.OutcomeError) || event.StatusCode != http.StatusBadGateway || event.ErrorType == nil {
+			t.Fatalf("failed Responses body was logged as successful: %+v", event)
+		}
+	}
+	if state := pl.selector.Health.StateString(route.RouteID); state != "open" {
+		t.Fatalf("three failed Responses did not open the route circuit: state=%s", state)
+	}
+}

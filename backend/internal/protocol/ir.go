@@ -560,6 +560,7 @@ type Response struct {
 	Model                 string
 	Message               Message
 	FinishReason          FinishReason
+	Error                 *ErrorEnvelope
 	Usage                 *Usage
 	AnthropicStopReason   string
 	AnthropicStopSequence *string

@@ -124,7 +124,7 @@
 - [ ] 复核三协议无状态请求契约：工具由客户端执行、后续请求携带所需历史；Responses 状态续接与服务端托管选项按既有拒绝策略覆盖官方字段
 - [ ] 复核同步响应契约：三协议结束原因、Responses status、usage 必需字段与跨协议投影逐项对照官方对象定义
 - [ ] 复核 SSE 契约：三协议事件顺序、内容块与工具索引、思考回放、usage、错误事件和终止语义逐项对照官方事件定义
-- [ ] OpenAI Responses 同步 `status: failed` 进入网关失败路径，并从 `response.error` 构造结构化错误；不按成功响应结算
+- [x] OpenAI Responses 同步 `status: failed` 进入网关失败路径，并从 `response.error` 构造结构化错误；不按成功响应结算
 - [ ] 校验 OpenAI Responses 同步 `status` 的缺省、`null`、终态、非终态、取消和未知值处理，并覆盖回归测试
 - [ ] 修复 `FinishError` 的下游同步编码；Chat 和 Anthropic 当前 writer 默认映射会将其写成正常结束原因，需输出标准错误或明确返回协议错误
 - [ ] 保留 OpenAI Responses `response.error.misalignment` 结构；Responses 同协议回放，Chat / Anthropic 目标按可表达能力明确处理

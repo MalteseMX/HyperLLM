@@ -87,6 +87,9 @@ func DecodeResponse(p Protocol, body []byte) (*Response, error) {
 }
 
 func EncodeResponse(p Protocol, resp *Response, dst []byte) ([]byte, error) {
+	if resp != nil && resp.Error != nil {
+		return nil, NewProtocolViolationError("cannot encode a failed upstream response as a successful response")
+	}
 	switch p {
 	case ProtocolOpenAIChat:
 		return encodeOpenAIChatResponse(resp, dst)
