@@ -19,7 +19,7 @@ func TestCapabilitiesMatrixAndIntersection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !respCaps.Has(CapHostedWebSearch) || respCaps.Has(CapThinking) || !respCaps.Has(CapFile) {
+	if respCaps.Has(CapHostedWebSearch) || respCaps.Has(CapThinking) || !respCaps.Has(CapFile) {
 		t.Fatalf("unexpected openai_responses capabilities: %032b", respCaps)
 	}
 
@@ -29,8 +29,8 @@ func TestCapabilitiesMatrixAndIntersection(t *testing.T) {
 	if err := ValidateRequestCapabilities(req, chatCaps); !errors.Is(err, ErrUnsupportedCapability) {
 		t.Fatalf("expected ErrUnsupportedCapability, got %v", err)
 	}
-	if err := ValidateRequestCapabilities(req, respCaps); err != nil {
-		t.Fatalf("expected web_search enabled on responses: %v", err)
+	if err := ValidateRequestCapabilities(req, respCaps); !errors.Is(err, ErrUnsupportedCapability) {
+		t.Fatalf("expected web_search to remain out of scope: %v", err)
 	}
 }
 

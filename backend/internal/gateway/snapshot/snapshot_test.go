@@ -117,7 +117,7 @@ func TestBuildSnapshotEmptyAndDecryptionAndPriorityOrder(t *testing.T) {
 		t.Fatalf("unexpected primary bucket: %+v", mv.PriorityBuckets[0].Routes[0])
 	}
 	if mv.PriorityBuckets[0].Routes[0].AuthHeaderValue != "Bearer sk-provider-secret" ||
-		!mv.PriorityBuckets[0].Routes[0].EffectiveCaps.Has(protocol.CapHostedWebSearch) ||
+		mv.PriorityBuckets[0].Routes[0].EffectiveCaps.Has(protocol.CapHostedWebSearch) ||
 		mv.PriorityBuckets[0].Routes[0].EffectiveCaps.Has(protocol.CapFile) {
 		t.Fatalf("capabilities/auth resolution failed: %+v", mv.PriorityBuckets[0].Routes[0])
 	}

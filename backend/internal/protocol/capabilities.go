@@ -45,13 +45,6 @@ const (
 			CapParallelToolCalls |
 			CapToolChoiceRequired,
 	)
-
-	hostedToolCaps CapabilitySet = CapabilitySet(
-		CapHostedWebSearch |
-			CapHostedFileSearch |
-			CapHostedComputerUse |
-			CapHostedCodeInterpreter,
-	)
 )
 
 func (s CapabilitySet) Has(c Capability) bool {
@@ -93,18 +86,13 @@ func DefaultCapabilities(p Protocol) CapabilitySet {
 	}
 }
 
-// SupportedCapabilities returns all capabilities the protocol wire format can ever carry,
-// including opt-in hosted tools on OpenAI Responses and Anthropic Messages.
+// SupportedCapabilities returns the capabilities enabled in the stateless conversion scope.
 func SupportedCapabilities(p Protocol) CapabilitySet {
-	base := DefaultCapabilities(p)
-	if p == ProtocolOpenAIResponses || p == ProtocolAnthropicMessages {
-		return base | hostedToolCaps
-	}
-	return base
+	return DefaultCapabilities(p)
 }
 
-// ResolveCapabilities computes effective model capabilities:
-// defaults + explicit hosted opt-ins intersected with protocol & JSON overrides.
+// ResolveCapabilities computes effective model capabilities from protocol defaults
+// and JSON overrides within the stateless conversion scope.
 func ResolveCapabilities(p Protocol, capsJSON []byte) (CapabilitySet, error) {
 	eff := DefaultCapabilities(p)
 	if len(capsJSON) == 0 {

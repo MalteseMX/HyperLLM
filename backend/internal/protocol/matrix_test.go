@@ -213,8 +213,11 @@ func TestMatrixCapabilityAndUnknownFieldRejections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateRequestCapabilities(reqHosted, optInCaps); err != nil {
-		t.Fatalf("expected opted-in web_search allowed on responses, got %v", err)
+	if optInCaps.Has(CapHostedWebSearch) {
+		t.Fatalf("stateless capability resolution enabled hosted web_search: %032b", optInCaps)
+	}
+	if err := ValidateRequestCapabilities(reqHosted, optInCaps); !errors.Is(err, ErrUnsupportedCapability) {
+		t.Fatalf("expected hosted web_search to remain out of scope, got %v", err)
 	}
 }
 
