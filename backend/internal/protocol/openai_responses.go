@@ -1053,6 +1053,8 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 		FinishReason: FinishStop,
 	}
 	var status string
+	var statusSeen bool
+	var statusNull bool
 	var hasToolCall bool
 	var errorBody []byte
 	var errorSeen bool
@@ -1068,6 +1070,11 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 			resp.Model = v
 			return e
 		case "status":
+			statusSeen = true
+			if cur.TryConsumeNull() {
+				statusNull = true
+				return nil
+			}
 			v, e := cur.ReadString()
 			status = v
 			return e
@@ -1110,6 +1117,15 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 	})
 	if err != nil {
 		return nil, NewProtocolViolationError(fmt.Sprintf("decode openai_responses response: %v", err))
+	}
+	if statusSeen && !statusNull {
+		switch status {
+		case "completed", "incomplete", "failed":
+		case "queued", "in_progress", "cancelled":
+			return nil, NewProtocolViolationError(fmt.Sprintf("openai_responses status %q is outside the stateless synchronous scope", status))
+		default:
+			return nil, NewProtocolViolationError(fmt.Sprintf("openai_responses has an unknown status %q", status))
+		}
 	}
 	if status == "failed" || errorSeen {
 		if status != "" && status != "failed" {
