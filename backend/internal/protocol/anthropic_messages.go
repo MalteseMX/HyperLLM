@@ -563,6 +563,9 @@ func decodeAnthropicToolChoice(cur *jsonx.Cursor, req *Request) error {
 }
 
 func encodeAnthropicRequest(req *Request, dst []byte) ([]byte, error) {
+	if hasOpenAIResponsesPhase(req.Messages) {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses assistant message phase cannot be represented in anthropic_messages")
+	}
 	for _, message := range req.Messages {
 		if hasOpenAIResponsesAnnotations(message.Content) {
 			return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in anthropic_messages")
@@ -1105,6 +1108,9 @@ func decodeAnthropicUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeAnthropicResponse(resp *Response, dst []byte) ([]byte, error) {
+	if resp.Message.OpenAIResponsesPhase != "" {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses assistant message phase cannot be represented in anthropic_messages")
+	}
 	if err := validateCacheWriteBreakdown(ProtocolAnthropicMessages, resp.Usage); err != nil {
 		return nil, err
 	}
@@ -1641,6 +1647,9 @@ func newAnthropicStreamWriter(ctx StreamWriteContext) *anthropicStreamWriter {
 }
 
 func (w *anthropicStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
+	if ev.OpenAIResponsesPhase != "" {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses assistant message phase cannot be represented in anthropic_messages")
+	}
 	if err := validateStreamCompletion(ProtocolAnthropicMessages, ev); err != nil {
 		return nil, err
 	}

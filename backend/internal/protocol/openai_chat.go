@@ -463,6 +463,9 @@ func decodeChatToolChoice(cur *jsonx.Cursor) (ToolChoice, error) {
 }
 
 func encodeOpenAIChatRequest(req *Request, dst []byte) ([]byte, error) {
+	if hasOpenAIResponsesPhase(req.Messages) {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses assistant message phase cannot be represented in openai_chat")
+	}
 	for _, message := range req.Messages {
 		if hasOpenAIResponsesAnnotations(message.Content) {
 			return nil, NewUnsupportedCapabilityError("OpenAI Responses annotations cannot be represented in openai_chat")
@@ -857,6 +860,9 @@ func decodeOpenAIChatUsage(cur *jsonx.Cursor) (Usage, error) {
 }
 
 func encodeOpenAIChatResponse(resp *Response, dst []byte) ([]byte, error) {
+	if resp.Message.OpenAIResponsesPhase != "" {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses assistant message phase cannot be represented in openai_chat")
+	}
 	if err := validateCacheWriteBreakdown(ProtocolOpenAIChat, resp.Usage); err != nil {
 		return nil, err
 	}
@@ -1261,6 +1267,9 @@ func newOpenAIChatStreamWriter(ctx StreamWriteContext) *openAIChatStreamWriter {
 }
 
 func (w *openAIChatStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]byte, error) {
+	if ev.OpenAIResponsesPhase != "" {
+		return nil, NewUnsupportedCapabilityError("OpenAI Responses assistant message phase cannot be represented in openai_chat")
+	}
 	if err := validateStreamCompletion(ProtocolOpenAIChat, ev); err != nil {
 		return nil, err
 	}

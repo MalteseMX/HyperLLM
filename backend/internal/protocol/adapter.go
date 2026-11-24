@@ -551,6 +551,20 @@ func hasOpenAIResponsesAnnotations(blocks []ContentBlock) bool {
 	return false
 }
 
+func hasOpenAIResponsesPhase(messages []Message) bool {
+	for _, message := range messages {
+		if message.OpenAIResponsesPhase != "" {
+			return true
+		}
+		for _, block := range message.Content {
+			if block.OpenAIResponsesPhase != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validateAnthropicStopMetadataForOpenAI(reason string, sequence *string, details []byte) error {
 	switch reason {
 	case "", "end_turn", "stop_sequence", "max_tokens", "tool_use", "refusal":

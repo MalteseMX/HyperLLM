@@ -212,7 +212,7 @@ func setOpenAIResponsesOption(options *OpenAIResponsesRequestOptions, field stri
 }
 
 func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
-	var itemType, roleStr, callID, fnName, idStr, statusStr, encContent string
+	var itemType, roleStr, callID, fnName, idStr, statusStr, encContent, phase string
 	var argsRaw []byte
 	var contentBlocks []ContentBlock
 	var outputBlocks []ContentBlock
@@ -237,6 +237,13 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 		case "status":
 			v, e := cur.ReadString()
 			statusStr = v
+			return e
+		case "phase":
+			if cur.TryConsumeNull() {
+				return nil
+			}
+			v, e := cur.ReadString()
+			phase = v
 			return e
 		case "call_id":
 			v, e := cur.ReadString()
@@ -386,6 +393,13 @@ func decodeResponsesInputItem(cur *jsonx.Cursor, msgs *[]Message) error {
 		m, mErr := NewMessage(role, contentBlocks)
 		if mErr != nil {
 			return mErr
+		}
+		if phase != "" && role != RoleAssistant {
+			return NewInvalidRequestError("Responses message phase is only valid for assistant messages", "input")
+		}
+		m.OpenAIResponsesPhase = phase
+		for i := range m.Content {
+			m.Content[i].OpenAIResponsesPhase = phase
 		}
 		*msgs = append(*msgs, m)
 		return nil
@@ -905,6 +919,11 @@ func encodeResponsesInputMessage(dst []byte, first *bool, m Message) ([]byte, er
 		return dst, nil
 	case RoleAssistant:
 		items := ProjectResponsesOutputItems(m.Content, "")
+		for i := range items {
+			if items[i].Kind == ResponsesItemMessage && items[i].Phase == "" {
+				items[i].Phase = m.OpenAIResponsesPhase
+			}
+		}
 		for _, item := range items {
 			if !*first {
 				dst = append(dst, ',')
@@ -1007,7 +1026,12 @@ func appendResponsesOutputItemJSON(dst []byte, item ResponsesOutputItem) []byte 
 	case ResponsesItemMessage:
 		dst = append(dst, `{"type":"message","id":`...)
 		dst = jsonx.AppendEscapedJSONString(dst, item.ItemID)
-		dst = append(dst, `,"status":"completed","role":"assistant","content":[`...)
+		dst = append(dst, `,"status":"completed","role":"assistant"`...)
+		if item.Phase != "" {
+			dst = append(dst, `,"phase":`...)
+			dst = jsonx.AppendEscapedJSONString(dst, item.Phase)
+		}
+		dst = append(dst, `,"content":[`...)
 		for i, p := range item.Parts {
 			if i > 0 {
 				dst = append(dst, ',')
@@ -1086,6 +1110,9 @@ func decodeOpenAIResponsesResponse(body []byte) (*Response, error) {
 					return e
 				}
 				for _, m := range msgs {
+					if m.OpenAIResponsesPhase != "" && resp.Message.OpenAIResponsesPhase == "" {
+						resp.Message.OpenAIResponsesPhase = m.OpenAIResponsesPhase
+					}
 					for _, b := range m.Content {
 						if b.Type == ContentToolCall {
 							hasToolCall = true
@@ -1432,6 +1459,11 @@ func encodeOpenAIResponsesResponse(resp *Response, dst []byte) ([]byte, error) {
 		}
 	}
 	items := ProjectResponsesOutputItems(resp.Message.Content, "")
+	for i := range items {
+		if items[i].Kind == ResponsesItemMessage && items[i].Phase == "" {
+			items[i].Phase = resp.Message.OpenAIResponsesPhase
+		}
+	}
 	status := "completed"
 	incompleteDetails := resp.OpenAIResponsesIncompleteDetails
 	switch resp.FinishReason {
@@ -1526,6 +1558,7 @@ type openAIResponsesStreamReader struct {
 	partToIdx        map[string]int
 	partTypes        map[string]ContentType
 	annotationCounts map[string]int
+	messagePhases    map[string]string
 	hasTools         bool
 	completed        bool
 }
@@ -1537,6 +1570,7 @@ func newOpenAIResponsesStreamReader() *openAIResponsesStreamReader {
 		partToIdx:        make(map[string]int),
 		partTypes:        make(map[string]ContentType),
 		annotationCounts: make(map[string]int),
+		messagePhases:    make(map[string]string),
 	}
 }
 
@@ -1591,7 +1625,7 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 		return emit(StreamEvent{Kind: EventResponseStart, ResponseID: respID, Model: model})
 
 	case "response.output_item.added":
-		var itemType, itemID, callID, name, status, encContent string
+		var itemType, itemID, callID, name, status, encContent, phase string
 		if err := cur.ReadObject(func(key []byte) error {
 			if string(key) == "item" {
 				return cur.ReadObject(func(ik []byte) error {
@@ -1615,6 +1649,13 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 					case "status":
 						v, e := cur.ReadString()
 						status = v
+						return e
+					case "phase":
+						if cur.TryConsumeNull() {
+							return nil
+						}
+						v, e := cur.ReadString()
+						phase = v
 						return e
 					case "encrypted_content":
 						if cur.TryConsumeNull() {
@@ -1660,6 +1701,10 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 					EncryptedContent: encContent,
 				},
 			})
+		case "message":
+			if phase != "" {
+				r.messagePhases[itemID] = phase
+			}
 		}
 		return nil
 
@@ -1722,7 +1767,7 @@ func (r *openAIResponsesStreamReader) handleEvent(eventName string, data []byte,
 			return NewProtocolViolationError("response.content_part.added attached annotations to a refusal part")
 		}
 		r.partTypes[partKey] = bType
-		if err := emit(StreamEvent{Kind: EventContentBlockStart, BlockIndex: bIdx, BlockType: bType}); err != nil {
+		if err := emit(StreamEvent{Kind: EventContentBlockStart, BlockIndex: bIdx, BlockType: bType, OpenAIResponsesPhase: r.messagePhases[itemID]}); err != nil {
 			return err
 		}
 		annotationValues, err := responsesAnnotationValues(annotations)
@@ -2055,20 +2100,21 @@ func decodeResponsesFailedError(statusCode int, body []byte) ErrorEnvelope {
 }
 
 type openAIResponsesStreamWriter struct {
-	ctx        StreamWriteContext
-	respID     string
-	sentStart  bool
-	outIdx     int
-	openMsgIdx int
-	openMsgID  string
-	contentSeq int
-	openParts  map[int]respStreamPart
-	openTools  map[int]respStreamItem
-	openThink  map[int]respStreamThink
-	lastUsage  *Usage
-	terminated bool
-	sequence   int
-	items      []ResponsesOutputItem
+	ctx          StreamWriteContext
+	respID       string
+	sentStart    bool
+	outIdx       int
+	openMsgIdx   int
+	openMsgID    string
+	openMsgPhase string
+	contentSeq   int
+	openParts    map[int]respStreamPart
+	openTools    map[int]respStreamItem
+	openThink    map[int]respStreamThink
+	lastUsage    *Usage
+	terminated   bool
+	sequence     int
+	items        []ResponsesOutputItem
 }
 
 type respStreamPart struct {
@@ -2132,14 +2178,21 @@ func (w *openAIResponsesStreamWriter) WriteEvent(ev StreamEvent, dst []byte) ([]
 	case EventContentBlockStart:
 		switch ev.BlockType {
 		case ContentText, ContentRefusal:
+			if ev.OpenAIResponsesPhase != "" {
+				w.openMsgPhase = ev.OpenAIResponsesPhase
+			}
 			if w.openMsgIdx < 0 {
 				w.openMsgIdx = w.outIdx
 				w.outIdx++
 				w.openMsgID = fmt.Sprintf("msg_%d", w.openMsgIdx)
 				w.contentSeq = 0
 				w.items = append(w.items, ResponsesOutputItem{OutputIndex: w.openMsgIdx, Kind: ResponsesItemMessage, ItemID: w.openMsgID})
-				p := fmt.Sprintf(`{"type":"response.output_item.added","output_index":%d,"item":{"type":"message","id":%q,"status":"in_progress","role":"assistant","content":[]}}`,
-					w.openMsgIdx, w.openMsgID)
+				phaseField := ""
+				if w.openMsgPhase != "" {
+					phaseField = fmt.Sprintf(`,"phase":%q`, w.openMsgPhase)
+				}
+				p := fmt.Sprintf(`{"type":"response.output_item.added","output_index":%d,"item":{"type":"message","id":%q,"status":"in_progress","role":"assistant"%s,"content":[]}}`,
+					w.openMsgIdx, w.openMsgID, phaseField)
 				dst = w.appendFrame(dst, "response.output_item.added", []byte(p))
 			}
 			partType := "output_text"
@@ -2428,6 +2481,7 @@ func (w *openAIResponsesStreamWriter) closeOpenMessageIfAny(dst []byte) []byte {
 	dst = w.appendFrame(dst, "response.output_item.done", []byte(p))
 	w.openMsgIdx = -1
 	w.openMsgID = ""
+	w.openMsgPhase = ""
 	w.contentSeq = 0
 	return dst
 }

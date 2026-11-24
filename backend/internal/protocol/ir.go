@@ -92,11 +92,15 @@ type ContentBlock struct {
 	AnthropicCacheControl      []byte         // Optional Anthropic content-block cache breakpoint
 	AnthropicCitations         []byte         // Optional Anthropic text-block citation array
 	OpenAIResponsesAnnotations []byte         // Optional OpenAI Responses output-text annotation array
+	OpenAIResponsesPhase       string         // Optional Responses assistant message phase.
 }
 
 type Message struct {
 	Role    Role
 	Content []ContentBlock
+	// OpenAIResponsesPhase labels assistant output history as commentary or final_answer.
+	// It is preserved only by the OpenAI Responses protocol.
+	OpenAIResponsesPhase string
 }
 
 // NewMessage enforces canonical message composition invariants:
@@ -360,6 +364,7 @@ type ResponsesOutputItem struct {
 	OutputIndex int
 	Kind        ResponsesOutputItemKind
 	ItemID      string
+	Phase       string         // OpenAI Responses assistant message phase, when supplied.
 	Parts       []ContentBlock // For message: Text/Refusal parts in exact order
 	Block       ContentBlock   // For reasoning or function_call
 }
@@ -381,12 +386,14 @@ func ProjectResponsesOutputItems(blocks []ContentBlock, idPrefix string) []Respo
 	for _, b := range blocks {
 		switch b.Type {
 		case ContentText, ContentRefusal:
-			if openMsgIdx < 0 {
+			phase := b.OpenAIResponsesPhase
+			if openMsgIdx < 0 || items[openMsgIdx].Phase != phase {
 				openMsgIdx = len(items)
 				items = append(items, ResponsesOutputItem{
 					OutputIndex: len(items),
 					Kind:        ResponsesItemMessage,
 					ItemID:      nextID("msg_"),
+					Phase:       phase,
 					Parts:       []ContentBlock{b},
 				})
 			} else {
@@ -625,6 +632,7 @@ type StreamEvent struct {
 	AnthropicStopSequence            *string
 	AnthropicStopDetails             []byte
 	OpenAIResponsesIncompleteDetails []byte
+	OpenAIResponsesPhase             string
 	// OpenToolCallBlock preserves a trailing Anthropic tool_use block without content_block_stop.
 	OpenToolCallBlock bool
 	Usage             *Usage
