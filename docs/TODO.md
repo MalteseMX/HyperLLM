@@ -121,7 +121,20 @@
 - [x] Chat SSE error 信封与 Responses response.failed.error 细节映射
 - [x] 全协议无状态边界、Responses 强制 store=false 与状态选项模糊测试
 - [x] Codex Responses include、reasoning、text、缓存与服务选项同协议保留及跨协议拒绝
-- [ ] 无状态三协议官方契约复核、Codex/Claude Code 工具循环、SSE 完整性及全量模糊测试验收
+- [ ] 复核三协议无状态请求契约：工具由客户端执行、后续请求携带所需历史；Responses 状态续接与服务端托管选项按既有拒绝策略覆盖官方字段
+- [ ] 复核同步响应契约：三协议结束原因、Responses status、usage 必需字段与跨协议投影逐项对照官方对象定义
+- [ ] 复核 SSE 契约：三协议事件顺序、内容块与工具索引、思考回放、usage、错误事件和终止语义逐项对照官方事件定义
+- [ ] OpenAI Responses 同步 `status: failed` 进入网关失败路径，并从 `response.error` 构造结构化错误；不按成功响应结算
+- [ ] 校验 OpenAI Responses 同步 `status` 的缺省、`null`、终态、非终态、取消和未知值处理，并覆盖回归测试
+- [ ] 修复 `FinishError` 的下游同步编码；Chat 和 Anthropic 当前 writer 默认映射会将其写成正常结束原因，需输出标准错误或明确返回协议错误
+- [ ] 保留 OpenAI Responses `response.error.misalignment` 结构；Responses 同协议回放，Chat / Anthropic 目标按可表达能力明确处理
+- [ ] 补齐 Anthropic error shape：保留 `error.details.error_code`、顶层 `request_id` 和可扩展的 `error.type`；验证同协议回放及跨协议投影
+- [ ] 增加 Codex 客户端工具循环回归：Responses function call、并行调用、客户端工具结果、后续请求历史与 reasoning 回放
+- [ ] 增加 Claude Code 客户端工具循环回归：Messages tool_use、客户端 tool_result、后续 assistant 回合及 thinking 签名回放
+- [ ] 补齐三种错误协议到三种目标协议的 3×3 错误投影测试；断言可表达字段保留，不可表达字段有明确策略
+- [ ] 重新运行同步与 SSE 3×3 矩阵及网关错误结算测试，覆盖上述新增终态和错误细节
+- [ ] 逐一运行 `backend/internal/protocol` 下所有 `Fuzz*` target，保存失败输入并记录各 target 结果
+- [ ] 运行 `go test ./...`、`go vet ./...`、`golangci-lint run` 和 `go test -race ./...`；环境不支持 race 时记录具体原因
 
 ---
 
