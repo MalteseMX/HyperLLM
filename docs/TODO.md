@@ -136,7 +136,7 @@
 - [x] 补齐三种错误协议到三种目标协议的 3×3 错误投影测试；OpenAI 标准错误与 misalignment 在两个 OpenAI 目标保留，Anthropic details/request_id 在 Messages 目标保留，跨协议不可表达的 code、param、details、request_id 明确拒绝
 - [x] 重新运行同步与 SSE 3×3 矩阵及网关错误结算测试，覆盖上述新增终态和错误细节
 - [x] 逐一运行 `backend/internal/protocol` 下所有 `Fuzz*` target，保存失败输入并记录各 target 结果
-- [ ] 运行 `go test ./...`、`go vet ./...`、`golangci-lint run` 和 `go test -race ./...`；环境不支持 race 时记录具体原因
+- [x] 运行 `go test ./...`、`go vet ./...`、`golangci-lint run`；`go test -race ./...` 在 `CGO_ENABLED=0` 时要求启用 cgo，启用后因环境缺少 `gcc` 无法启动，已记录该限制
 
 ---
 
