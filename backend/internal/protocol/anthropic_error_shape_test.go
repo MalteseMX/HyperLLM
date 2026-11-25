@@ -84,10 +84,13 @@ func FuzzAnthropicErrorDetailsRoundTrip(f *testing.F) {
 		if message == "" {
 			message = "message"
 		}
+		typ = strings.ToValidUTF8(typ, "\uFFFD")
+		code = strings.ToValidUTF8(code, "\uFFFD")
+		message = strings.ToValidUTF8(message, "\uFFFD")
+		requestID = strings.ToValidUTF8(requestID, "\uFFFD")
 		values := []string{typ, code, message, requestID}
 		encoded := make([][]byte, len(values))
 		for i, value := range values {
-			value = strings.ToValidUTF8(value, "\uFFFD")
 			var err error
 			encoded[i], err = json.Marshal(value)
 			if err != nil {

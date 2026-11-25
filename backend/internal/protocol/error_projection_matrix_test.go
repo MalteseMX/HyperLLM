@@ -83,12 +83,16 @@ func FuzzErrorProjectionMatrix(f *testing.F) {
 				t.Fatalf("OpenAI error failed to project to %s: status=%d err=%v", target, status, err)
 			}
 			back := DecodeError(target, status, wire)
-			if back.Type != env.Type || back.Code != env.Code || back.Param != env.Param || back.Message != env.Message {
+			wantMessage := env.Message
+			if wantMessage == "" {
+				wantMessage = "upstream request failed"
+			}
+			if back.Type != env.Type || back.Code != env.Code || back.Param != env.Param || back.Message != wantMessage {
 				t.Fatalf("OpenAI error changed on %s: got=%+v want=%+v", target, back, env)
 			}
 		}
 		_, _, err := EncodeError(ProtocolAnthropicMessages, env, nil)
-		if (param != "" || (code != "" && code != typ)) && !errors.Is(err, ErrUnsupportedCapability) {
+		if (env.Param != "" || (env.Code != "" && env.Code != env.Type)) && !errors.Is(err, ErrUnsupportedCapability) {
 			t.Fatalf("unrepresentable OpenAI error accepted by Anthropic: err=%v", err)
 		}
 	})

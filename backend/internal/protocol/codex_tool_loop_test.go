@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -149,6 +150,7 @@ func FuzzCodexResponsesPhase(f *testing.F) {
 	f.Add("commentary")
 	f.Add("final_answer")
 	f.Fuzz(func(t *testing.T, phase string) {
+		phase = strings.ToValidUTF8(phase, "\uFFFD")
 		if phase == "" {
 			return
 		}

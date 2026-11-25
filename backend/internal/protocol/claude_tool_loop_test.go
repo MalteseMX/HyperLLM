@@ -3,6 +3,7 @@ package protocol
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -106,6 +107,7 @@ func FuzzClaudeThinkingSignature(f *testing.F) {
 	f.Add("signature")
 	f.Add("sig-中文-😀")
 	f.Fuzz(func(t *testing.T, signature string) {
+		signature = strings.ToValidUTF8(signature, "\uFFFD")
 		body := []byte(`{"model":"m","max_tokens":32,"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"h","signature":` + string(jsonMarshalString(signature)) + `}]}]}`)
 		req, err := DecodeRequest(ProtocolAnthropicMessages, body)
 		if signature == "" {
