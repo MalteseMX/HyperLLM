@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-var allProtocols = []Protocol{
-	ProtocolOpenAIChat,
-	ProtocolOpenAIResponses,
-	ProtocolAnthropicMessages,
-}
-
 func TestMatrixAll9RequestAndSyncResponseCombinations(t *testing.T) {
 	inboundFixtures := map[Protocol][]byte{
 		ProtocolOpenAIChat: []byte(`{
