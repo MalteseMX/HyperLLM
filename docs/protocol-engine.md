@@ -10,6 +10,18 @@
 2. **严禁静默丢弃与隐式猜测**：未知的入站 JSON 字段或目标协议不支持的能力必须显式返回 `400 invalid_request`，不得静默忽略或凑出一个语义有损的上游请求。
 3. **热路径零反射、零 DOM 树**：入站请求解析与流式帧转换直接在 UTF-8 `[]byte` 上通过手写游标完成，禁止在请求转发与 SSE 热路径使用 `encoding/json` 反射解析到 `map[string]any`。
 
+### 1.1 源码布局
+
+协议包保持单一 Go package，文件边界对应转换职责：
+
+- `adapter.go` 只负责公共入口和协议选择；
+- `*_request.go`、`*_response.go` 和 `*_stream.go` 分别负责三协议的请求、同步响应和 SSE wire 编解码；
+- `ir_message.go`、`ir_request.go`、`ir_output.go`、`ir_usage.go`、`ir_response.go` 和 `stream_ir.go` 维护 canonical IR 及流装配；
+- `error_projection.go`、`stateless.go`、`stream_lifecycle.go` 和 `projection_helpers.go` 维护跨协议规则；
+- `capability_types.go`、`capability_json.go` 和 `capability_validation.go` 维护能力矩阵和请求校验。
+
+文件拆分保持内部函数和公共入口不变，便于按职责定位回归测试和协议字段规则。
+
 ---
 
 ## 2. 协议枚举、路径拼接与 19 项能力矩阵（`CapabilityRegistry`）
@@ -34,10 +46,10 @@
 | `THINKING`（思考 / 推理块） | **不支持** | 支持 | 支持 |
 | `REFUSAL`（结构化拒答块） | 支持 | 支持 | **不支持** |
 | `DEVELOPER_ROLE`（`developer` 角色） | 支持 | 支持 | **不支持** |
-| `STATE_PREVIOUS_RESPONSE_ID` / `STATE_STORE` / `STATE_BACKGROUND` | **不支持** | 支持 | **不支持** |
-| `HOSTED_WEB_SEARCH` / `FILE_SEARCH` / `COMPUTER_USE` / `CODE_INTERPRETER` | 默认关闭 | 按模型配置开启 | 按模型配置开启 |
+| `STATE_PREVIOUS_RESPONSE_ID` / `STATE_STORE` / `STATE_BACKGROUND` | **不支持** | **不支持** | **不支持** |
+| `HOSTED_WEB_SEARCH` / `FILE_SEARCH` / `COMPUTER_USE` / `CODE_INTERPRETER` | 范围外 | 范围外 | 范围外 |
 
-- **模型级能力收敛规则**：最终有效能力集合 = `协议默认能力 ∩ ProviderModel.capabilities_json`（当模型配置显式声明能力子集时取交集，未声明时继承协议默认能力）。
+- **模型级能力收敛规则**：最终有效能力集合 = `协议默认能力 ∩ ProviderModel.capabilities_json`。无状态范围外的能力不会通过 JSON 配置重新启用。
 
 ---
 
@@ -249,7 +261,7 @@ IR `Usage` 中的四个计费字段定义为**互不重叠（Non-Overlapping）*
 
 ### 4.6 协议转换分析与验证关注点
 
-本节记录后续无状态协议转换工作需要核对的边界和风险。这里列出的项目需要结合代码、官方文档和测试逐项验证，不代表当前实现已经覆盖。测试样本应以官方协议、客户端实现和相关开源项目的实际实现为依据。
+本节汇总无状态协议转换的边界和核查结果。每项由代码、官方文档和测试共同约束，后续协议扩展沿用同一核查清单。测试样本应以官方协议、客户端实现和相关开源项目的实际实现为依据。
 
 1. **对象字段顺序和数组顺序** JSON 对象中的 `type`、`role` 等判别字段可能出现在其他字段之后，解析结果应独立于对象字段顺序。消息、内容块、工具调用和工具结果的数组顺序承载语义，需要验证转换前后保持一致。
 2. **协议能力与空值** 跨协议可能无法表达 `include`、推理配置、引用、缓存控制、概率数据或停止详情。要逐字段区分缺省、`null`、空数组、空对象和非空值的官方语义，对无法完整表达的内容明确报错，避免静默丢失。
@@ -264,7 +276,7 @@ IR `Usage` 中的四个计费字段定义为**互不重叠（Non-Overlapping）*
 
 验证应覆盖同协议往返、各方向跨协议转换、对象字段顺序变化、流式分片边界，以及目标协议无法表达时的报错。依据官方资料补充回归测试和模糊测试。
 
-### 4.7 无状态协议核查进度
+### 4.7 无状态协议核查结果
 
 - 已修复 OpenAI 工具调用参数被按对象解析后改写的问题。Chat 与 Responses 的 `arguments` 按字符串原样保留，覆盖空字符串、空白、非对象和未闭合 JSON。转为 Anthropic 同步 `input` 时校验 JSON 对象，无法表达的参数返回 `invalid_request`。缺省 IR 参数仍生成空对象。回归与任意 UTF-8 参数模糊测试见 `tool_arguments_test.go`。依据 [Chat tool arguments](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 与 [Messages tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)。
 - 已修复 Responses SSE 写出器丢失完成快照的问题。文本和拒答 part、工具参数与 reasoning item 均写入各自 `.done` 事件，`response.completed` 包含与完成事件一致的完整 `output`，所有事件按顺序带 `sequence_number`。多段思考增量使用稳定缓冲引用，避免复制 `strings.Builder`。回归和事件内容模糊测试见 `responses_stream_snapshot_test.go`。字段与顺序依据 [Responses streaming events](https://developers.openai.com/api/docs/guides/streaming-responses) 和 OpenAI Python SDK 官方生成类型。
